@@ -20,36 +20,59 @@ DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 @typing.final
 class CreateStreamRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    `FAIL` returns `ALREADY_EXISTS` for an existing Stream. `USE_EXISTING` returns `created` false.
-    A retry with the original create request id returns `created` true, even with `FAIL`.
-    Either policy returns `EXPIRED` while the Store remembers an expired Stream.
-
-    Retention is a Store setting. It starts at create and restarts when an append writes a new batch.
-    Reads and resends keep the existing expiry.
+    Creates the Stream. When the Stream exists, FAIL fails with ALREADY_EXISTS, and USE_EXISTING
+    gets it with created false. A retry of the create that made the Stream, with the same
+    request_id, gets created true. Each policy fails with CLOSED on a closed Stream and EXPIRED on
+    an expired one. A create takes no Retention. The Store config holds it, as a namespace holds
+    the Retention of its Workflows.
     (-- api-linter: core::0133=disabled
-        aip.dev/not-precedent: The request identifies a Stream by its id. --)
+        aip.dev/not-precedent: The request identifies a Stream by namespace and ref. --)
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    STREAM_ID_FIELD_NUMBER: builtins.int
+    NAMESPACE_FIELD_NUMBER: builtins.int
+    STREAM_REF_FIELD_NUMBER: builtins.int
     ID_CONFLICT_POLICY_FIELD_NUMBER: builtins.int
-    stream_id: builtins.str
-    """Required. The id of the Stream to create. It must not be empty."""
+    REQUEST_ID_FIELD_NUMBER: builtins.int
+    namespace: builtins.str
+    """The caller's namespace. Only read by the server. The SDK sets it, and the SDK Stores don't
+    read it.
+    """
     id_conflict_policy: (
         temporalio.api.enums.v1.stream_pb2.StreamIdConflictPolicy.ValueType
     )
-    """What the create does if the Stream already exists. Unspecified means `FAIL`."""
+    """What the create does when the Stream exists. Unspecified is FAIL."""
+    request_id: builtins.str
+    """Unique for each create call, and the same on its retries. The Store keeps the request_id of
+    the create that made the Stream, so a retry after a lost answer doesn't get ALREADY_EXISTS.
+    """
+    @property
+    def stream_ref(self) -> temporalio.api.stream.v1.message_pb2.StreamRef:
+        """Required. The ref of the Stream to create. Its id is the Stream id, and is never empty."""
+
     def __init__(
         self,
         *,
-        stream_id: builtins.str = ...,
+        namespace: builtins.str = ...,
+        stream_ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
         id_conflict_policy: temporalio.api.enums.v1.stream_pb2.StreamIdConflictPolicy.ValueType = ...,
+        request_id: builtins.str = ...,
     ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream_ref", b"stream_ref"]
+    ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "id_conflict_policy", b"id_conflict_policy", "stream_id", b"stream_id"
+            "id_conflict_policy",
+            b"id_conflict_policy",
+            "namespace",
+            b"namespace",
+            "request_id",
+            b"request_id",
+            "stream_ref",
+            b"stream_ref",
         ],
     ) -> None: ...
 
@@ -57,66 +80,102 @@ global___CreateStreamRequest = CreateStreamRequest
 
 @typing.final
 class CreateStreamResponse(google.protobuf.message.Message):
-    """Experimental. Might change in the future."""
+    """Experimental. Might change in the future.
+    The Stream that a create made or got.
+    """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    REF_FIELD_NUMBER: builtins.int
     CREATED_FIELD_NUMBER: builtins.int
     created: builtins.bool
-    """False when `USE_EXISTING` found a Stream that already existed."""
+    """False when USE_EXISTING got a Stream that existed."""
+    @property
+    def ref(self) -> temporalio.api.stream.v1.message_pb2.StreamRef:
+        """The ref of the Stream, which the caller passes on as data. The SDK sets the name of the
+        Store that it picked, also when the request left the name empty. The server gives the ref
+        back as the request had it, since it doesn't know that name.
+        """
+
     def __init__(
         self,
         *,
+        ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
         created: builtins.bool = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["created", b"created"]) -> None: ...
+    def HasField(self, field_name: typing.Literal["ref", b"ref"]) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["created", b"created", "ref", b"ref"]
+    ) -> None: ...
 
 global___CreateStreamResponse = CreateStreamResponse
 
 @typing.final
 class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Retries must use the same Producer, attempt, request id and batch. A remembered request id
-    returns the original offsets without writing again. The Store sets its resend window per
-    Producer. An empty or forgotten request id permits a second write.
+    Appends one batch of Records as one Producer. The Store writes a resent batch, with the same
+    Producer, epoch and sequence, only once.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    STREAM_ID_FIELD_NUMBER: builtins.int
+    NAMESPACE_FIELD_NUMBER: builtins.int
+    REF_FIELD_NUMBER: builtins.int
     PRODUCER_FIELD_NUMBER: builtins.int
+    SEQUENCE_FIELD_NUMBER: builtins.int
     RECORDS_FIELD_NUMBER: builtins.int
-    stream_id: builtins.str
-    """Required."""
+    namespace: builtins.str
+    """The caller's namespace. Only read by the server. The SDK sets it, and the SDK Stores don't
+    read it.
+    """
+    sequence: builtins.int
+    """The batch number in this epoch. With the Producer and epoch it is the dedupe key. Zero takes
+    the next number of the epoch. Such a batch has no dedupe, so a retry writes it again.
+    """
+    @property
+    def ref(self) -> temporalio.api.stream.v1.message_pb2.StreamRef:
+        """Required."""
+
     @property
     def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
-        """Required. The Producer that writes the batch."""
+        """Required. The Producer of the batch. An append and a close of one Producer carry the same
+        Producer, so the Store orders each write the same way.
+        """
 
     @property
     def records(
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.stream.v1.message_pb2.AppendRecord
-    ]:
-        """Required. A batch has at least one Record."""
-
+    ]: ...
     def __init__(
         self,
         *,
-        stream_id: builtins.str = ...,
+        namespace: builtins.str = ...,
+        ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
         producer: temporalio.api.stream.v1.message_pb2.Producer | None = ...,
+        sequence: builtins.int = ...,
         records: collections.abc.Iterable[
             temporalio.api.stream.v1.message_pb2.AppendRecord
         ]
         | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["producer", b"producer"]
+        self, field_name: typing.Literal["producer", b"producer", "ref", b"ref"]
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "producer", b"producer", "records", b"records", "stream_id", b"stream_id"
+            "namespace",
+            b"namespace",
+            "producer",
+            b"producer",
+            "records",
+            b"records",
+            "ref",
+            b"ref",
+            "sequence",
+            b"sequence",
         ],
     ) -> None: ...
 
@@ -125,7 +184,7 @@ global___AppendRecordsRequest = AppendRecordsRequest
 @typing.final
 class AppendRecordsResponse(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The offsets of the first and the last Record of the batch.
+    Where the batch's Records are in the Stream.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -133,9 +192,7 @@ class AppendRecordsResponse(google.protobuf.message.Message):
     FIRST_OFFSET_FIELD_NUMBER: builtins.int
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     first_offset: builtins.bytes
-    """Required and nonempty."""
     last_offset: builtins.bytes
-    """Required and nonempty."""
     def __init__(
         self,
         *,
@@ -152,62 +209,130 @@ class AppendRecordsResponse(google.protobuf.message.Message):
 global___AppendRecordsResponse = AppendRecordsResponse
 
 @typing.final
-class ReadRecordsRequest(google.protobuf.message.Message):
+class CloseStreamRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Reads after an offset. When no Record is available, `wait` controls how long the read waits.
+    Closes a Stream. Readers drain what is left, then end, and later appends fail with CLOSED. A
+    close writes no Record and carries no value, so code that has a last value publishes it first.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    STREAM_ID_FIELD_NUMBER: builtins.int
-    AFTER_OFFSET_FIELD_NUMBER: builtins.int
-    MAX_RECORDS_FIELD_NUMBER: builtins.int
-    MAX_BYTES_FIELD_NUMBER: builtins.int
-    WAIT_FIELD_NUMBER: builtins.int
-    stream_id: builtins.str
-    """Required."""
-    after_offset: builtins.bytes
-    """The read returns the Records after this offset. Empty means from the beginning. An offset
-    past the newest one fails with `OFFSET_TOO_HIGH`. To read only new Records, a caller gets
-    `last_offset` from a describe and reads after it.
-    (-- api-linter: core::0140::prepositions=disabled
-        aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
-    """
-    max_records: builtins.int
-    """The maximum number of Records in one page. Zero uses the Store default."""
-    max_bytes: builtins.int
-    """The target size of a page in bytes. A larger Record is returned alone so the read can
-    advance. Zero uses the Store default.
+    NAMESPACE_FIELD_NUMBER: builtins.int
+    REF_FIELD_NUMBER: builtins.int
+    PRODUCER_FIELD_NUMBER: builtins.int
+    namespace: builtins.str
+    """The caller's namespace. Only read by the server. The SDK sets it, and the SDK Stores don't
+    read it.
     """
     @property
+    def ref(self) -> temporalio.api.stream.v1.message_pb2.StreamRef:
+        """Required."""
+
+    @property
+    def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
+        """Required. The Producer that closes the Stream."""
+
+    def __init__(
+        self,
+        *,
+        namespace: builtins.str = ...,
+        ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
+        producer: temporalio.api.stream.v1.message_pb2.Producer | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["producer", b"producer", "ref", b"ref"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "namespace", b"namespace", "producer", b"producer", "ref", b"ref"
+        ],
+    ) -> None: ...
+
+global___CloseStreamRequest = CloseStreamRequest
+
+@typing.final
+class CloseStreamResponse(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    A close answers when the Store has the close. It gives nothing back.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    def __init__(
+        self,
+    ) -> None: ...
+
+global___CloseStreamResponse = CloseStreamResponse
+
+@typing.final
+class ReadRecordsRequest(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    Reads one page of Records after an offset. At the end of the Stream, the read waits for a new
+    Record, so readers long poll.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: builtins.int
+    REF_FIELD_NUMBER: builtins.int
+    FROM_OFFSET_FIELD_NUMBER: builtins.int
+    MAX_RECORDS_FIELD_NUMBER: builtins.int
+    WAIT_FIELD_NUMBER: builtins.int
+    MAX_BYTES_FIELD_NUMBER: builtins.int
+    namespace: builtins.str
+    """The caller's namespace. Only read by the server. The SDK sets it, and the SDK Stores don't
+    read it.
+    """
+    from_offset: builtins.bytes
+    """Read after this offset. It fails with OFFSET_TOO_HIGH if it is past the newest offset.
+    Leave empty to read from the beginning. To read only new Records, a caller gets last_offset
+    from a describe and reads after it.
+    (-- api-linter: core::0140::prepositions=disabled
+        aip.dev/not-precedent: "from" marks the start of a range of offsets. --)
+    """
+    max_records: builtins.int
+    """The most Records in one page. Zero is 1000."""
+    max_bytes: builtins.int
+    """The most Record bytes in one page, so a page fits the caller's limit, such as a History
+    marker. A larger Record still comes alone, so the read always moves on. Zero is no cap.
+    """
+    @property
+    def ref(self) -> temporalio.api.stream.v1.message_pb2.StreamRef:
+        """Required."""
+
+    @property
     def wait(self) -> google.protobuf.duration_pb2.Duration:
-        """How long the read waits for a new Record before it returns an empty page. When it's unset,
-        the read returns immediately.
+        """How long the read waits for a new Record before it answers with an empty page. Empty answers
+        at once, and a wait longer than 60 s waits 60 s.
         """
 
     def __init__(
         self,
         *,
-        stream_id: builtins.str = ...,
-        after_offset: builtins.bytes = ...,
+        namespace: builtins.str = ...,
+        ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
+        from_offset: builtins.bytes = ...,
         max_records: builtins.int = ...,
-        max_bytes: builtins.int = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
+        max_bytes: builtins.int = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["wait", b"wait"]
+        self, field_name: typing.Literal["ref", b"ref", "wait", b"wait"]
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "after_offset",
-            b"after_offset",
+            "from_offset",
+            b"from_offset",
             "max_bytes",
             b"max_bytes",
             "max_records",
             b"max_records",
-            "stream_id",
-            b"stream_id",
+            "namespace",
+            b"namespace",
+            "ref",
+            b"ref",
             "wait",
             b"wait",
         ],
@@ -217,19 +342,32 @@ global___ReadRecordsRequest = ReadRecordsRequest
 
 @typing.final
 class ReadRecordsResponse(google.protobuf.message.Message):
-    """Experimental. Might change in the future."""
+    """Experimental. Might change in the future.
+    One page of a read.
+    """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     RECORDS_FIELD_NUMBER: builtins.int
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    DONE_FIELD_NUMBER: builtins.int
+    last_offset: builtins.bytes
+    """The last offset that this read covered, which is the offset of the newest Record of the
+    page. The next read gives it as from_offset and starts after it. An empty page gives the
+    request's from_offset, and that is empty when the request had none. So it is always
+    known, and an empty value means that the next read starts as this one did.
+    """
+    done: builtins.bool
+    """True when the Stream is closed and this read gave its last Record. It is the only sign of a
+    close in a read, since a close stores no Record. A read of a closed Stream with no Record
+    left answers at once with done.
+    """
     @property
     def records(
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.stream.v1.message_pb2.StreamRecord
-    ]:
-        """Resume after the last Record. An empty page leaves the request's `after_offset` unchanged."""
-
+    ]: ...
     def __init__(
         self,
         *,
@@ -237,27 +375,45 @@ class ReadRecordsResponse(google.protobuf.message.Message):
             temporalio.api.stream.v1.message_pb2.StreamRecord
         ]
         | None = ...,
+        last_offset: builtins.bytes = ...,
+        done: builtins.bool = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["records", b"records"]) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "done", b"done", "last_offset", b"last_offset", "records", b"records"
+        ],
+    ) -> None: ...
 
 global___ReadRecordsResponse = ReadRecordsResponse
 
 @typing.final
 class DescribeStreamRequest(google.protobuf.message.Message):
-    """Experimental. Might change in the future."""
+    """Experimental. Might change in the future.
+    Gets the status and the newest offset of a Stream.
+    """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    STREAM_ID_FIELD_NUMBER: builtins.int
-    stream_id: builtins.str
-    """Required."""
+    NAMESPACE_FIELD_NUMBER: builtins.int
+    REF_FIELD_NUMBER: builtins.int
+    namespace: builtins.str
+    """The caller's namespace. Only read by the server. The SDK sets it, and the SDK Stores don't
+    read it.
+    """
+    @property
+    def ref(self) -> temporalio.api.stream.v1.message_pb2.StreamRef:
+        """Required."""
+
     def __init__(
         self,
         *,
-        stream_id: builtins.str = ...,
+        namespace: builtins.str = ...,
+        ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
     ) -> None: ...
+    def HasField(self, field_name: typing.Literal["ref", b"ref"]) -> builtins.bool: ...
     def ClearField(
-        self, field_name: typing.Literal["stream_id", b"stream_id"]
+        self, field_name: typing.Literal["namespace", b"namespace", "ref", b"ref"]
     ) -> None: ...
 
 global___DescribeStreamRequest = DescribeStreamRequest
@@ -265,23 +421,26 @@ global___DescribeStreamRequest = DescribeStreamRequest
 @typing.final
 class DescribeStreamResponse(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Retention is a Store setting and is not returned here.
+    The state of a Stream. It has no Retention, since the Retention is a setting of the Store and
+    not of one Stream.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    STATUS_FIELD_NUMBER: builtins.int
     LAST_OFFSET_FIELD_NUMBER: builtins.int
+    status: temporalio.api.enums.v1.stream_pb2.StreamStatus.ValueType
     last_offset: builtins.bytes
-    """The offset of the newest Record. A read after it returns only later Records.
-    Empty when the Stream has no Record.
-    """
+    """The newest offset, of a Record. Empty when the Stream has none."""
     def __init__(
         self,
         *,
+        status: temporalio.api.enums.v1.stream_pb2.StreamStatus.ValueType = ...,
         last_offset: builtins.bytes = ...,
     ) -> None: ...
     def ClearField(
-        self, field_name: typing.Literal["last_offset", b"last_offset"]
+        self,
+        field_name: typing.Literal["last_offset", b"last_offset", "status", b"status"],
     ) -> None: ...
 
 global___DescribeStreamResponse = DescribeStreamResponse

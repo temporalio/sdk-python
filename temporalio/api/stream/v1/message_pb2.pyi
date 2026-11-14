@@ -16,10 +16,43 @@ import temporalio.api.enums.v1.stream_pb2
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
 @typing.final
-class WorkflowTaskAttempt(google.protobuf.message.Message):
+class StreamRef(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Attempts of one Producer compare by `started_event_id`, then `attempt`, then `started_time`.
-    Attempts from different runs have no order, including reset and Continue-As-New runs.
+    Identifies one Stream. The id is opaque to callers. A Stream has no incarnations. A create of a
+    closed or expired Stream fails, and it doesn't make a second Stream with the same id.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ID_FIELD_NUMBER: builtins.int
+    STORE_FIELD_NUMBER: builtins.int
+    id: builtins.str
+    store: builtins.str
+    """The name of the Store that holds the Stream, as the Worker and client config register it,
+    so every process routes a ref it receives. With no name, the SDK picks the Store from its
+    config. Only an SDK sets and reads it, since only the SDK knows the name that its config
+    gives a Store. A request carries the whole ref, and the server and a Store ignore this
+    field.
+    """
+    def __init__(
+        self,
+        *,
+        id: builtins.str = ...,
+        store: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["id", b"id", "store", b"store"]
+    ) -> None: ...
+
+global___StreamRef = StreamRef
+
+@typing.final
+class WorkflowTaskEpoch(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    One Workflow Task attempt of a run. It orders by started_event_id, then attempt, then
+    started_time. An epoch orders the attempts of one Producer only, and a Producer belongs to one
+    run. So a reset run and the next run of a chain have other Producers, and their epochs start
+    again.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -28,13 +61,13 @@ class WorkflowTaskAttempt(google.protobuf.message.Message):
     ATTEMPT_FIELD_NUMBER: builtins.int
     STARTED_TIME_FIELD_NUMBER: builtins.int
     started_event_id: builtins.int
-    """Required. Event ids order retries even when the server resets the attempt number."""
+    """Required."""
     attempt: builtins.int
-    """Required. This number can restart at 1 within the same logical Workflow Task."""
+    """Required. 1 or more."""
     @property
     def started_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
-        """Distinguishes tasks when the server reuses a started event id after a speculative task.
-        Empty when the server did not send a started time.
+        """Tells a reused started event id apart, for example after a dropped speculative task. Core
+        leaves it empty when the server gave the task no started time.
         """
 
     def __init__(
@@ -59,13 +92,14 @@ class WorkflowTaskAttempt(google.protobuf.message.Message):
         ],
     ) -> None: ...
 
-global___WorkflowTaskAttempt = WorkflowTaskAttempt
+global___WorkflowTaskEpoch = WorkflowTaskEpoch
 
 @typing.final
-class LocalActivityAttempt(google.protobuf.message.Message):
+class LocalActivityEpoch(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Attempts of one Producer compare by `task`, then `attempt`.
-    A later Workflow Task therefore has a later attempt. Attempts from different runs have no order.
+    The attempt of a Local Activity. It orders by task, then attempt, so the same call in a later
+    Workflow Task is a higher epoch. The Producer carries the run. Records of two runs have no
+    order by epoch, only their order in the Stream.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -73,15 +107,15 @@ class LocalActivityAttempt(google.protobuf.message.Message):
     TASK_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
     attempt: builtins.int
-    """Required. Starts at 1. Orders Local Activity retries within one Workflow Task attempt."""
+    """Required. The Local Activity's own attempt in that Workflow Task, 1 or more."""
     @property
-    def task(self) -> global___WorkflowTaskAttempt:
+    def task(self) -> global___WorkflowTaskEpoch:
         """Required. The Workflow Task attempt that dispatched the Local Activity."""
 
     def __init__(
         self,
         *,
-        task: global___WorkflowTaskAttempt | None = ...,
+        task: global___WorkflowTaskEpoch | None = ...,
         attempt: builtins.int = ...,
     ) -> None: ...
     def HasField(
@@ -91,12 +125,12 @@ class LocalActivityAttempt(google.protobuf.message.Message):
         self, field_name: typing.Literal["attempt", b"attempt", "task", b"task"]
     ) -> None: ...
 
-global___LocalActivityAttempt = LocalActivityAttempt
+global___LocalActivityEpoch = LocalActivityEpoch
 
 @typing.final
-class ActivityAttempt(google.protobuf.message.Message):
+class ActivityEpoch(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    One attempt of an Activity. Two attempts compare by `attempt_scheduled_time`, then `attempt`.
+    The attempt of an Activity. It orders by attempt_scheduled_time, then attempt.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -104,10 +138,12 @@ class ActivityAttempt(google.protobuf.message.Message):
     ATTEMPT_SCHEDULED_TIME_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
     attempt: builtins.int
-    """Required. The attempt number, starting at 1."""
+    """Required. 1 or more."""
     @property
     def attempt_scheduled_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
-        """Required. A reset restarts the attempt number, so this time orders attempts across a reset."""
+        """Required. When the server scheduled this attempt. An Activity reset starts the attempt count
+        again, so only this time orders the attempts across a reset.
+        """
 
     def __init__(
         self,
@@ -126,62 +162,37 @@ class ActivityAttempt(google.protobuf.message.Message):
         ],
     ) -> None: ...
 
-global___ActivityAttempt = ActivityAttempt
+global___ActivityEpoch = ActivityEpoch
 
 @typing.final
 class WorkflowProducer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Workflow Task retries share a Producer so readers can replace writes from an earlier attempt.
-    Writes after a completed Workflow Task use a different Producer.
+    A Workflow run Producer. On the server's Streams, a Workflow writes as this Producer in its
+    Workflow Task. On a Store, Workflow code writes through a Local Activity, so its writes carry a
+    Local Activity Producer.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    NAMESPACE_FIELD_NUMBER: builtins.int
-    WORKFLOW_ID_FIELD_NUMBER: builtins.int
     RUN_ID_FIELD_NUMBER: builtins.int
-    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
-    ATTEMPT_FIELD_NUMBER: builtins.int
-    namespace: builtins.str
-    """Required."""
-    workflow_id: builtins.str
-    """Required."""
+    EPOCH_FIELD_NUMBER: builtins.int
     run_id: builtins.str
-    """Required. This run id separates the Producer from other runs in the chain."""
-    workflow_task_id: builtins.int
-    """The SDK sets this id so that retries share a Producer and separate Workflow Tasks do not.
-    The id is stable across retries. Zero identifies the first Workflow Task in a run.
-    """
+    """Required. The run id of the Workflow run, not of its chain. Each run is its own Producer."""
     @property
-    def attempt(self) -> global___WorkflowTaskAttempt:
-        """Workflow code leaves this empty so that the SDK can set the actual Workflow Task attempt."""
+    def epoch(self) -> global___WorkflowTaskEpoch:
+        """The Workflow Task of the write."""
 
     def __init__(
         self,
         *,
-        namespace: builtins.str = ...,
-        workflow_id: builtins.str = ...,
         run_id: builtins.str = ...,
-        workflow_task_id: builtins.int = ...,
-        attempt: global___WorkflowTaskAttempt | None = ...,
+        epoch: global___WorkflowTaskEpoch | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["attempt", b"attempt"]
+        self, field_name: typing.Literal["epoch", b"epoch"]
     ) -> builtins.bool: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "attempt",
-            b"attempt",
-            "namespace",
-            b"namespace",
-            "run_id",
-            b"run_id",
-            "workflow_id",
-            b"workflow_id",
-            "workflow_task_id",
-            b"workflow_task_id",
-        ],
+        self, field_name: typing.Literal["epoch", b"epoch", "run_id", b"run_id"]
     ) -> None: ...
 
 global___WorkflowProducer = WorkflowProducer
@@ -189,202 +200,78 @@ global___WorkflowProducer = WorkflowProducer
 @typing.final
 class LocalActivityProducer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The Producer of one Local Activity of a Workflow run.
+    A Local Activity Producer, one for each call of a run.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    NAMESPACE_FIELD_NUMBER: builtins.int
-    WORKFLOW_ID_FIELD_NUMBER: builtins.int
     RUN_ID_FIELD_NUMBER: builtins.int
-    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
-    ACTIVITY_ID_FIELD_NUMBER: builtins.int
-    ATTEMPT_FIELD_NUMBER: builtins.int
-    namespace: builtins.str
-    """Required. The namespace of the Workflow that made the call."""
-    workflow_id: builtins.str
-    """Required."""
+    EPOCH_FIELD_NUMBER: builtins.int
     run_id: builtins.str
-    """Required."""
-    workflow_task_id: builtins.int
-    """Retries retain the original scheduling task's id, including after a Workflow timer.
-    Zero identifies a Local Activity first scheduled in the run's first Workflow Task.
-    """
-    activity_id: builtins.str
-    """Required. The SDK keeps this id across retries so they share one Producer.
-    The id must distinguish Local Activities first scheduled in the same Workflow Task.
-    """
+    """Required. The run id of the Workflow run."""
     @property
-    def attempt(self) -> global___LocalActivityAttempt:
+    def epoch(self) -> global___LocalActivityEpoch:
         """Required."""
 
     def __init__(
         self,
         *,
-        namespace: builtins.str = ...,
-        workflow_id: builtins.str = ...,
         run_id: builtins.str = ...,
-        workflow_task_id: builtins.int = ...,
-        activity_id: builtins.str = ...,
-        attempt: global___LocalActivityAttempt | None = ...,
+        epoch: global___LocalActivityEpoch | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["attempt", b"attempt"]
+        self, field_name: typing.Literal["epoch", b"epoch"]
     ) -> builtins.bool: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "activity_id",
-            b"activity_id",
-            "attempt",
-            b"attempt",
-            "namespace",
-            b"namespace",
-            "run_id",
-            b"run_id",
-            "workflow_id",
-            b"workflow_id",
-            "workflow_task_id",
-            b"workflow_task_id",
-        ],
+        self, field_name: typing.Literal["epoch", b"epoch", "run_id", b"run_id"]
     ) -> None: ...
 
 global___LocalActivityProducer = LocalActivityProducer
 
 @typing.final
-class WorkflowActivityProducer(google.protobuf.message.Message):
+class ActivityProducer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The Producer of one Activity that a Workflow scheduled.
+    An Activity Producer, for an Activity of a Workflow or a Standalone Activity.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    NAMESPACE_FIELD_NUMBER: builtins.int
-    WORKFLOW_ID_FIELD_NUMBER: builtins.int
     RUN_ID_FIELD_NUMBER: builtins.int
-    ACTIVITY_ID_FIELD_NUMBER: builtins.int
-    SCHEDULED_EVENT_ID_FIELD_NUMBER: builtins.int
-    ATTEMPT_FIELD_NUMBER: builtins.int
-    namespace: builtins.str
-    """Required. The namespace of the Workflow that scheduled the Activity."""
-    workflow_id: builtins.str
-    """Required."""
+    EPOCH_FIELD_NUMBER: builtins.int
     run_id: builtins.str
-    """Required."""
-    activity_id: builtins.str
-    """Required."""
-    scheduled_event_id: builtins.int
-    """Distinguishes calls when a run reuses an Activity id after an Activity completes.
-    Zero when the SDK does not have the `ActivityTaskScheduled` event id.
+    """The run id of the Workflow run that scheduled the Activity. Empty for a Standalone
+    Activity, whose own run id is in the Producer id.
     """
     @property
-    def attempt(self) -> global___ActivityAttempt:
+    def epoch(self) -> global___ActivityEpoch:
         """Required."""
 
     def __init__(
         self,
         *,
-        namespace: builtins.str = ...,
-        workflow_id: builtins.str = ...,
         run_id: builtins.str = ...,
-        activity_id: builtins.str = ...,
-        scheduled_event_id: builtins.int = ...,
-        attempt: global___ActivityAttempt | None = ...,
+        epoch: global___ActivityEpoch | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["attempt", b"attempt"]
+        self, field_name: typing.Literal["epoch", b"epoch"]
     ) -> builtins.bool: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "activity_id",
-            b"activity_id",
-            "attempt",
-            b"attempt",
-            "namespace",
-            b"namespace",
-            "run_id",
-            b"run_id",
-            "scheduled_event_id",
-            b"scheduled_event_id",
-            "workflow_id",
-            b"workflow_id",
-        ],
+        self, field_name: typing.Literal["epoch", b"epoch", "run_id", b"run_id"]
     ) -> None: ...
 
-global___WorkflowActivityProducer = WorkflowActivityProducer
-
-@typing.final
-class StandaloneActivityProducer(google.protobuf.message.Message):
-    """Experimental. Might change in the future.
-    Standalone Activity attempts use the same order as Workflow Activity attempts.
-    """
-
-    DESCRIPTOR: google.protobuf.descriptor.Descriptor
-
-    NAMESPACE_FIELD_NUMBER: builtins.int
-    ACTIVITY_ID_FIELD_NUMBER: builtins.int
-    RUN_ID_FIELD_NUMBER: builtins.int
-    ATTEMPT_FIELD_NUMBER: builtins.int
-    namespace: builtins.str
-    """Required."""
-    activity_id: builtins.str
-    """Required."""
-    run_id: builtins.str
-    """Required. The run id of the Activity itself."""
-    @property
-    def attempt(self) -> global___ActivityAttempt:
-        """Required."""
-
-    def __init__(
-        self,
-        *,
-        namespace: builtins.str = ...,
-        activity_id: builtins.str = ...,
-        run_id: builtins.str = ...,
-        attempt: global___ActivityAttempt | None = ...,
-    ) -> None: ...
-    def HasField(
-        self, field_name: typing.Literal["attempt", b"attempt"]
-    ) -> builtins.bool: ...
-    def ClearField(
-        self,
-        field_name: typing.Literal[
-            "activity_id",
-            b"activity_id",
-            "attempt",
-            b"attempt",
-            "namespace",
-            b"namespace",
-            "run_id",
-            b"run_id",
-        ],
-    ) -> None: ...
-
-global___StandaloneActivityProducer = StandaloneActivityProducer
+global___ActivityProducer = ActivityProducer
 
 @typing.final
 class ClientProducer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Clients have no attempt, so their writes cannot be fenced or superseded by a later attempt.
+    A client Producer. A client has no run and no epoch. So nothing fences a client's writes, and a
+    reader never hides them.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    NAMESPACE_FIELD_NUMBER: builtins.int
-    ID_FIELD_NUMBER: builtins.int
-    namespace: builtins.str
-    """Required."""
-    id: builtins.str
-    """Required. The SDK generates an id per client object unless the caller supplies one."""
     def __init__(
         self,
-        *,
-        namespace: builtins.str = ...,
-        id: builtins.str = ...,
-    ) -> None: ...
-    def ClearField(
-        self, field_name: typing.Literal["id", b"id", "namespace", b"namespace"]
     ) -> None: ...
 
 global___ClientProducer = ClientProducer
@@ -392,36 +279,51 @@ global___ClientProducer = ClientProducer
 @typing.final
 class Producer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The kind and ids identify a Producer. The attempt does not.
-    With fencing enabled, a write fails with `FENCED` after a later attempt of that Producer writes.
-    Records retain their Producer and attempt so that readers can apply their own retry policy.
-    Attempts of different Producers have no order. A reset run cannot fence its base run.
+    The code that wrote a batch, which is one unit of work. Its id stays the same across attempts,
+    and an epoch is one attempt. The kind's case orders its epochs. After a write of a higher epoch,
+    a write of a lower epoch of the same Producer fails with FENCED, and a reader may hide the
+    Records of the lower epoch. The rule is the same for every kind that has an epoch. A client has
+    none. The epochs of two Producers never compare. A new run has new Producers, so no write
+    fences or supersedes the Records of an earlier run, such as the base run of a reset.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    ID_FIELD_NUMBER: builtins.int
     WORKFLOW_FIELD_NUMBER: builtins.int
     LOCAL_ACTIVITY_FIELD_NUMBER: builtins.int
     WORKFLOW_ACTIVITY_FIELD_NUMBER: builtins.int
     STANDALONE_ACTIVITY_FIELD_NUMBER: builtins.int
     CLIENT_FIELD_NUMBER: builtins.int
+    id: builtins.str
+    """Required. Stable across attempts, such as `wf:<run id>` for the Workflow Producer of a run.
+    It is unique in one Stream. The id of a run-based kind has its run id, so it stays unique
+    when Producers of more than one namespace write to one Stream.
+    """
     @property
     def workflow(self) -> global___WorkflowProducer: ...
     @property
     def local_activity(self) -> global___LocalActivityProducer: ...
     @property
-    def workflow_activity(self) -> global___WorkflowActivityProducer: ...
+    def workflow_activity(self) -> global___ActivityProducer:
+        """An Activity that a Workflow scheduled."""
+
     @property
-    def standalone_activity(self) -> global___StandaloneActivityProducer: ...
+    def standalone_activity(self) -> global___ActivityProducer:
+        """An Activity with no Workflow. Both Activity cases order their epochs the same way. The
+        case tells which identity the Producer has, since only the first has a Workflow run.
+        """
+
     @property
     def client(self) -> global___ClientProducer: ...
     def __init__(
         self,
         *,
+        id: builtins.str = ...,
         workflow: global___WorkflowProducer | None = ...,
         local_activity: global___LocalActivityProducer | None = ...,
-        workflow_activity: global___WorkflowActivityProducer | None = ...,
-        standalone_activity: global___StandaloneActivityProducer | None = ...,
+        workflow_activity: global___ActivityProducer | None = ...,
+        standalone_activity: global___ActivityProducer | None = ...,
         client: global___ClientProducer | None = ...,
     ) -> None: ...
     def HasField(
@@ -446,6 +348,8 @@ class Producer(google.protobuf.message.Message):
         field_name: typing.Literal[
             "client",
             b"client",
+            "id",
+            b"id",
             "kind",
             b"kind",
             "local_activity",
@@ -476,7 +380,7 @@ global___Producer = Producer
 @typing.final
 class AppendRecord(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The Store adds the batch Producer and assigns an offset.
+    One Record of a batch to append. The Store adds the batch's Producer and an offset.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -500,7 +404,10 @@ global___AppendRecord = AppendRecord
 
 @typing.final
 class StreamRecord(google.protobuf.message.Message):
-    """Experimental. Might change in the future."""
+    """Experimental. Might change in the future.
+    One Record that a Producer appended, as a read gives it. A read gives only Records. A close
+    stores no Record, so a read tells of it with the done flag of its response.
+    """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
@@ -508,13 +415,14 @@ class StreamRecord(google.protobuf.message.Message):
     BODY_FIELD_NUMBER: builtins.int
     OFFSET_FIELD_NUMBER: builtins.int
     offset: builtins.bytes
-    """Required. Record offsets are 1 to 1,024 bytes and unique within a Stream. Unsigned byte order
-    matches Record order. Offsets can have gaps and do not identify the Stream.
+    """Required. The Record's offset. An offset is ordered and unique in one Stream, and it is
+    sparse. Offsets have gaps, so they don't count Records. Two offsets of one Stream compare
+    bytewise, as unsigned bytes, in the order of their Records. So a reader, a Store and the
+    server order them without decoding them. An offset is never empty. A read gives its
+    Stream, so the read checks the offset against that Stream.
     """
     @property
-    def producer(self) -> global___Producer:
-        """Stores must return the Producer that appended this Record."""
-
+    def producer(self) -> global___Producer: ...
     @property
     def body(self) -> temporalio.api.common.v1.message_pb2.Payload: ...
     def __init__(
@@ -539,7 +447,8 @@ global___StreamRecord = StreamRecord
 @typing.final
 class StreamErrorDetails(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Returned in gRPC status details or Nexus application failure details.
+    The details of a failed Stream call, in the gRPC status details and in the details of the
+    application failure of a Nexus operation.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
