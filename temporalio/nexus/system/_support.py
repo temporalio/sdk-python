@@ -93,8 +93,9 @@ def workflow_task_queue() -> str:
 def signal_with_start_workflow_serialization_context(
     request: SignalWithStartWorkflowModelRequest,
 ) -> temporalio.converter.WorkflowSerializationContext:
+    target = signal_with_start_workflow_storage_target(request)
     return temporalio.converter.WorkflowSerializationContext(
-        namespace=request.namespace,
+        namespace=target.namespace,
         workflow_id=request.id,
     )
 
