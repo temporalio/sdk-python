@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -12,6 +14,7 @@ import google.protobuf.field_mask_pb2
 
 import temporalio.api.common.v1
 import temporalio.api.enums.v1.event_type_pb2 as _event_type
+import temporalio.api.schedule.v1
 import temporalio.api.workflow.v1
 import temporalio.api.workflowservice.v1
 import temporalio.client
@@ -23,6 +26,11 @@ __all__ = [
     "TimeSkipper",
     "TimeSkippingConfig",
 ]
+
+_SCHEDULE_FAST_FORWARD_POLL_INTERVAL = timedelta(milliseconds=100)
+"""Schedules have no long-poll RPC, so their fast-forwards are watched by
+re-describing the schedule on this interval."""
+
 
 _TERMINAL_EVENT_TYPES = frozenset(
     {
@@ -263,6 +271,157 @@ class TimeSkipper:
             ),
             retry=True,
         )
+
+    async def set_schedule_time_skipping_config(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        config: TimeSkippingConfig | None,
+        /,
+    ) -> None:
+        """Replace a schedule's time skipping configuration.
+
+        Sent as a ``PatchSchedule``, which is where the server takes this field.
+
+        Args:
+            handle: Target schedule.
+            config: Configuration to apply. ``None`` clears it; the server reads
+                an absent config as "leave it alone", so this sends an explicitly
+                disabled one instead.
+        """
+        proto = (
+            config._to_proto()
+            if config is not None
+            else temporalio.api.common.v1.TimeSkippingConfig(enabled=False)
+        )
+        await self._client.workflow_service.patch_schedule(
+            temporalio.api.workflowservice.v1.PatchScheduleRequest(
+                namespace=self._client.namespace,
+                schedule_id=handle.id,
+                patch=temporalio.api.schedule.v1.SchedulePatch(
+                    time_skipping_config=proto,
+                ),
+                identity=self._client.identity,
+                request_id=str(uuid.uuid4()),
+            ),
+            retry=True,
+        )
+
+    async def get_schedule_time_skipping_info(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        /,
+    ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
+        """Fetch a schedule's ``TimeSkippingInfo`` via ``DescribeSchedule``.
+
+        Returns:
+            The schedule's time skipping state, or ``None`` if time skipping has
+            never been enabled on it.
+        """
+        desc = await handle.describe()
+        return desc.info.time_skipping_info
+
+    async def get_schedule_current_time(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        /,
+    ) -> datetime:
+        """Get a schedule's current virtual time.
+
+        Returns:
+            The schedule's virtual clock, falling back to wall-clock time if time
+            skipping has never been enabled on it (the two coincide in that case).
+        """
+        info = await self.get_schedule_time_skipping_info(handle)
+        if info is None or not info.HasField("current_time"):
+            return datetime.now(timezone.utc)
+        return info.current_time.ToDatetime().replace(tzinfo=timezone.utc)
+
+    async def fast_forward_schedule(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        duration: timedelta | float,
+        /,
+    ) -> bool:
+        """Advance a schedule's virtual clock and wait for the fast-forward.
+
+        Args:
+            handle: Target schedule.
+            duration: Advance by this amount (`timedelta`, or seconds as a
+                `float`). Must be positive: a schedule has no terminal state to
+                skip to, so the server rejects unbounded time skipping on one.
+
+        Returns:
+            True once the fast-forward reaches its target, and False if it
+            stopped first — time skipping switched off, or the session's skip
+            budget spent.
+
+        Raises:
+            ValueError: If `duration` is not positive.
+            RuntimeError: If a later fast-forward replaced this one, which means
+                it can never complete.
+        """
+        if not isinstance(duration, timedelta):
+            duration = timedelta(seconds=duration)
+        if duration <= timedelta():
+            raise ValueError(
+                f"Duration must be positive, got {duration}: a schedule has no "
+                "terminal state to skip to, so the server rejects unbounded time "
+                "skipping on one"
+            )
+        fast_forward_id = str(uuid.uuid4())
+        config = TimeSkippingConfig(
+            enabled=True,
+            fast_forward_config=FastForwardConfig(
+                id=fast_forward_id, duration=duration
+            ),
+        )
+        # A write replaces the whole config, so carry over the fields it would
+        # otherwise reset.
+        current = await self.get_schedule_time_skipping_info(handle)
+        if current is not None and current.HasField("effective_config"):
+            effective = current.effective_config
+            config = replace(
+                config,
+                disable_propagation=effective.disable_propagation,
+                max_session_skip_count=effective.max_session_skip_count,
+            )
+        await self.set_schedule_time_skipping_config(handle, config)
+        return await self._poll_schedule_fast_forward(handle, fast_forward_id)
+
+    async def _poll_schedule_fast_forward(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        fast_forward_id: str,
+    ) -> bool:
+        """Watch a schedule until its fast-forward resolves.
+
+        Schedules have no polling RPC, so this re-describes on an interval.
+
+        Raises:
+            RuntimeError: If a different fast-forward is now current, which means
+                this one can never complete.
+        """
+        while True:
+            info = await self.get_schedule_time_skipping_info(handle)
+            if info is None:
+                return False
+            if info.HasField("fast_forward_info"):
+                current = info.fast_forward_info
+                if current.fast_forward_id == fast_forward_id:
+                    if current.has_completed:
+                        return True
+                elif current.fast_forward_id:
+                    # A different fast-forward is current, so ours was replaced
+                    # and will never complete. Being cleared instead leaves no
+                    # fast-forward at all, which is an outcome rather than an
+                    # error.
+                    raise RuntimeError(
+                        f"Fast-forward {fast_forward_id!r} was replaced by "
+                        f"{current.fast_forward_id!r} on schedule {handle.id!r}"
+                    )
+            if info.HasField("effective_config") and not info.effective_config.enabled:
+                return False
+            await asyncio.sleep(_SCHEDULE_FAST_FORWARD_POLL_INTERVAL.total_seconds())
 
     @contextmanager
     def with_time_skipping_disabled(self) -> Iterator[None]:

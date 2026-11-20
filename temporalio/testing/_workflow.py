@@ -898,6 +898,34 @@ class _V2WorkflowEnvironment(_HasAServer):
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
         return await self._ts_skipper.get_time_skipping_info(handle)
 
+    async def fast_forward_schedule(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        duration: timedelta | float,
+        /,
+    ) -> bool:
+        return await self._ts_skipper.fast_forward_schedule(handle, duration)
+
+    async def set_schedule_time_skipping_config(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        config: TimeSkippingConfig | None,
+        /,
+    ) -> None:
+        await self._ts_skipper.set_schedule_time_skipping_config(handle, config)
+
+    async def get_schedule_time_skipping_info(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+    ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
+        return await self._ts_skipper.get_schedule_time_skipping_info(handle)
+
+    async def get_schedule_current_time(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+    ) -> datetime:
+        return await self._ts_skipper.get_schedule_current_time(handle)
+
 
 class _AssertionErrorInterceptor(
     temporalio.client.Interceptor, temporalio.worker.Interceptor
