@@ -337,18 +337,26 @@ async def test_fast_forward_schedule_raises_when_replaced(
                 ts_schedule_env.fast_forward_schedule(handle, timedelta(hours=3))
             )
             await _wait_for_fast_forward(ts_schedule_env, handle)
+            replacement_id = str(uuid.uuid4())
             await ts_schedule_env.set_schedule_time_skipping_config(
                 handle,
                 TimeSkippingConfig(
                     enabled=True,
                     fast_forward_config=FastForwardConfig(
-                        id=str(uuid.uuid4()), duration=timedelta(hours=9)
+                        id=replacement_id, duration=timedelta(hours=9)
                     ),
                 ),
             )
             with pytest.raises(RuntimeError) as err:
                 await pending
             assert "was replaced by" in str(err.value)
+            assert replacement_id in str(err.value)
+
+            info = await ts_schedule_env.get_schedule_time_skipping_info(handle)
+            assert info is not None
+            assert info.fast_forward_info.fast_forward_id == replacement_id, (
+                "the replacement should be the schedule's current fast-forward"
+            )
         finally:
             await handle.delete()
 
