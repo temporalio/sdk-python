@@ -538,6 +538,111 @@ class WorkflowEnvironment:
             "use WorkflowEnvironment.start_time_skipping_v2()."
         )
 
+    async def fast_forward_schedule(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+        duration: timedelta | float,  # pyright: ignore[reportUnusedParameter]
+        /,
+    ) -> bool:
+        """Advance a schedule's virtual clock by ``duration``, and wait for it.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Args:
+            handle: Target schedule.
+            duration: Advance by this amount (``timedelta``, or seconds as a
+                ``float``). Must be positive.
+
+        Returns:
+            True once the fast-forward reaches its target; False if it stopped
+            first.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "fast_forward_schedule requires a V2 time-skipping environment; "
+            "use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def set_schedule_time_skipping_config(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+        config: TimeSkippingConfig | None,  # pyright: ignore[reportUnusedParameter]
+        /,
+    ) -> None:
+        """Replace a schedule's time skipping configuration.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Args:
+            handle: Target schedule.
+            config: Configuration to apply. ``None`` clears it.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "set_schedule_time_skipping_config requires a V2 time-skipping "
+            "environment; use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def get_schedule_time_skipping_info(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+    ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
+        """Fetch a schedule's ``TimeSkippingInfo`` via ``DescribeSchedule``.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Returns:
+            The schedule's time skipping state, or ``None`` if time skipping has
+            never been enabled on it.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "get_schedule_time_skipping_info requires a V2 time-skipping "
+            "environment; use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def get_schedule_current_time(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+    ) -> datetime:
+        """Get a schedule's current virtual time.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Returns:
+            The schedule's virtual clock, falling back to wall-clock time if
+            time skipping has never been enabled on it.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "get_schedule_current_time requires a V2 time-skipping "
+            "environment; use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
 
 class _HasAServer(WorkflowEnvironment):
     """Shared base for envs that own an ``EphemeralServer`` to shut down."""
