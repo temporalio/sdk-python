@@ -1,5 +1,6 @@
 """Tests for schedule time skipping via the V2 test env."""
 
+import asyncio
 import uuid
 from datetime import timedelta
 from time import monotonic
@@ -251,3 +252,105 @@ async def test_schedule_time_skipping_config_at_create(
             )
         finally:
             await handle.delete()
+
+
+async def test_fast_forward_schedule_preserves_session_fields(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """A fast-forward carries over the session fields a write would reset."""
+    task_queue = "tq-" + str(uuid.uuid4())
+    async with new_worker(ts_env.client, ScheduleTargetWorkflow, task_queue=task_queue):
+        handle = await create_hourly_schedule(ts_env.client, task_queue)
+        try:
+            await handle.pause(note="hold while the session fields are set")
+            await ts_env.set_schedule_time_skipping_config(
+                handle,
+                TimeSkippingConfig(
+                    enabled=True,
+                    disable_propagation=True,
+                    max_session_skip_count=50,
+                    fast_forward_config=FastForwardConfig(
+                        id=str(uuid.uuid4()), duration=timedelta(hours=1)
+                    ),
+                ),
+            )
+            await handle.unpause(note="resume for the fast-forward")
+            assert await ts_env.fast_forward_schedule(handle, timedelta(hours=2))
+
+            info = await ts_env.get_schedule_time_skipping_info(handle)
+            assert info is not None
+            # 50 rather than 0: a reset shows the server default, not an empty
+            # field, so only a distinctive value proves the carry-over happened.
+            assert info.effective_config.max_session_skip_count == 50, (
+                f"expected max_session_skip_count 50, got "
+                f"{info.effective_config.max_session_skip_count}"
+            )
+            assert info.effective_config.disable_propagation
+        finally:
+            await handle.delete()
+
+
+async def test_fast_forward_schedule_raises_when_replaced(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """A fast-forward that a later one replaces can never complete, so it raises."""
+    task_queue = "tq-" + str(uuid.uuid4())
+    async with new_worker(ts_env.client, ScheduleTargetWorkflow, task_queue=task_queue):
+        handle = await create_hourly_schedule(ts_env.client, task_queue)
+        try:
+            # Paused, so the clock cannot advance and complete the first
+            # fast-forward before the replacement lands.
+            await handle.pause(note="hold for the replacement")
+            pending = asyncio.ensure_future(
+                ts_env.fast_forward_schedule(handle, timedelta(hours=3))
+            )
+            await _wait_for_fast_forward(ts_env, handle)
+            await ts_env.set_schedule_time_skipping_config(
+                handle,
+                TimeSkippingConfig(
+                    enabled=True,
+                    fast_forward_config=FastForwardConfig(
+                        id=str(uuid.uuid4()), duration=timedelta(hours=9)
+                    ),
+                ),
+            )
+            with pytest.raises(RuntimeError) as err:
+                await pending
+            assert "was replaced by" in str(err.value)
+        finally:
+            await handle.delete()
+
+
+async def test_fast_forward_schedule_returns_false_when_disabled(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """Disabling time skipping stops a pending fast-forward, which is an outcome."""
+    task_queue = "tq-" + str(uuid.uuid4())
+    async with new_worker(ts_env.client, ScheduleTargetWorkflow, task_queue=task_queue):
+        handle = await create_hourly_schedule(ts_env.client, task_queue)
+        try:
+            await handle.pause(note="hold for the disable")
+            pending = asyncio.ensure_future(
+                ts_env.fast_forward_schedule(handle, timedelta(hours=3))
+            )
+            await _wait_for_fast_forward(ts_env, handle)
+            await ts_env.set_schedule_time_skipping_config(
+                handle, TimeSkippingConfig(enabled=False)
+            )
+            assert await pending is False
+        finally:
+            await handle.delete()
+
+
+async def _wait_for_fast_forward(
+    ts_env: WorkflowEnvironment, handle: ScheduleHandle
+) -> None:
+    """Wait until the schedule has a fast-forward recorded on the server."""
+
+    async def check() -> None:
+        info = await ts_env.get_schedule_time_skipping_info(handle)
+        assert info is not None and info.HasField("fast_forward_info"), (
+            "expected the fast-forward to reach the server"
+        )
+
+    await assert_eventually(check, timeout=timedelta(seconds=15))
