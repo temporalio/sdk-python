@@ -8,6 +8,6 @@ __all__ = [
     "ActivityEnvironment",
     "FastForwardConfig",
     "TimeSkipper",
-    "WorkflowEnvironment",
     "TimeSkippingConfig",
+    "WorkflowEnvironment",
 ]

@@ -50,11 +50,27 @@ class TimeSkipper:
     .. warning::
        This API is experimental and unstable.
 
-    Wraps a client with an interceptor that stamps a ``TimeSkippingConfig``
-    on every workflow started through :py:attr:`client`. Use
-    :py:meth:`fast_forward` to advance a running workflow's virtual clock
-    (awaited the call to :py:meth:`fast_forward` waits for the fast-forward
-    to complete and the transition event to fire).
+    Wraps a client with an interceptor that stamps a `TimeSkippingConfig`
+    on every workflow started through :py:attr:`client`.
+
+    Workflows:
+
+    - :py:meth:`fast_forward`: advance a running workflow's virtual clock and
+      wait for the fast-forward to complete.
+    - :py:meth:`get_time_skipping_info`, :py:meth:`get_current_time`: read the
+      server's view of a workflow's time skipping.
+    - :py:meth:`with_time_skipping_disabled`: stop stamping newly started
+      workflows for the duration of a block.
+
+    Schedules, which are never stamped and must be configured explicitly:
+
+    - :py:meth:`fast_forward_schedule`: advance a schedule's virtual clock and
+      wait for the fast-forward.
+    - :py:meth:`set_schedule_time_skipping_config`: set or clear a schedule's
+      configuration.
+    - :py:meth:`get_schedule_time_skipping_info`,
+      :py:meth:`get_schedule_current_time`: read the server's view of a
+      schedule's time skipping.
 
     In tests, the same functionality is available via
     :py:class:`WorkflowEnvironment.start_time_skipping_v2`. Use
@@ -216,7 +232,7 @@ class TimeSkipper:
         self,
         handle: temporalio.client.WorkflowHandle[Any, Any],
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
-        """Fetch a workflow's ``TimeSkippingInfo`` via ``DescribeWorkflowExecution``.
+        """Fetch a workflow's `TimeSkippingInfo` via ``DescribeWorkflowExecution``.
 
         Returns ``None`` if time skipping has never been enabled on the
         workflow.
@@ -280,11 +296,11 @@ class TimeSkipper:
     ) -> None:
         """Replace a schedule's time skipping configuration.
 
-        Sent as a ``PatchSchedule``, which is where the server takes this field.
+        Sent as a `PatchSchedule`, which is where the server takes this field.
 
         Args:
             handle: Target schedule.
-            config: Configuration to apply. ``None`` clears it; the server reads
+            config: Configuration to apply. `None` clears it; the server reads
                 an absent config as "leave it alone", so this sends an explicitly
                 disabled one instead.
         """
@@ -310,7 +326,7 @@ class TimeSkipper:
         self,
         handle: temporalio.client.ScheduleHandle,
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
-        """Fetch a schedule's ``TimeSkippingInfo`` via ``DescribeSchedule``.
+        """Fetch a schedule's `TimeSkippingInfo` via `DescribeSchedule`.
 
         Returns:
             The schedule's time skipping state, or ``None`` if time skipping has

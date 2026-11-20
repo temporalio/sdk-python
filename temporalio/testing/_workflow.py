@@ -562,7 +562,9 @@ class WorkflowEnvironment:
             first.
 
         Raises:
-            RuntimeError: If called on a V1 or non-time-skipping environment.
+            ValueError: If `duration` is not positive.
+            RuntimeError: If called on a V1 or non-time-skipping environment, or
+                if a later fast-forward replaced this one.
         """
         raise RuntimeError(
             "fast_forward_schedule requires a V2 time-skipping environment; "
