@@ -610,7 +610,7 @@ class WorkflowEnvironment:
         :py:meth:`start_time_skipping_v2`).
 
         Returns:
-            The schedule's time skipping state, or `None` if time skipping has
+            The schedule's time-skipping state, or `None` if time skipping has
             never been enabled on it.
 
         Raises:
@@ -634,8 +634,9 @@ class WorkflowEnvironment:
         :py:meth:`start_time_skipping_v2`).
 
         Returns:
-            The schedule's virtual clock, falling back to wall-clock time if
-            time skipping has never been enabled on it.
+            The schedule's virtual clock, falling back to wall-clock time when
+            the schedule reports none — it has never had time skipping enabled,
+            or the server sent no current time.
 
         Raises:
             RuntimeError: If called on a V1 or non-time-skipping environment.

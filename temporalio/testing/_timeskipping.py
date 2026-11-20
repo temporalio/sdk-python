@@ -232,9 +232,9 @@ class TimeSkipper:
         self,
         handle: temporalio.client.WorkflowHandle[Any, Any],
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
-        """Fetch a workflow's `TimeSkippingInfo` via ``DescribeWorkflowExecution``.
+        """Fetch a workflow's `TimeSkippingInfo` via `DescribeWorkflowExecution`.
 
-        Returns ``None`` if time skipping has never been enabled on the
+        Returns `None` if time skipping has never been enabled on the
         workflow.
         """
         desc = await handle.describe()
@@ -329,7 +329,7 @@ class TimeSkipper:
         """Fetch a schedule's `TimeSkippingInfo` via `DescribeSchedule`.
 
         Returns:
-            The schedule's time skipping state, or ``None`` if time skipping has
+            The schedule's time-skipping state, or ``None`` if time skipping has
             never been enabled on it.
         """
         desc = await handle.describe()
