@@ -22,6 +22,7 @@ from nexusrpc import OutputT
 from typing_extensions import Required, Self, TypedDict
 
 import temporalio.activity
+import temporalio.api.common.v1
 import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.converter
@@ -2663,6 +2664,7 @@ class Client:
         ) = None,
         rpc_metadata: Mapping[str, str | bytes] = {},
         rpc_timeout: timedelta | None = None,
+        time_skipping_config: temporalio.api.common.v1.TimeSkippingConfig | None = None,
     ) -> ScheduleHandle:
         """Create a schedule and return its handle.
 
@@ -2682,6 +2684,15 @@ class Client:
             rpc_metadata: Headers used on the RPC call. Keys here override
                 client-level RPC metadata keys.
             rpc_timeout: Optional RPC deadline to set for the RPC call.
+            time_skipping_config: Time skipping (V2) configuration for the
+                schedule, applied as part of the schedule's initial patch. A
+                bounded `fast_forward_config` is required; a schedule has no end
+                to skip to, so the server rejects unbounded time skipping on one.
+                Prefer :py:meth:`temporalio.testing.TimeSkipper.fast_forward_schedule`
+                for driving a schedule's clock after creation.
+
+                .. warning::
+                   This API is experimental and unstable.
 
         Returns:
             A handle to the created schedule.
@@ -2701,6 +2712,7 @@ class Client:
                 search_attributes=search_attributes,
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
+                time_skipping_config=time_skipping_config,
             )
         )
 

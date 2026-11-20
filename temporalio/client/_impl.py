@@ -1340,7 +1340,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
             )
 
         initial_patch: temporalio.api.schedule.v1.SchedulePatch | None = None
-        if input.trigger_immediately or input.backfill:
+        if input.trigger_immediately or input.backfill or input.time_skipping_config:
             initial_patch = temporalio.api.schedule.v1.SchedulePatch(
                 trigger_immediately=temporalio.api.schedule.v1.TriggerImmediatelyRequest(
                     overlap_policy=temporalio.api.enums.v1.ScheduleOverlapPolicy.ValueType(
@@ -1352,6 +1352,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 backfill_request=[b._to_proto() for b in input.backfill]
                 if input.backfill
                 else None,
+                time_skipping_config=input.time_skipping_config,
             )
         try:
             request = temporalio.api.workflowservice.v1.CreateScheduleRequest(
