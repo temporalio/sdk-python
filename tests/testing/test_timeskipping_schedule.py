@@ -4,21 +4,33 @@ import asyncio
 import uuid
 from datetime import timedelta
 from time import monotonic
+from typing import Any
 
 import pytest
 
+import temporalio.api.common.v1
 from temporalio import workflow
+from temporalio.api.enums.v1 import event_type_pb2 as _event_type
 from temporalio.client import (
     Client,
     Schedule,
+    ScheduleActionExecutionStartWorkflow,
     ScheduleActionStartWorkflow,
     ScheduleHandle,
     ScheduleIntervalSpec,
     ScheduleSpec,
+    WorkflowHandle,
 )
-from temporalio.testing import TimeSkippingConfig, WorkflowEnvironment
-from temporalio.testing._timeskipping import FastForwardConfig
+from temporalio.testing import (
+    FastForwardConfig,
+    TimeSkippingConfig,
+    WorkflowEnvironment,
+)
 from tests.helpers import assert_eventually, new_worker
+from tests.helpers.time_skipping import (
+    assert_time_was_not_skipped,
+    assert_time_was_skipped,
+)
 
 
 @workflow.defn
@@ -34,14 +46,15 @@ async def create_hourly_schedule(
     client: Client,
     task_queue: str,
     *,
-    time_skipping_config: TimeSkippingConfig | None = None,
+    workflow: Any = ScheduleTargetWorkflow.run,
+    time_skipping_config: temporalio.api.common.v1.TimeSkippingConfig | None = None,
 ) -> ScheduleHandle:
     """Create a schedule that fires once an hour."""
     return await client.create_schedule(
         "sched-" + str(uuid.uuid4()),
         Schedule(
             action=ScheduleActionStartWorkflow(
-                ScheduleTargetWorkflow.run,
+                workflow,
                 id="swf-" + str(uuid.uuid4()),
                 task_queue=task_queue,
                 execution_timeout=timedelta(hours=24),
@@ -51,9 +64,7 @@ async def create_hourly_schedule(
                 intervals=[ScheduleIntervalSpec(every=timedelta(hours=1))]
             ),
         ),
-        time_skipping_config=time_skipping_config._to_proto()
-        if time_skipping_config
-        else None,
+        time_skipping_config=time_skipping_config,
     )
 
 
@@ -216,6 +227,12 @@ async def test_set_schedule_time_skipping_config_disables(
                     ),
                 ),
             )
+            before = await ts_schedule_env.get_schedule_time_skipping_info(handle)
+            assert before is not None
+            assert before.effective_config.enabled, (
+                "the fast-forward should be in flight before it is disabled"
+            )
+
             await ts_schedule_env.set_schedule_time_skipping_config(
                 handle, TimeSkippingConfig(enabled=False)
             )
@@ -226,7 +243,7 @@ async def test_set_schedule_time_skipping_config_disables(
             await handle.delete()
 
 
-async def test_nil_config_clears_schedule_time_skipping(
+async def test_none_config_clears_schedule_time_skipping(
     ts_schedule_env: WorkflowEnvironment,
 ) -> None:
     """A None config clears the schedule's time skipping rather than leaving it alone."""
@@ -246,6 +263,12 @@ async def test_nil_config_clears_schedule_time_skipping(
                     ),
                 ),
             )
+            before = await ts_schedule_env.get_schedule_time_skipping_info(handle)
+            assert before is not None
+            assert before.effective_config.enabled, (
+                "the fast-forward should be in flight before it is cleared"
+            )
+
             await ts_schedule_env.set_schedule_time_skipping_config(handle, None)
             info = await ts_schedule_env.get_schedule_time_skipping_info(handle)
             assert info is not None
@@ -265,12 +288,7 @@ async def test_schedule_time_skipping_config_at_create(
         handle = await create_hourly_schedule(
             ts_schedule_env.client,
             task_queue,
-            time_skipping_config=TimeSkippingConfig(
-                enabled=True,
-                fast_forward_config=FastForwardConfig(
-                    id=str(uuid.uuid4()), duration=timedelta(hours=3)
-                ),
-            ),
+            time_skipping_config=_time_skipping_config_proto(timedelta(hours=3)),
         )
         try:
             await assert_schedule_actions(
@@ -329,13 +347,13 @@ async def test_fast_forward_schedule_raises_when_replaced(
         ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
     ):
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
+        # Paused, so the clock cannot advance and complete the first
+        # fast-forward before the replacement lands.
+        await handle.pause(note="hold for the replacement")
+        pending = asyncio.ensure_future(
+            ts_schedule_env.fast_forward_schedule(handle, timedelta(hours=3))
+        )
         try:
-            # Paused, so the clock cannot advance and complete the first
-            # fast-forward before the replacement lands.
-            await handle.pause(note="hold for the replacement")
-            pending = asyncio.ensure_future(
-                ts_schedule_env.fast_forward_schedule(handle, timedelta(hours=3))
-            )
             await _wait_for_fast_forward(ts_schedule_env, handle)
             replacement_id = str(uuid.uuid4())
             await ts_schedule_env.set_schedule_time_skipping_config(
@@ -348,7 +366,7 @@ async def test_fast_forward_schedule_raises_when_replaced(
                 ),
             )
             with pytest.raises(RuntimeError) as err:
-                await pending
+                await pending  # noqa: PT012
             assert "was replaced by" in str(err.value)
             assert replacement_id in str(err.value)
 
@@ -358,6 +376,7 @@ async def test_fast_forward_schedule_raises_when_replaced(
                 "the replacement should be the schedule's current fast-forward"
             )
         finally:
+            pending.cancel()
             await handle.delete()
 
 
@@ -370,17 +389,18 @@ async def test_fast_forward_schedule_returns_false_when_disabled(
         ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
     ):
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
+        await handle.pause(note="hold for the disable")
+        pending = asyncio.ensure_future(
+            ts_schedule_env.fast_forward_schedule(handle, timedelta(hours=3))
+        )
         try:
-            await handle.pause(note="hold for the disable")
-            pending = asyncio.ensure_future(
-                ts_schedule_env.fast_forward_schedule(handle, timedelta(hours=3))
-            )
             await _wait_for_fast_forward(ts_schedule_env, handle)
             await ts_schedule_env.set_schedule_time_skipping_config(
                 handle, TimeSkippingConfig(enabled=False)
             )
             assert await pending is False
         finally:
+            pending.cancel()
             await handle.delete()
 
 
@@ -396,3 +416,136 @@ async def _wait_for_fast_forward(
         )
 
     await assert_eventually(check, timeout=timedelta(seconds=15))
+
+
+def _time_skipping_config_proto(
+    duration: timedelta,
+) -> temporalio.api.common.v1.TimeSkippingConfig:
+    """Build the proto `create_schedule` takes, which is not the public dataclass."""
+    proto = temporalio.api.common.v1.TimeSkippingConfig(enabled=True)
+    proto.fast_forward_config.id = str(uuid.uuid4())
+    proto.fast_forward_config.duration.FromTimedelta(duration)
+    return proto
+
+
+@workflow.defn
+class ScheduleSleepTargetWorkflow:
+    """Sleeps an hour, so the action only finishes quickly if skipping propagated."""
+
+    @workflow.run
+    async def run(self) -> str:
+        await workflow.sleep(timedelta(hours=1))
+        return "done"
+
+
+async def _started_workflow_handle(
+    client: Client, handle: ScheduleHandle
+) -> WorkflowHandle:
+    """Wait for the schedule to start a workflow, and return a handle to it."""
+
+    async def check() -> None:
+        desc = await handle.describe()
+        assert desc.info.recent_actions, "expected the schedule to start a workflow"
+        result = desc.info.recent_actions[0].action
+        assert isinstance(result, ScheduleActionExecutionStartWorkflow), (
+            "expected the action to be a started workflow"
+        )
+        assert result.first_execution_run_id, (
+            "expected the started workflow to be recorded"
+        )
+
+    await assert_eventually(check, timeout=timedelta(seconds=20))
+    desc = await handle.describe()
+    action = desc.info.recent_actions[0].action
+    assert isinstance(action, ScheduleActionExecutionStartWorkflow)
+    return client.get_workflow_handle(
+        action.workflow_id, run_id=action.first_execution_run_id
+    )
+
+
+async def _started_event_propagation(
+    wf_handle: WorkflowHandle,
+) -> temporalio.api.common.v1.TimeSkippingStatePropagation | None:
+    """Read time_skipping_state_propagation off the workflow's started event."""
+    async for event in wf_handle.fetch_history_events():
+        if event.event_type == _event_type.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
+            attrs = event.workflow_execution_started_event_attributes
+            if attrs.HasField("time_skipping_state_propagation"):
+                return attrs.time_skipping_state_propagation
+            return None
+    return None
+
+
+async def test_schedule_propagates_time_skipping_to_workflows(
+    ts_schedule_env: WorkflowEnvironment,
+) -> None:
+    """A time-skipped schedule's actions inherit skipping, so their sleeps are skipped."""
+    task_queue = "tq-" + str(uuid.uuid4())
+    async with new_worker(
+        ts_schedule_env.client, ScheduleSleepTargetWorkflow, task_queue=task_queue
+    ):
+        handle = await create_hourly_schedule(
+            ts_schedule_env.client, task_queue, workflow=ScheduleSleepTargetWorkflow.run
+        )
+        try:
+            wall_start = monotonic()
+            assert await ts_schedule_env.fast_forward_schedule(
+                handle, timedelta(hours=2)
+            )
+            wf_handle = await _started_workflow_handle(ts_schedule_env.client, handle)
+
+            propagation = await _started_event_propagation(wf_handle)
+            assert propagation is not None, (
+                "the schedule's action has no time_skipping_state_propagation on "
+                "its WorkflowExecutionStarted event"
+            )
+
+            # The action sleeps an hour; without propagation this would not return.
+            await wf_handle.result()
+            await assert_time_was_skipped(wf_handle)
+            elapsed = monotonic() - wall_start
+            assert elapsed < 60, (
+                f"the schedule's 1h-sleeping action took {elapsed}s wall time"
+            )
+        finally:
+            await handle.delete()
+
+
+async def test_schedule_with_propagation_disabled(
+    ts_schedule_env: WorkflowEnvironment,
+) -> None:
+    """disable_propagation keeps the schedule skipping but leaves its actions alone."""
+    task_queue = "tq-" + str(uuid.uuid4())
+    async with new_worker(
+        ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
+    ):
+        handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
+        try:
+            await ts_schedule_env.set_schedule_time_skipping_config(
+                # Enabled is left false: the server requires a fast-forward
+                # whenever a schedule enables skipping, and this write only
+                # needs to record the flag for fast_forward_schedule to carry.
+                handle,
+                TimeSkippingConfig(enabled=False, disable_propagation=True),
+            )
+            assert await ts_schedule_env.fast_forward_schedule(
+                handle, timedelta(hours=2)
+            ), "the schedule's own clock should still fast-forward"
+
+            wf_handle = await _started_workflow_handle(ts_schedule_env.client, handle)
+            propagation = await _started_event_propagation(wf_handle)
+            assert propagation is not None, "virtual start time should still propagate"
+            assert not propagation.HasField("fast_forward_target_time"), (
+                "disable_propagation was set, but the action inherited a "
+                f"fast-forward target: {propagation}"
+            )
+
+            info = await ts_schedule_env.get_time_skipping_info(wf_handle)
+            if info is not None and info.HasField("effective_config"):
+                assert not info.effective_config.enabled, (
+                    "disable_propagation was set, but the action has time "
+                    "skipping enabled"
+                )
+            await assert_time_was_not_skipped(wf_handle)
+        finally:
+            await handle.delete()
