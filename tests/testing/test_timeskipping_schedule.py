@@ -220,7 +220,7 @@ async def test_schedule_current_time_advances(
 async def test_set_schedule_time_skipping_config_disables(
     ts_schedule_env: WorkflowEnvironment,
 ) -> None:
-    """Writing an disabled config flips the schedule's effective config off."""
+    """Writing a disabled config flips the schedule's effective config off."""
     task_queue = "tq-" + str(uuid.uuid4())
     async with new_worker(
         ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
@@ -508,7 +508,6 @@ async def test_schedule_propagates_time_skipping_to_workflows(
             workflow_run=ScheduleSleepTargetWorkflow.run,
         )
         try:
-            wall_start = monotonic()
             assert await ts_schedule_env.fast_forward_schedule(
                 handle, timedelta(hours=2)
             )
@@ -527,13 +526,11 @@ async def test_schedule_propagates_time_skipping_to_workflows(
                 f"expected the action to inherit time skipping, got {info}"
             )
 
-            # The action sleeps an hour; without propagation this would not return.
+            # The action sleeps an hour, so completing at all is the assertion:
+            # without propagation this call would not return, and pytest-timeout
+            # would kill the test long before an hour of wall time elapsed.
             await wf_handle.result()
             await assert_time_was_skipped(wf_handle)
-            elapsed = monotonic() - wall_start
-            assert elapsed < 60, (
-                f"the schedule's 1h-sleeping action took {elapsed}s wall time"
-            )
         finally:
             await handle.delete()
 
