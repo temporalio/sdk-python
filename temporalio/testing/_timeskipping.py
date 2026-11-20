@@ -309,7 +309,6 @@ class TimeSkipper:
     async def get_schedule_time_skipping_info(
         self,
         handle: temporalio.client.ScheduleHandle,
-        /,
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
         """Fetch a schedule's ``TimeSkippingInfo`` via ``DescribeSchedule``.
 
@@ -323,13 +322,13 @@ class TimeSkipper:
     async def get_schedule_current_time(
         self,
         handle: temporalio.client.ScheduleHandle,
-        /,
     ) -> datetime:
         """Get a schedule's current virtual time.
 
         Returns:
-            The schedule's virtual clock, falling back to wall-clock time if time
-            skipping has never been enabled on it (the two coincide in that case).
+            The schedule's virtual clock, falling back to wall-clock time when
+            the schedule reports none — it has never had time skipping enabled,
+            or the server sent no current time.
         """
         info = await self.get_schedule_time_skipping_info(handle)
         if info is None or not info.HasField("current_time"):
@@ -352,8 +351,8 @@ class TimeSkipper:
 
         Returns:
             True once the fast-forward reaches its target, and False if it
-            stopped first — time skipping switched off, or the session's skip
-            budget spent.
+            stopped first — time skipping switched off, the session's skip
+            budget spent, or the schedule reporting no time skipping at all.
 
         Raises:
             ValueError: If `duration` is not positive.
@@ -412,9 +411,7 @@ class TimeSkipper:
                         return True
                 elif current.fast_forward_id:
                     # A different fast-forward is current, so ours was replaced
-                    # and will never complete. Being cleared instead leaves no
-                    # fast-forward at all, which is an outcome rather than an
-                    # error.
+                    # and can never complete.
                     raise RuntimeError(
                         f"Fast-forward {fast_forward_id!r} was replaced by "
                         f"{current.fast_forward_id!r} on schedule {handle.id!r}"
