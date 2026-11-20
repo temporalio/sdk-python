@@ -544,7 +544,7 @@ class WorkflowEnvironment:
         duration: timedelta | float,  # pyright: ignore[reportUnusedParameter]
         /,
     ) -> bool:
-        """Advance a schedule's virtual clock by ``duration``, and wait for it.
+        """Advance a schedule's virtual clock by `duration`, and wait for it.
 
         .. warning::
            This API is experimental and unstable.
@@ -554,8 +554,8 @@ class WorkflowEnvironment:
 
         Args:
             handle: Target schedule.
-            duration: Advance by this amount (``timedelta``, or seconds as a
-                ``float``). Must be positive.
+            duration: Advance by this amount (`timedelta`, or seconds as a
+                `float`). Must be positive.
 
         Returns:
             True once the fast-forward reaches its target; False if it stopped
@@ -577,7 +577,7 @@ class WorkflowEnvironment:
         config: TimeSkippingConfig | None,  # pyright: ignore[reportUnusedParameter]
         /,
     ) -> None:
-        """Replace a schedule's time skipping configuration.
+        """Replace a schedule's time-skipping configuration.
 
         .. warning::
            This API is experimental and unstable.
@@ -587,7 +587,7 @@ class WorkflowEnvironment:
 
         Args:
             handle: Target schedule.
-            config: Configuration to apply. ``None`` clears it.
+            config: Configuration to apply. `None` clears it.
 
         Raises:
             RuntimeError: If called on a V1 or non-time-skipping environment.
@@ -601,7 +601,7 @@ class WorkflowEnvironment:
         self,
         handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
-        """Fetch a schedule's ``TimeSkippingInfo`` via ``DescribeSchedule``.
+        """Fetch a schedule's `TimeSkippingInfo` via `DescribeSchedule`.
 
         .. warning::
            This API is experimental and unstable.
@@ -610,7 +610,7 @@ class WorkflowEnvironment:
         :py:meth:`start_time_skipping_v2`).
 
         Returns:
-            The schedule's time skipping state, or ``None`` if time skipping has
+            The schedule's time skipping state, or `None` if time skipping has
             never been enabled on it.
 
         Raises:

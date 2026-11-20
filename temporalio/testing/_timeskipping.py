@@ -294,7 +294,7 @@ class TimeSkipper:
         config: TimeSkippingConfig | None,
         /,
     ) -> None:
-        """Replace a schedule's time skipping configuration.
+        """Replace a schedule's time-skipping configuration.
 
         Sent as a `PatchSchedule`, which is where the server takes this field.
 
