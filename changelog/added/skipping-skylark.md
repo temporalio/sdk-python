@@ -1,0 +1,2 @@
+`TimeSkipper` now drives a schedule's virtual clock as well as a workflow's: `fast_forward_schedule`, `set_schedule_time_skipping_config`, `get_schedule_time_skipping_info` and `get_schedule_current_time`, mirrored on the time-skipping V2 environment.
+`Client.create_schedule` takes a `time_skipping_config`, applied as part of the schedule's initial patch, and `ScheduleInfo` surfaces `time_skipping_info`.
