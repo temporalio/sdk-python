@@ -22,7 +22,6 @@ from nexusrpc import OutputT
 from typing_extensions import Required, Self, TypedDict
 
 import temporalio.activity
-import temporalio.api.common.v1
 import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.converter
@@ -2664,7 +2663,7 @@ class Client:
         ) = None,
         rpc_metadata: Mapping[str, str | bytes] = {},
         rpc_timeout: timedelta | None = None,
-        time_skipping_config: temporalio.api.common.v1.TimeSkippingConfig | None = None,
+        time_skipping_config: temporalio.common.TimeSkippingConfig | None = None,
     ) -> ScheduleHandle:
         """Create a schedule and return its handle.
 

@@ -1356,7 +1356,9 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 backfill_request=[b._to_proto() for b in input.backfill]
                 if input.backfill
                 else None,
-                time_skipping_config=input.time_skipping_config,
+                time_skipping_config=input.time_skipping_config._to_proto()
+                if input.time_skipping_config is not None
+                else None,
             )
         try:
             request = temporalio.api.workflowservice.v1.CreateScheduleRequest(
