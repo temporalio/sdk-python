@@ -5,7 +5,7 @@ from collections.abc import AsyncGenerator
 import pytest_asyncio
 
 from temporalio.testing import WorkflowEnvironment
-from tests import DEV_SERVER_DOWNLOAD_VERSION, SCHEDULE_DEV_SERVER_DOWNLOAD_VERSION
+from tests import DEV_SERVER_DOWNLOAD_VERSION
 
 
 @pytest_asyncio.fixture(scope="module")  # type: ignore[reportUntypedFunctionDecorator]
@@ -25,7 +25,7 @@ async def ts_env() -> AsyncGenerator[WorkflowEnvironment, None]:
 async def ts_schedule_env() -> AsyncGenerator[WorkflowEnvironment, None]:
     """Module-scoped V2 dev server with the CHASM scheduler turned on."""
     async with await WorkflowEnvironment.start_time_skipping_v2(
-        dev_server_download_version=SCHEDULE_DEV_SERVER_DOWNLOAD_VERSION,
+        dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
         # system.chasmSchedulerTimeSkippingEnabled is the key that turns
         # schedule time skipping on; without this block PatchSchedule fails
         # with "schedule time skipping is not enabled for the namespace". The
