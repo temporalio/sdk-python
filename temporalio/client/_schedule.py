@@ -1208,7 +1208,7 @@ class ScheduleInfo:
     last_updated_at: datetime | None
     """When the schedule was last updated."""
 
-    time_skipping_info: temporalio.api.common.v1.TimeSkippingInfo | None = None
+    time_skipping_info: temporalio.common.TimeSkippingInfo | None = None
     """Time skipping state for this schedule, or `None` if time skipping has
     never been enabled on it.
 
@@ -1237,7 +1237,9 @@ class ScheduleInfo:
             last_updated_at=info.update_time.ToDatetime().replace(tzinfo=timezone.utc)
             if info.HasField("update_time")
             else None,
-            time_skipping_info=info.time_skipping_info
+            time_skipping_info=temporalio.common.TimeSkippingInfo._from_proto(
+                info.time_skipping_info
+            )
             if info.HasField("time_skipping_info")
             else None,
         )

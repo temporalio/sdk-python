@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -17,68 +16,13 @@ import temporalio.api.workflow.v1
 import temporalio.api.workflowservice.v1
 import temporalio.client
 from temporalio.api.enums.v1.time_skipping_pb2 import FastForwardPollingResult
+from temporalio.common import FastForwardConfig, TimeSkippingConfig
 
-
-@dataclass(frozen=True)
-class FastForwardConfig:
-    """One-shot fast-forward within a :py:class:`TimeSkippingConfig`.
-
-    .. warning::
-       This API is experimental and unstable.
-    """
-
-    id: str
-    """Identifies this fast-forward for ``PollWorkflowExecutionTimeSkipping``."""
-
-    duration: timedelta
-    """Advance the workflow's virtual time by this amount. Time skipping
-    auto-disables when the target time is reached."""
-
-    def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
-        proto = temporalio.api.common.v1.FastForwardConfig(id=self.id)
-        proto.duration.FromTimedelta(self.duration)
-        return proto
-
-
-@dataclass(frozen=True)
-class TimeSkippingConfig:
-    """Per-workflow time skipping configuration.
-
-    .. warning::
-       This API is experimental and unstable.
-    """
-
-    enabled: bool = True
-    """Whether time skipping is enabled for the workflow."""
-
-    fast_forward_config: FastForwardConfig | None = None
-    """One-shot fast-forward. ``None`` means skip unbounded until completion
-    (when :py:attr:`enabled` is true) or no skipping at all (when it is false)."""
-
-    disable_propagation: bool = False
-    """If true, child workflows do not inherit the ``enabled`` flag. Virtual
-    start time inherits regardless."""
-
-    max_session_skip_count: int = 0
-    """Max skips permitted within one time-skipping session (from when
-    skipping is enabled until it is disabled). Once reached, the server
-    auto-disables time skipping. Use ``0`` for server default."""
-
-    def __post_init__(self) -> None:
-        """Validates that a fast-forward isn't configured with skipping off."""
-        if not self.enabled and self.fast_forward_config is not None:
-            raise ValueError("fast_forward_config cannot be set when enabled is False")
-
-    def _to_proto(self) -> temporalio.api.common.v1.TimeSkippingConfig:
-        proto = temporalio.api.common.v1.TimeSkippingConfig(
-            enabled=self.enabled,
-            disable_propagation=self.disable_propagation,
-            max_session_skip_count=self.max_session_skip_count,
-        )
-        if self.fast_forward_config is not None:
-            proto.fast_forward_config.CopyFrom(self.fast_forward_config._to_proto())
-        return proto
-
+__all__ = [
+    "FastForwardConfig",
+    "TimeSkipper",
+    "TimeSkippingConfig",
+]
 
 _TERMINAL_EVENT_TYPES = frozenset(
     {
