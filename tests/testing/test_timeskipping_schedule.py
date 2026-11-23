@@ -428,6 +428,27 @@ async def test_fast_forward_schedule_returns_false_when_disabled(
             await handle.delete()
 
 
+async def test_poll_schedule_fast_forward_requires_an_id(
+    ts_schedule_env: WorkflowEnvironment,
+) -> None:
+    """Polling for no fast-forward is a mistake in the call, not something to wait out."""
+    task_queue = "tq-" + str(uuid.uuid4())
+    handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
+    try:
+        with pytest.raises(ValueError) as err:
+            # The timeout only matters if the guard regresses: it turns a
+            # 60s wait on a fast-forward that cannot exist into a fast failure.
+            await ts_schedule_env.poll_schedule_fast_forward(
+                handle, "", timeout=timedelta(seconds=2)
+            )
+        assert "fast_forward_id" in str(err.value)
+        # No assert_time_was_skipped, and none is possible: the call is rejected
+        # before it reaches the server, so no workflow runs and no
+        # TIME_SKIPPING_TRANSITIONED event can fire either way.
+    finally:
+        await handle.delete()
+
+
 async def test_poll_schedule_fast_forward_waits_for_another_callers_fast_forward(
     ts_schedule_env: WorkflowEnvironment,
 ) -> None:
