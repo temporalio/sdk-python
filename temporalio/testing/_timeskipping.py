@@ -99,8 +99,9 @@ class TimeSkipper:
 
     - :py:meth:`fast_forward`: advance a running workflow's virtual clock and
       wait for the fast-forward to complete.
-    - :py:meth:`get_time_skipping_info`, :py:meth:`get_current_time`: read the
-      server's view of a workflow's time skipping.
+    - :py:meth:`get_time_skipping_info`: the server's view of a workflow's
+      time skipping.
+    - :py:meth:`get_current_time`: a workflow's virtual clock.
     - :py:meth:`with_time_skipping_disabled`: stop stamping newly started
       workflows for the duration of a block.
 
@@ -112,9 +113,9 @@ class TimeSkipper:
       elsewhere, bounded by a deadline.
     - :py:meth:`set_schedule_time_skipping_config`: set or clear a schedule's
       configuration.
-    - :py:meth:`get_schedule_time_skipping_info`,
-      :py:meth:`get_schedule_current_time`: read the server's view of a
+    - :py:meth:`get_schedule_time_skipping_info`: the server's view of a
       schedule's time skipping.
+    - :py:meth:`get_schedule_current_time`: a schedule's virtual clock.
 
     In tests, the same functionality is available via
     :py:class:`WorkflowEnvironment.start_time_skipping_v2`. Use
