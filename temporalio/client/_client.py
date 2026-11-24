@@ -2685,10 +2685,7 @@ class Client:
             rpc_timeout: Optional RPC deadline to set for the RPC call.
             time_skipping_config: Time skipping (V2) configuration for the
                 schedule, applied as part of the schedule's initial patch. A
-                bounded `fast_forward_config` is required; a schedule has no end
-                to skip to, so the server rejects unbounded time skipping on one.
-                Prefer :py:meth:`temporalio.testing.TimeSkipper.fast_forward_schedule`
-                for driving a schedule's clock after creation.
+                bounded `fast_forward_config` is required.
 
                 .. warning::
                    This API is experimental and unstable.
