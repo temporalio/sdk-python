@@ -108,6 +108,8 @@ class TimeSkipper:
 
     - :py:meth:`fast_forward_schedule`: advance a schedule's virtual clock and
       wait for the fast-forward.
+    - :py:meth:`poll_schedule_fast_forward`: wait for a fast-forward issued
+      elsewhere, bounded by a deadline.
     - :py:meth:`set_schedule_time_skipping_config`: set or clear a schedule's
       configuration.
     - :py:meth:`get_schedule_time_skipping_info`,
