@@ -507,10 +507,8 @@ async def test_poll_schedule_fast_forward_reports_skipping_never_took_effect(
 ) -> None:
     """A schedule that reports no time skipping is diagnosed, not silently False.
 
-    This is the shape a namespace with schedule time skipping switched off
-    produces: the server takes the config and drops it, so the schedule reports
-    nothing back. Reproduced here by waiting on a fast-forward the schedule was
-    never given, which leaves it in the same state.
+    This handles the case of a server that pre-dates time skipping; it fakes it
+    by not starting any fast forward, and waiting on a dummy fast forward ID.
     """
     task_queue = "tq-" + str(uuid.uuid4())
     async with new_worker(
@@ -524,7 +522,38 @@ async def test_poll_schedule_fast_forward_reports_skipping_never_took_effect(
                     handle, str(uuid.uuid4()), timeout=timedelta(seconds=2)
                 )
             assert "never reported fast-forward" in str(err.value)
-            assert "not enabled for this namespace" in str(err.value)
+            assert "reports no time skipping at all" in str(err.value)
+        finally:
+            await handle.delete()
+
+
+async def test_poll_schedule_fast_forward_detects_bad_fast_forward_id(
+    ts_schedule_env: WorkflowEnvironment,
+) -> None:
+    task_queue = "tq-" + str(uuid.uuid4())
+    async with new_worker(
+        ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
+    ):
+        handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
+        try:
+            await handle.pause(note="hold so the fast-forward stays current")
+            current_id = str(uuid.uuid4())
+            await ts_schedule_env.set_schedule_time_skipping_config(
+                handle,
+                TimeSkippingConfig(
+                    enabled=True,
+                    fast_forward_config=FastForwardConfig(
+                        id=current_id, duration=timedelta(hours=3)
+                    ),
+                ),
+            )
+            await _wait_for_fast_forward(ts_schedule_env, handle)
+            with pytest.raises(TimeoutError) as err:
+                await ts_schedule_env.poll_schedule_fast_forward(
+                    handle, str(uuid.uuid4()), timeout=timedelta(seconds=2)
+                )
+            assert current_id in str(err.value)
+            assert "check the ID" in str(err.value)
         finally:
             await handle.delete()
 
@@ -616,16 +645,11 @@ async def test_schedule_propagates_time_skipping_to_workflows(
                 "its WorkflowExecutionStarted event"
             )
 
-            # The action inherits the schedule's config, which is the absence
-            # test_schedule_with_propagation_disabled asserts.
             info = await ts_schedule_env.get_time_skipping_info(wf_handle)
             assert info is not None and info.effective_config.enabled, (
                 f"expected the action to inherit time skipping, got {info}"
             )
 
-            # The action sleeps an hour, so completing at all is the assertion:
-            # without propagation this call would not return, and pytest-timeout
-            # would kill the test long before an hour of wall time elapsed.
             await wf_handle.result()
             await assert_time_was_skipped(wf_handle)
         finally:
@@ -643,9 +667,8 @@ async def test_schedule_with_propagation_disabled(
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
         try:
             await ts_schedule_env.set_schedule_time_skipping_config(
-                # Enabled is left false: the server requires a fast-forward
-                # whenever a schedule enables skipping, and this write only
-                # needs to record the flag for fast_forward_schedule to carry.
+                # Skipping does not need to be enabled, we're just checking the
+                # propagation.
                 handle,
                 TimeSkippingConfig(enabled=False, disable_propagation=True),
             )
