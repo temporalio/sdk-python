@@ -1583,18 +1583,17 @@ class TimeSkippingInfo:
 
     effective_config: TimeSkippingConfig | None
     """The configuration actually in force, which can differ from the one last
-    set: defaulted fields are filled in, and :py:attr:`TimeSkippingConfig.enabled`
-    goes false once skipping stops."""
+    set."""
 
     fast_forward_info: TimeSkippingFastForwardInfo | None
     """The current fast-forward, if any. The server leaves it in place after
-    completion, so check :py:attr:`TimeSkippingFastForwardInfo.has_completed`
-    rather than treating a non-`None` value as one still in flight."""
+    completion; use :py:attr:`TimeSkippingFastForwardInfo.has_completed`
+    to check for completion."""
 
     current_session_skip_count: int
     """Skips accumulated in the current session, bounded by
     :py:attr:`TimeSkippingConfig.max_session_skip_count`. Resets whenever that
-    cap changes."""
+    limit changes."""
 
     @staticmethod
     def _from_proto(
