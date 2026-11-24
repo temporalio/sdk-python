@@ -666,28 +666,26 @@ async def test_schedule_with_propagation_disabled(
     ):
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
         try:
+            fast_forward_id = str(uuid.uuid4())
             await ts_schedule_env.set_schedule_time_skipping_config(
-                # Skipping does not need to be enabled, we're just checking the
-                # propagation.
                 handle,
-                TimeSkippingConfig(enabled=False, disable_propagation=True),
+                TimeSkippingConfig(
+                    enabled=True,
+                    disable_propagation=True,
+                    fast_forward_config=FastForwardConfig(
+                        id=fast_forward_id, duration=timedelta(hours=2)
+                    ),
+                ),
             )
-            assert await ts_schedule_env.fast_forward_schedule(
-                handle, timedelta(hours=2)
-            ), "the schedule's own clock should still fast-forward"
+            result = await ts_schedule_env.poll_schedule_fast_forward(
+                handle, fast_forward_id
+            )
+            assert result.completed, "the schedule's own clock should still skip"
 
             wf_handle = await _started_workflow_handle(ts_schedule_env.client, handle)
             propagation = await _started_event_propagation(wf_handle)
             assert propagation is not None, "virtual start time should still propagate"
 
-            # This is what actually distinguishes propagation on from off, and
-            # it stands in for the usual assert_time_was_not_skipped: this
-            # action returns immediately, so no TIME_SKIPPING_TRANSITIONED
-            # event fires whether or not propagation was disabled, and the
-            # helper would pass either way. The started event's
-            # fast_forward_target_time does not cross into a new execution
-            # either way either, so it cannot tell them apart. What the action
-            # inherits is the config — here, nothing but a virtual start time.
             info = await ts_schedule_env.get_time_skipping_info(wf_handle)
             assert info is not None
             assert not info.effective_config.enabled, (
