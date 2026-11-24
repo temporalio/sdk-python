@@ -26,11 +26,6 @@ async def ts_schedule_env() -> AsyncGenerator[WorkflowEnvironment, None]:
     """Module-scoped V2 dev server with the CHASM scheduler turned on."""
     async with await WorkflowEnvironment.start_time_skipping_v2(
         dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
-        # system.chasmSchedulerTimeSkippingEnabled is the key that turns
-        # schedule time skipping on; without this block PatchSchedule fails
-        # with "schedule time skipping is not enabled for the namespace". The
-        # rest enable and route CHASM schedules. Both spellings of each renamed
-        # key are passed, since a server ignores keys it does not recognise.
         dev_server_extra_args=[
             "--dynamic-config-value",
             "frontend.WorkflowTimeSkippingEnabled=true",

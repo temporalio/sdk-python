@@ -171,8 +171,6 @@ async def test_schedule_describe_returns_time_skipping_info(
             assert desc.info.time_skipping_info is not None
             info = await ts_schedule_env.get_schedule_time_skipping_info(handle)
             assert info is not None
-            # A bounded fast-forward switches skipping off when it reaches its
-            # target, so the record of it is what survives, not an enabled flag.
             assert info.fast_forward_info is not None
             assert info.fast_forward_info.has_completed
             assert info.effective_config is not None
@@ -197,10 +195,6 @@ async def test_schedule_current_time_advances(
     ):
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
         try:
-            # Before any skipping there is no virtual clock, so this reaches the
-            # wall-clock fallback. Nothing is asserted about the value: both the
-            # fallback and a server-supplied current_time are the wall clock at
-            # this point, so an assertion here could not tell them apart.
             before = await ts_schedule_env.get_schedule_current_time(handle)
 
             assert await ts_schedule_env.fast_forward_schedule(
@@ -229,7 +223,7 @@ async def test_set_schedule_time_skipping_config_disables(
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
         try:
             # Pause first so the clock cannot advance and complete the
-            # fast-forward before the disable lands.
+            # fast-forward before the disable.
             await handle.pause(note="hold for disable test")
             await ts_schedule_env.set_schedule_time_skipping_config(
                 handle,
@@ -266,6 +260,8 @@ async def test_none_config_clears_schedule_time_skipping(
     ):
         handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
         try:
+            # Pause first so the clock cannot advance and complete the
+            # fast-forward before the disable.
             await handle.pause(note="hold for clear test")
             await ts_schedule_env.set_schedule_time_skipping_config(
                 handle,
@@ -293,7 +289,6 @@ async def test_none_config_clears_schedule_time_skipping(
 async def test_schedule_time_skipping_config_at_create(
     ts_schedule_env: WorkflowEnvironment,
 ) -> None:
-    """A config passed to create_schedule rides the schedule's initial patch."""
     task_queue = "tq-" + str(uuid.uuid4())
     async with new_worker(
         ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
@@ -319,7 +314,6 @@ async def test_schedule_time_skipping_config_at_create(
 async def test_fast_forward_schedule_preserves_session_fields(
     ts_schedule_env: WorkflowEnvironment,
 ) -> None:
-    """A fast-forward carries over the session fields a write would reset."""
     task_queue = "tq-" + str(uuid.uuid4())
     async with new_worker(
         ts_schedule_env.client, ScheduleTargetWorkflow, task_queue=task_queue
@@ -345,8 +339,6 @@ async def test_fast_forward_schedule_preserves_session_fields(
 
             info = await ts_schedule_env.get_schedule_time_skipping_info(handle)
             assert info is not None and info.effective_config is not None
-            # 50 rather than 0: a reset shows the server default, not an empty
-            # field, so only a distinctive value proves the carry-over happened.
             assert info.effective_config.max_session_skip_count == 50, (
                 f"expected max_session_skip_count 50, got "
                 f"{info.effective_config.max_session_skip_count}"
@@ -436,15 +428,8 @@ async def test_poll_schedule_fast_forward_requires_an_id(
     handle = await create_hourly_schedule(ts_schedule_env.client, task_queue)
     try:
         with pytest.raises(ValueError) as err:
-            # The timeout only matters if the guard regresses: it turns a
-            # 60s wait on a fast-forward that cannot exist into a fast failure.
-            await ts_schedule_env.poll_schedule_fast_forward(
-                handle, "", timeout=timedelta(seconds=2)
-            )
+            await ts_schedule_env.poll_schedule_fast_forward(handle, "")
         assert "fast_forward_id" in str(err.value)
-        # No assert_time_was_skipped, and none is possible: the call is rejected
-        # before it reaches the server, so no workflow runs and no
-        # TIME_SKIPPING_TRANSITIONED event can fire either way.
     finally:
         await handle.delete()
 
@@ -511,8 +496,6 @@ async def test_poll_schedule_fast_forward_times_out_while_paused(
                 await ts_schedule_env.poll_schedule_fast_forward(
                     handle, fast_forward_id, timeout=timedelta(seconds=2)
                 )
-            # The diagnosis is the point of the deadline: without it the caller
-            # waits forever on a schedule whose clock is never going to move.
             assert "paused=True" in str(err.value)
             assert fast_forward_id in str(err.value)
         finally:
