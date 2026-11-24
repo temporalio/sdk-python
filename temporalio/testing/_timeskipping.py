@@ -41,8 +41,8 @@ __all__ = [
 class FastForwardPollResult:
     """Outcome of waiting for a schedule's fast-forward.
 
-    A fast-forward that stops without completing is reported here rather than
-    raised: it is an outcome of the wait, not a failure of the call.
+    A fast-forward that stops without completing is reported as a
+    :py:class:`FastForwardPollResult` rather than as an error.
 
     .. warning::
        This API is experimental and unstable.
@@ -66,12 +66,7 @@ re-describing the schedule on this interval."""
 
 
 SCHEDULE_FAST_FORWARD_POLL_TIMEOUT = timedelta(seconds=60)
-"""Default deadline for :py:meth:`TimeSkipper.poll_schedule_fast_forward`.
-
-Go bounds the same loop on the caller's context; Python has no ambient
-deadline, so an explicit default stands in for one. Generous on purpose: when
-time skipping is working the loop finishes in well under a second, so this is
-only ever reached when something is wrong."""
+"""Default deadline for :py:meth:`TimeSkipper.poll_schedule_fast_forward`."""
 
 
 _TERMINAL_EVENT_TYPES = frozenset(
@@ -105,7 +100,7 @@ class TimeSkipper:
     - :py:meth:`with_time_skipping_disabled`: stop stamping newly started
       workflows for the duration of a block.
 
-    Schedules, which are never stamped and must be configured explicitly:
+    Schedules:
 
     - :py:meth:`fast_forward_schedule`: advance a schedule's virtual clock and
       wait for the fast-forward.
@@ -341,7 +336,7 @@ class TimeSkipper:
     ) -> None:
         """Replace a schedule's time-skipping configuration.
 
-        Sent as a `PatchSchedule`, which is where the server takes this field.
+        Sent as a `PatchSchedule`.
 
         Args:
             handle: Target schedule.
@@ -388,8 +383,7 @@ class TimeSkipper:
 
         Returns:
             The schedule's virtual clock, falling back to wall-clock time when
-            the schedule reports none — it has never had time skipping enabled,
-            or the server sent no current time.
+            it has never had time skipping enabled.
         """
         info = await self.get_schedule_time_skipping_info(handle)
         if info is None or info.current_time is None:
@@ -422,7 +416,7 @@ class TimeSkipper:
         Raises:
             ValueError: If `duration` is not positive.
             RuntimeError: If a later fast-forward replaced this one, which means
-                it can never complete.
+                this one can never complete.
             TimeoutError: If `timeout` elapses first. The message says what the
                 schedule was last seen doing.
         """
@@ -470,22 +464,16 @@ class TimeSkipper:
         *,
         timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
     ) -> FastForwardPollResult:
-        """Wait for an identified fast-forward on a schedule to finish.
+        """Wait for a fast-forward on a schedule to finish.
 
-        :py:meth:`fast_forward_schedule` already waits for the one it issues;
-        this is for waiting on a fast-forward someone else set. "Poll" is
-        client-side here, unlike for a workflow: schedules have no polling RPC,
-        so this re-describes the schedule on an interval.
+        This is a client-side poll.
 
-        A fast-forward that stops without completing comes back as a result
-        carrying :py:attr:`FastForwardPollResult.failed_reason`, not as an
+        A poll on a fast-forward that stops without completing returns a result
+        with :py:attr:`FastForwardPollResult.failed_reason` set, not as an
         exception.
 
-        The loop ignores the schedule's state until it has seen `fast_forward_id`
-        reported back at least once. Before that point the server is still
-        describing the configuration that preceded this one, and acting on it
-        would mistake a previous fast-forward for a replacement, or a previous
-        `enabled=False` for skipping having stopped.
+        The loop ignores the schedule's state until it has gotted a server
+        response containing the `fast_forward_id` that it's waiting for.
 
         Args:
             handle: Target schedule.
@@ -510,8 +498,7 @@ class TimeSkipper:
             if timeout is None
             else asyncio.get_running_loop().time() + timeout.total_seconds()
         )
-        # Nothing the schedule reports is trustworthy until our own write comes
-        # back, so the terminal checks below stay inert until then.
+        # Set to true once we confirm that our config write has happened.
         observed_own_write = False
         # Kept for the timeout message.
         last_paused = False
@@ -574,27 +561,16 @@ class TimeSkipper:
         actions: int,
     ) -> str:
         if not observed_own_write:
-            # The schedule never acknowledged the fast-forward, so nothing was
-            # ever waited on. A server that does not have schedule time
-            # skipping -- a namespace with it switched off, or a build that
-            # predates it -- takes the config without complaint and drops it,
-            # which otherwise looks exactly like a fast-forward that is simply
-            # slow.
             return (
                 f"schedule {handle.id!r} never reported fast-forward "
                 f"{fast_forward_id!r}, so no time skipping config carrying it "
                 f"took effect (paused={paused}, actions so far={actions}). "
-                "Either nothing applied that config, or the server accepted it "
-                "and ignored it because schedule time skipping is not enabled "
-                "for this namespace, or the server predates the feature. Time "
-                "skipping is a testing feature and is not expected to be "
-                "enabled in production."
+                "Either nothing applied that config, or time skipping is not enabled "
+                "for this namespace."
             )
         return (
-            f"gave up waiting for fast-forward {fast_forward_id!r} on schedule "
-            f"{handle.id!r} (paused={paused}, actions so far={actions}). A "
-            "schedule's clock only advances while it is idle, so check whether it "
-            "is paused, closed, migrating, backfilling, or has starts in flight"
+            f"timeout waiting for fast-forward {fast_forward_id!r} on schedule "
+            f"{handle.id!r} (paused={paused}, actions so far={actions})"
         )
 
     @contextmanager

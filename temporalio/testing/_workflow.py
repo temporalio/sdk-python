@@ -682,8 +682,7 @@ class WorkflowEnvironment:
 
         Returns:
             The schedule's virtual clock, falling back to wall-clock time when
-            the schedule reports none — it has never had time skipping enabled,
-            or the server sent no current time.
+            the schedule reports none — it has never had time skipping enabled.
 
         Raises:
             RuntimeError: If called on a V1 or non-time-skipping environment.
