@@ -20,8 +20,11 @@ DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 @typing.final
 class StreamRef(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Callers treat `id` as opaque. A Store can reuse an expired id only after it forgets the Stream.
-    SDKs encode references with this message so that other SDKs can decode them.
+    A reference to one Stream, which code passes to other code as data. Callers treat the `id` as
+    opaque. An id is never used for a second Stream while the Store remembers the first one, so a
+    create for an expired Stream fails. A Store can forget an expired Stream after a time of its
+    choice, and a create for its id succeeds after that. Every SDK encodes a ref in a Payload with
+    this message, so a ref that one SDK writes decodes in another.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -30,8 +33,10 @@ class StreamRef(google.protobuf.message.Message):
     STORE_FIELD_NUMBER: builtins.int
     id: builtins.str
     store: builtins.str
-    """When empty, the SDK uses its Store selector or the only registered Store.
-    This field is local to the SDK. Store and server requests omit it.
+    """The name under which the client and Worker config registered the Store of this Stream. An
+    SDK uses it to send a call on this ref to the right Store. When it's empty, the SDK picks
+    the Store from its config. Only an SDK sets and reads this field. A Store and the server
+    never get it, because their requests have only the Stream id.
     """
     def __init__(
         self,
@@ -48,7 +53,8 @@ global___StreamRef = StreamRef
 @typing.final
 class CreateStreamRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Uses the Store request contract, with a `StreamRef` for SDK routing.
+    The SDK form of `temporalio.api.streamservice.v1.CreateStreamRequest`, with the ref of the Stream
+    in place of its id. The other fields mean the same.
     (-- api-linter: core::0133=disabled
         aip.dev/not-precedent: The request identifies a Stream by its ref. --)
     """
@@ -85,7 +91,7 @@ global___CreateStreamRequest = CreateStreamRequest
 @typing.final
 class CreateStreamResponse(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The reference includes the Store selected by the SDK.
+    The Stream that the create made or found.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -96,7 +102,9 @@ class CreateStreamResponse(google.protobuf.message.Message):
     """False when `USE_EXISTING` returned a Stream that already existed."""
     @property
     def ref(self) -> global___StreamRef:
-        """The SDK fills the Store name so that another caller can route the reference."""
+        """The ref of the Stream. The caller can pass it to other code as data. The SDK builds it from
+        the request and the Store that it picked.
+        """
 
     def __init__(
         self,
@@ -114,7 +122,8 @@ global___CreateStreamResponse = CreateStreamResponse
 @typing.final
 class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Uses the Store request contract, with a `StreamRef` for SDK routing.
+    The SDK form of `temporalio.api.streamservice.v1.AppendRecordsRequest`, with the ref of the Stream
+    in place of its id. The other fields mean the same.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -159,24 +168,23 @@ global___AppendRecordsRequest = AppendRecordsRequest
 @typing.final
 class ReadRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Uses the Store request contract, with a `StreamRef` for SDK routing.
+    The SDK form of `temporalio.api.streamservice.v1.ReadRecordsRequest`, with the ref of the Stream
+    in place of its id. The other fields mean the same.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     REF_FIELD_NUMBER: builtins.int
-    AFTER_OFFSET_FIELD_NUMBER: builtins.int
+    FROM_OFFSET_FIELD_NUMBER: builtins.int
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     WAIT_FIELD_NUMBER: builtins.int
-    after_offset: builtins.bytes
+    from_offset: builtins.bytes
     """(-- api-linter: core::0140::prepositions=disabled
-        aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
+        aip.dev/not-precedent: "from" marks the start of a range of offsets. --)
     """
     max_records: builtins.int
-    """Zero uses the configured default."""
     max_bytes: builtins.int
-    """One Record can exceed this target unless an SDK hard limit rejects it."""
     @property
     def ref(self) -> global___StreamRef:
         """Required."""
@@ -187,7 +195,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
         self,
         *,
         ref: global___StreamRef | None = ...,
-        after_offset: builtins.bytes = ...,
+        from_offset: builtins.bytes = ...,
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
@@ -198,8 +206,8 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "after_offset",
-            b"after_offset",
+            "from_offset",
+            b"from_offset",
             "max_bytes",
             b"max_bytes",
             "max_records",
@@ -216,7 +224,8 @@ global___ReadRecordsRequest = ReadRecordsRequest
 @typing.final
 class DescribeStreamRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Uses the Store request contract, with a `StreamRef` for SDK routing.
+    The SDK form of `temporalio.api.streamservice.v1.DescribeStreamRequest`, with the ref of the
+    Stream in place of its id.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
