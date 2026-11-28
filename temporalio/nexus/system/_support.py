@@ -246,7 +246,7 @@ DEFAULT_READ_WAIT = timedelta(minutes=1)
 def next_read_request(
     request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
 ) -> "ReadRecordsRequest[_BodyT] | None":
-    cursor = response.last_offset or request.from_offset
+    cursor = response.last_offset or request.after_offset
     if not response.last_offset and response.records:
         # An unflagged replay must issue its next read at the recorded request cursor.
         flags = _current_workflow_flags.get()
@@ -257,7 +257,7 @@ def next_read_request(
     # Empty pages don't end a Stream. The default wait avoids busy polling.
     return dataclasses.replace(
         request,
-        from_offset=cursor,
+        after_offset=cursor,
         wait=DEFAULT_READ_WAIT if request.wait is None else request.wait,
     )
 
@@ -265,7 +265,7 @@ def next_read_request(
 def resume_read_request(
     request: "ReadRecordsRequest[_BodyT]", item: "StreamRecord[_BodyT]"
 ) -> "ReadRecordsRequest[_BodyT]":
-    return dataclasses.replace(request, from_offset=item.offset)
+    return dataclasses.replace(request, after_offset=item.offset)
 
 
 def retry_policy_from_proto(
