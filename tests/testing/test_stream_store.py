@@ -214,13 +214,13 @@ class _Model:
         stream = self.streams.get(request.ref.id)
         if stream is None:
             return _NOT_FOUND
-        start = int.from_bytes(request.from_offset, "big")
+        start = int.from_bytes(request.after_offset, "big")
         if start > len(stream.records):
             return StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH
         records = stream.records[start:][: request.max_records or None]
         return ReadRecordsResponse(
             records=records,
-            last_offset=records[-1].offset if records else request.from_offset,
+            last_offset=records[-1].offset if records else request.after_offset,
             done=stream.closed and start + len(records) == len(stream.records),
         )
 
@@ -299,7 +299,7 @@ async def _store_script(rng: random.Random, runtime: Runtime | None) -> None:
             case _:
                 request = ReadRecordsRequest(
                     ref=ref,
-                    from_offset=rng.choice(
+                    after_offset=rng.choice(
                         [b"", *(i.to_bytes(8, "big") for i in range(1, 9))]
                     ),
                     max_records=rng.randrange(4),
@@ -400,7 +400,7 @@ def test_a_read_waits_for_the_next_write_or_for_its_wait() -> None:
             streams.read_records(
                 ReadRecordsRequest(
                     ref=_S,
-                    from_offset=first.last_offset,
+                    after_offset=first.last_offset,
                     wait=Duration(seconds=wait),
                 )
             )

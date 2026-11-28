@@ -187,16 +187,16 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
 
         SEQ_FIELD_NUMBER: builtins.int
         REF_FIELD_NUMBER: builtins.int
-        FROM_OFFSET_FIELD_NUMBER: builtins.int
+        AFTER_OFFSET_FIELD_NUMBER: builtins.int
         PAGE_FIELD_NUMBER: builtins.int
         FAILURE_FIELD_NUMBER: builtins.int
         ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
         seq: builtins.int
         """The sequence number that the SDK gave the read."""
-        from_offset: builtins.bytes
-        """The `from_offset` of the read. A replay reads the Records of the page after it.
+        after_offset: builtins.bytes
+        """The `after_offset` of the read. A replay reads the Records of the page after it.
         (-- api-linter: core::0140::prepositions=disabled
-            aip.dev/not-precedent: "from" marks the start of a range of offsets. --)
+            aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
         """
         activation_index: builtins.int
         """The activation that gave the result, as `activation_index` of `AppendResult`."""
@@ -211,7 +211,7 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
             *,
             seq: builtins.int = ...,
             ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
-            from_offset: builtins.bytes = ...,
+            after_offset: builtins.bytes = ...,
             page: global___WorkflowTaskStreamCalls.ReadPage | None = ...,
             failure: global___WorkflowTaskStreamCalls.CallFailure | None = ...,
             activation_index: builtins.int = ...,
@@ -234,10 +234,10 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
             field_name: typing.Literal[
                 "activation_index",
                 b"activation_index",
+                "after_offset",
+                b"after_offset",
                 "failure",
                 b"failure",
-                "from_offset",
-                b"from_offset",
                 "page",
                 b"page",
                 "ref",

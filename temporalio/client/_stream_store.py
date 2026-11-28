@@ -173,20 +173,20 @@ class StreamStore(ABC):
 
     @abstractmethod
     async def read_records(self, request: ReadRecordsRequest) -> ReadRecordsResponse:
-        """Read one page of Records after ``from_offset``, in the order of the Stream.
+        """Read one page of Records after ``after_offset``, in the order of the Stream.
 
         * A page has at most ``max_records`` Records, and Records of at most
           ``max_bytes`` in total, where zero is no limit. It always has its first
           Record, even when that Record alone is over ``max_bytes``.
         * ``last_offset`` is where the next read continues. A Store doesn't have to
           set it. If it's empty, the caller gets the offset of the last Record of
-          the page, or ``from_offset`` for a page with no Record.
+          the page, or ``after_offset`` for a page with no Record.
         * A page is ``done`` when the Stream is closed and no Record comes after
           the page.
-        * A read with nothing after ``from_offset`` answers once a Record comes,
+        * A read with nothing after ``after_offset`` answers once a Record comes,
           once the Stream is closed, or once its ``wait`` is up.
-        * Every offset that a response returned is a valid ``from_offset``. A read
-          fails with ``OFFSET_TOO_HIGH`` only when ``from_offset`` is past the end
+        * Every offset that a response returned is a valid ``after_offset``. A read
+          fails with ``OFFSET_TOO_HIGH`` only when ``after_offset`` is past the end
           of the Stream.
         """
         raise NotImplementedError
@@ -500,7 +500,7 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
         assert isinstance(request, ReadRecordsRequest)
         # The page shows where it ended, so a Store doesn't have to say it.
         records = response.records
-        response.last_offset = records[-1].offset if records else request.from_offset
+        response.last_offset = records[-1].offset if records else request.after_offset
     if codec and isinstance(response, ReadRecordsResponse):
         for record in response.records:
             [body] = await codec.decode([record.body])

@@ -276,14 +276,14 @@ class _MemoryStreams(StreamStore):
 
     async def read_records(self, request: ReadRecordsRequest) -> ReadRecordsResponse:
         stream = self._stream(request.ref.id)
-        if request.from_offset > stream.last_offset:
+        if request.after_offset > stream.last_offset:
             raise StreamError(
-                f"The from_offset of the read is past the newest offset of the "
+                f"The after_offset of the read is past the newest offset of the "
                 f"Stream '{request.ref.id}'",
                 reason=StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH,
             )
         start = bisect.bisect_right(
-            stream.records, request.from_offset, key=lambda record: record.offset
+            stream.records, request.after_offset, key=lambda record: record.offset
         )
         wait = request.wait.ToTimedelta().total_seconds()
         if start == len(stream.records) and not stream.closed and wait > 0:
@@ -298,7 +298,7 @@ class _MemoryStreams(StreamStore):
         records = stream.records[start:end]
         return ReadRecordsResponse(
             records=records,
-            last_offset=records[-1].offset if records else request.from_offset,
+            last_offset=records[-1].offset if records else request.after_offset,
             done=stream.closed and end == len(stream.records),
         )
 

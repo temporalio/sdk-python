@@ -703,7 +703,7 @@ class _ReadsWorkflow:
         try:
             for _ in range(call.pages):
                 page = await stream.read_page(
-                    from_offset=offset,
+                    after_offset=offset,
                     wait=call.wait,
                     max_records=call.max_records,
                     max_bytes=call.max_bytes,
@@ -789,7 +789,7 @@ async def _reads_script(
         read = ReadStream(
             seq=seqs,
             stream=StreamRef(id=reader.stream, store="a"),
-            from_offset=_offset(after),
+            after_offset=_offset(after),
             wait=wait,
             max_records=reader.max_records or 0,
             max_bytes=reader.max_bytes or 0,

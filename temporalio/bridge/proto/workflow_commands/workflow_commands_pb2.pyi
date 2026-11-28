@@ -2057,7 +2057,7 @@ global___CloseStream = CloseStream
 
 @typing.final
 class ReadStream(google.protobuf.message.Message):
-    """Reads one page of a Stream, which has the Records after `from_offset`. The result comes in one
+    """Reads one page of a Stream, which has the Records after `after_offset`. The result comes in one
     `ResolveStreamRead` job, by the activation rules of `ResolveStreamAppend`. To read on, lang sends
     a new `ReadStream` from the `last_offset` of the page.
 
@@ -2065,7 +2065,7 @@ class ReadStream(google.protobuf.message.Message):
     before the heartbeat of the task. So a read alone never keeps a task open with heartbeats. At
     the limit, a read with no answer fails with `STREAM_ERROR_REASON_STORE_UNAVAILABLE` if its last
     try failed or got no answer. Otherwise a read with a `wait` gives a page with no Record whose
-    `last_offset` is its `from_offset`, and a read with no `wait` goes on until the Store answers,
+    `last_offset` is its `after_offset`, and a read with no `wait` goes on until the Store answers,
     since only the Store can say that the Stream has no Record. From the limit on, no read keeps
     the task open.
 
@@ -2083,22 +2083,22 @@ class ReadStream(google.protobuf.message.Message):
     One Workflow Task gives at most 16 MiB of Records. A page that doesn't fit comes in the next
     task.
 
-    A negative `wait`, `max_records` or `max_bytes`, or a `from_offset` over 1024 bytes, fails the
+    A negative `wait`, `max_records` or `max_bytes`, or a `after_offset` over 1024 bytes, fails the
     Workflow Task, as the cases of `AppendToStream` do. A replay compares the `seq`, the `stream`
-    and the `from_offset` of the command with History.
+    and the `after_offset` of the command with History.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     SEQ_FIELD_NUMBER: builtins.int
     STREAM_FIELD_NUMBER: builtins.int
-    FROM_OFFSET_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
     WAIT_FIELD_NUMBER: builtins.int
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number for reads, starting at 1."""
-    from_offset: builtins.bytes
+    after_offset: builtins.bytes
     """The page has the Records after this offset. If it's empty, the page starts at the beginning
     of the Stream.
     """
@@ -2112,7 +2112,7 @@ class ReadStream(google.protobuf.message.Message):
     def stream(self) -> temporalio.api.stream.v1.message_pb2.StreamRef: ...
     @property
     def wait(self) -> google.protobuf.duration_pb2.Duration:
-        """How long the read waits for a Record if the Stream has none after `from_offset`. If it's
+        """How long the read waits for a Record if the Stream has none after `after_offset`. If it's
         unset, the read doesn't wait.
         """
 
@@ -2121,7 +2121,7 @@ class ReadStream(google.protobuf.message.Message):
         *,
         seq: builtins.int = ...,
         stream: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
-        from_offset: builtins.bytes = ...,
+        after_offset: builtins.bytes = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
@@ -2132,8 +2132,8 @@ class ReadStream(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "from_offset",
-            b"from_offset",
+            "after_offset",
+            b"after_offset",
             "max_bytes",
             b"max_bytes",
             "max_records",

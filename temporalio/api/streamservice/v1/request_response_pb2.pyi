@@ -238,16 +238,16 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     REF_FIELD_NUMBER: builtins.int
-    FROM_OFFSET_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     WAIT_FIELD_NUMBER: builtins.int
-    from_offset: builtins.bytes
+    after_offset: builtins.bytes
     """The read returns the Records after this offset. Empty means from the beginning. An offset
     past the newest one fails with `OFFSET_TOO_HIGH`. To read only new Records, a caller gets
     `last_offset` from a describe and reads after it.
     (-- api-linter: core::0140::prepositions=disabled
-        aip.dev/not-precedent: "from" marks the start of a range of offsets. --)
+        aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
     """
     max_records: builtins.int
     """The maximum number of Records in one page. Zero means no limit."""
@@ -271,7 +271,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
         self,
         *,
         ref: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
-        from_offset: builtins.bytes = ...,
+        after_offset: builtins.bytes = ...,
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
@@ -282,8 +282,8 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "from_offset",
-            b"from_offset",
+            "after_offset",
+            b"after_offset",
             "max_bytes",
             b"max_bytes",
             "max_records",
@@ -309,9 +309,9 @@ class ReadRecordsResponse(google.protobuf.message.Message):
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     DONE_FIELD_NUMBER: builtins.int
     last_offset: builtins.bytes
-    """The last position that the read covered. The next read passes it as `from_offset`. A Store
+    """The last position that the read covered. The next read passes it as `after_offset`. A Store
     doesn't have to set it. If it's empty, that position is the offset of the last Record in
-    this page, or the `from_offset` of the request for an empty page. A Store can set a later
+    this page, or the `after_offset` of the request for an empty page. A Store can set a later
     offset that skips only entries of its own that aren't Records, so the next read doesn't
     scan them again.
     """

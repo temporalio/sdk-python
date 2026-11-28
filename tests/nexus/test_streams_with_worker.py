@@ -908,7 +908,7 @@ class _LatePagesWorkflow:
         pages: list[list[str]] = []
         offset = None
         while True:
-            page = await s.read_page(from_offset=offset, wait=timedelta(seconds=30))
+            page = await s.read_page(after_offset=offset, wait=timedelta(seconds=30))
             pages.append([record.body for record in page.records])
             offset = page.last_offset
             if page.done:
@@ -919,7 +919,7 @@ class _LatePagesWorkflow:
         while True:
             # At the read limit of its task, a read gives a page with no Record.
             page = await stream.read_page(
-                from_offset=offset, wait=timedelta(seconds=30)
+                after_offset=offset, wait=timedelta(seconds=30)
             )
             if page.records:
                 return page
@@ -1198,7 +1198,7 @@ async def test_a_workflow_read_waits_on_a_quiet_stream_across_read_limits(
         # Workflow Task from the same offset.
         await assert_eventually(limit_passed)
         quiet = [r for r in store.requests if isinstance(r, ReadRecordsRequest)]
-        assert len(quiet) > 1 and not any(r.from_offset for r in quiet)
+        assert len(quiet) > 1 and not any(r.after_offset for r in quiet)
         await stream.append(1, 2)
         await stream.close()
 
