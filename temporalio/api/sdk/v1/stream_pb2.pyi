@@ -165,13 +165,13 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     REF_FIELD_NUMBER: builtins.int
-    FROM_OFFSET_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     WAIT_FIELD_NUMBER: builtins.int
-    from_offset: builtins.bytes
+    after_offset: builtins.bytes
     """(-- api-linter: core::0140::prepositions=disabled
-        aip.dev/not-precedent: "from" marks the start of a range of offsets. --)
+        aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
     """
     max_records: builtins.int
     """Zero uses the configured default."""
@@ -187,7 +187,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
         self,
         *,
         ref: global___StreamRef | None = ...,
-        from_offset: builtins.bytes = ...,
+        after_offset: builtins.bytes = ...,
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
@@ -198,8 +198,8 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "from_offset",
-            b"from_offset",
+            "after_offset",
+            b"after_offset",
             "max_bytes",
             b"max_bytes",
             "max_records",
