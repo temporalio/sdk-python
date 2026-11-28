@@ -176,6 +176,9 @@ class Info:
     _workflow_task: WorkflowTaskAttempt | None = None
     """Workflow Task that dispatched this Local Activity. Stream Producers use it."""
 
+    _scheduled_event_id: int = 0
+    """Allow Stream writes when the task token has no scheduling event ID."""
+
     @property
     def in_workflow(self) -> bool:
         """Was this activity started by a workflow?"""
