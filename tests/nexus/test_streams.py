@@ -227,7 +227,7 @@ async def _routing_script(seed: int, rng: random.Random, request_ids: set[str]) 
                     case "read":
                         expected = proto.ReadRecordsRequest(
                             ref=ref_proto,
-                            from_offset=rng.randbytes(rng.randrange(3)),
+                            after_offset=rng.randbytes(rng.randrange(3)),
                             max_records=rng.choice([0, 1, 2**31 - 1]),
                             max_bytes=rng.choice([0, 1, 2**62]),
                         )
@@ -235,7 +235,7 @@ async def _routing_script(seed: int, rng: random.Random, request_ids: set[str]) 
                         if wait is not None:
                             expected.wait.FromSeconds(wait)
                         call = client.get_stream(ref).read_page(
-                            from_offset=expected.from_offset or None,
+                            after_offset=expected.after_offset or None,
                             max_records=expected.max_records or None,
                             wait=None if wait is None else timedelta(seconds=wait),
                             max_bytes=expected.max_bytes or None,
@@ -388,7 +388,7 @@ class _FakeReads(temporalio.client.OutboundInterceptor):
         # A read that goes on at an end, or that doesn't move on, would never stop.
         self._requests += 1
         assert self._requests <= self._records + 3
-        start = int.from_bytes(request.from_offset or b"", "big")
+        start = int.from_bytes(request.after_offset or b"", "big")
         # A Store answers with no Record only at the end of the Stream.
         size = self._rng.randrange(1, 4)
         end = min(self._records, start + size)
@@ -439,7 +439,7 @@ async def _read_script(rng: random.Random) -> None:
     resumed = first.next_request
     if resumed is not None:
         rest = stream.read(
-            from_offset=resumed.from_offset,
+            after_offset=resumed.after_offset,
             max_records=resumed.max_records,
             wait=resumed.wait,
             max_bytes=resumed.max_bytes,

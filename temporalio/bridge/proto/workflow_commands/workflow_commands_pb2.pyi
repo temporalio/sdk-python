@@ -2090,12 +2090,12 @@ class ReadStream(google.protobuf.message.Message):
     page, a failure or a cancel. Core asks the Store when the command comes, unless the Workflow
     replays. A replay gives the read the result that History has for it.
 
-    The page has the Records after `from_offset`, in the order of the Stream:
+    The page has the Records after `after_offset`, in the order of the Stream:
     * the Records that the Stream has, or the first ones that come within `wait`
-    * no Records and `done`, if the Stream is closed and has none after `from_offset`
+    * no Records and `done`, if the Stream is closed and has none after `after_offset`
     * no Records, if none came within `wait`
 
-    To read on, lang sends a new `ReadStream` whose `from_offset` is the `last_offset` of the page.
+    To read on, lang sends a new `ReadStream` whose `after_offset` is the `last_offset` of the page.
 
     What a read costs:
     * Each page takes a command, an activation and an entry in the ledger of its Workflow Task.
@@ -2118,11 +2118,11 @@ class ReadStream(google.protobuf.message.Message):
 
     Core fails the Workflow Task, and gives lang no failure of the read, in the cases that
     `AppendToStream` lists and in these:
-    * `from_offset` is longer than 1024 bytes.
+    * `after_offset` is longer than 1024 bytes.
     * `wait` is negative, or has its nanoseconds out of range.
     * `max_records` or `max_bytes` is negative.
 
-    In a replay, Core compares the `seq`, the `stream` and the `from_offset` of the command with
+    In a replay, Core compares the `seq`, the `stream` and the `after_offset` of the command with
     History.
     """
 
@@ -2130,13 +2130,13 @@ class ReadStream(google.protobuf.message.Message):
 
     SEQ_FIELD_NUMBER: builtins.int
     STREAM_FIELD_NUMBER: builtins.int
-    FROM_OFFSET_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
     WAIT_FIELD_NUMBER: builtins.int
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number for reads, starting at 1."""
-    from_offset: builtins.bytes
+    after_offset: builtins.bytes
     """The page has the Records after this offset. If it's empty, the page starts at the beginning
     of the Stream.
     """
@@ -2150,7 +2150,7 @@ class ReadStream(google.protobuf.message.Message):
     def stream(self) -> temporalio.api.stream.v1.message_pb2.StreamRef: ...
     @property
     def wait(self) -> google.protobuf.duration_pb2.Duration:
-        """How long the read waits for a Record if the Stream has none after `from_offset`. If it's
+        """How long the read waits for a Record if the Stream has none after `after_offset`. If it's
         unset, the read doesn't wait.
         """
 
@@ -2159,7 +2159,7 @@ class ReadStream(google.protobuf.message.Message):
         *,
         seq: builtins.int = ...,
         stream: temporalio.api.stream.v1.message_pb2.StreamRef | None = ...,
-        from_offset: builtins.bytes = ...,
+        after_offset: builtins.bytes = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
@@ -2170,8 +2170,8 @@ class ReadStream(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "from_offset",
-            b"from_offset",
+            "after_offset",
+            b"after_offset",
             "max_bytes",
             b"max_bytes",
             "max_records",
@@ -2192,7 +2192,7 @@ class RequestCancelStreamRead(google.protobuf.message.Message):
     """Cancels a read, as `RequestCancelLocalActivity` cancels a Local Activity whose cancellation type
     is `TRY_CANCEL`. The read still gets its one `ResolveStreamRead` job. Once Core has the cancel,
     that job has `cancelled`, unless lang already got the job of the read. Core drops a page or a
-    failure of the read that lang didn't get, and the next read from the same `from_offset` gives
+    failure of the read that lang didn't get, and the next read from the same `after_offset` gives
     the Records of a dropped page.
 
     If the activation that lang answers with the cancel has a job of the read, that job stays as it

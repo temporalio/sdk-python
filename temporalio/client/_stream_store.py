@@ -152,23 +152,23 @@ class StreamStore(ABC):
 
     A read:
 
-    * A read returns the Records after ``from_offset``, in the order of the
+    * A read returns the Records after ``after_offset``, in the order of the
       Stream. Each Record has its body and the Producer of its append.
     * A page has at most ``max_records`` Records, and Records of at most
       ``max_bytes`` in total, where zero is no limit. It always has its first
       Record, even when that Record alone is over ``max_bytes``.
     * The ``last_offset`` of a page is where the next read continues. It's never
-      below ``from_offset`` or the offset of a Record in the page, and it must not
+      below ``after_offset`` or the offset of a Record in the page, and it must not
       skip a Record.
     * A page is ``done`` when the Stream is closed and no Record comes after the
       page. That holds for an empty page too.
-    * A read with nothing after ``from_offset`` answers once a Record comes, once
+    * A read with nothing after ``after_offset`` answers once a Record comes, once
       the Stream is closed, or once its ``wait`` is up. With no ``wait``, or one
       of zero, it answers immediately.
-    * A Store takes every offset that a response returned as the ``from_offset``
+    * A Store takes every offset that a response returned as the ``after_offset``
       of a read. That's the offset of a Record, an offset of an append, and a
       ``last_offset``. A read fails with ``OFFSET_TOO_HIGH`` only when
-      ``from_offset`` is past the end of the Stream.
+      ``after_offset`` is past the end of the Stream.
 
     A describe returns the status of the Stream, and a ``last_offset`` that is
     never below the offset of the newest Record.
@@ -248,7 +248,7 @@ class StreamStore(ABC):
 
     @abstractmethod
     async def read_records(self, request: ReadRecordsRequest) -> ReadRecordsResponse:
-        """Read one page of Records after ``from_offset``."""
+        """Read one page of Records after ``after_offset``."""
         raise NotImplementedError
 
     @abstractmethod

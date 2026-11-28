@@ -1768,7 +1768,7 @@ class StreamPage(google.protobuf.message.Message):
     """
     last_offset: builtins.bytes
     """The offset where the page ends, as the Store gave it. The next read can pass it as its
-    `from_offset`. It's set also for a page with no Record.
+    `after_offset`. It's set also for a page with no Record.
     """
     @property
     def records(
@@ -1777,7 +1777,7 @@ class StreamPage(google.protobuf.message.Message):
         temporalio.api.stream.v1.message_pb2.StreamRecord
     ]:
         """The Records of the page, in the order of the Stream. It's empty if no Record came within the
-        `wait` of the read, or if the Stream is closed and has no Record after the `from_offset` of
+        `wait` of the read, or if the Stream is closed and has no Record after the `after_offset` of
         the read.
         """
 

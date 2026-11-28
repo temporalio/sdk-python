@@ -936,7 +936,7 @@ class _LatePagesWorkflow:
             # The task around this read lets the reader of `s` run first if its wait ended.
             page = await asyncio.ensure_future(t.read_page(wait=wait))
             reader.cancel()
-            last = await t.read_page(from_offset=page.last_offset)
+            last = await t.read_page(after_offset=page.last_offset)
             await reader
             return [[r.body for r in page.records], [r.body for r in last.records]]
         if how == "two readers":
@@ -945,12 +945,12 @@ class _LatePagesWorkflow:
             first = asyncio.ensure_future(s.read_page(wait=wait))
             await t.read_page(wait=wait)
             offset = (await first).last_offset
-            second = await s.read_page(from_offset=offset, wait=wait)
+            second = await s.read_page(after_offset=offset, wait=wait)
             return [[r.body for r in page.records] for page in (await first, second)]
         pages: list[list[str]] = []
         offset = None
         while True:
-            page = await s.read_page(from_offset=offset, wait=wait)
+            page = await s.read_page(after_offset=offset, wait=wait)
             pages.append([record.body for record in page.records])
             offset = page.last_offset
             if page.done:
