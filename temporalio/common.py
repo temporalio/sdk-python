@@ -1454,8 +1454,8 @@ class FastForwardConfig:
 
     id: str
     """Identifies this fast-forward. A workflow's is matched by
-    `PollWorkflowExecutionTimeSkipping`; a schedule has no polling RPC, so its
-    ID is matched against `TimeSkippingInfo.fast_forward_info.id`."""
+    ``PollWorkflowExecutionTimeSkipping``; a schedule has no polling RPC, so its
+    ID is matched against ``TimeSkippingInfo.fast_forward_info.id``."""
 
     duration: timedelta
     """Advance the execution's virtual time by this amount. Time skipping
