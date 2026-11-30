@@ -2095,7 +2095,7 @@ class ReadStream(google.protobuf.message.Message):
     * no Records and `done`, if the Stream is closed and has none after `after_offset`
     * no Records, if none came within `wait`
 
-    To read on, lang sends a new `ReadStream` after the last Record, or at the same offset for an empty page.
+    Resume after the last Record. An empty page keeps the request's `after_offset`.
 
     What a read costs:
     * Each page takes a command, an activation and an entry in the ledger of its Workflow Task.
