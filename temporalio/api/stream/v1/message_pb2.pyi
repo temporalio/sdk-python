@@ -28,9 +28,9 @@ class WorkflowTaskAttempt(google.protobuf.message.Message):
     ATTEMPT_FIELD_NUMBER: builtins.int
     STARTED_TIME_FIELD_NUMBER: builtins.int
     started_event_id: builtins.int
-    """Required."""
+    """Required. Event ids order retries even when the server resets the attempt number."""
     attempt: builtins.int
-    """Required. Starts at 1 for each task, so this number alone cannot order writes in a run."""
+    """Required. This number can restart at 1 within the same logical Workflow Task."""
     @property
     def started_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
         """Distinguishes tasks when the server reuses a started event id after a speculative task.
@@ -73,7 +73,7 @@ class LocalActivityAttempt(google.protobuf.message.Message):
     TASK_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
     attempt: builtins.int
-    """Required. The Local Activity's own attempt number within that Workflow Task, starting at 1."""
+    """Required. Starts at 1. Orders Local Activity retries within one Workflow Task attempt."""
     @property
     def task(self) -> global___WorkflowTaskAttempt:
         """Required. The Workflow Task attempt that dispatched the Local Activity."""
@@ -197,6 +197,7 @@ class LocalActivityProducer(google.protobuf.message.Message):
     NAMESPACE_FIELD_NUMBER: builtins.int
     WORKFLOW_ID_FIELD_NUMBER: builtins.int
     RUN_ID_FIELD_NUMBER: builtins.int
+    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
     ACTIVITY_ID_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
@@ -205,9 +206,13 @@ class LocalActivityProducer(google.protobuf.message.Message):
     """Required."""
     run_id: builtins.str
     """Required."""
+    workflow_task_id: builtins.int
+    """Retries retain the original scheduling task's id, including after a Workflow timer.
+    Zero identifies a Local Activity first scheduled in the run's first Workflow Task.
+    """
     activity_id: builtins.str
-    """Required. Local Activities have no scheduled event, so this id must be unique in the run.
-    The SDK assigns an id unless the caller supplies one.
+    """Required. The SDK keeps this id across retries so they share one Producer.
+    The id must distinguish Local Activities first scheduled in the same Workflow Task.
     """
     @property
     def attempt(self) -> global___LocalActivityAttempt:
@@ -219,6 +224,7 @@ class LocalActivityProducer(google.protobuf.message.Message):
         namespace: builtins.str = ...,
         workflow_id: builtins.str = ...,
         run_id: builtins.str = ...,
+        workflow_task_id: builtins.int = ...,
         activity_id: builtins.str = ...,
         attempt: global___LocalActivityAttempt | None = ...,
     ) -> None: ...
@@ -238,6 +244,8 @@ class LocalActivityProducer(google.protobuf.message.Message):
             b"run_id",
             "workflow_id",
             b"workflow_id",
+            "workflow_task_id",
+            b"workflow_task_id",
         ],
     ) -> None: ...
 
