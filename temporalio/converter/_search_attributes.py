@@ -56,7 +56,9 @@ def encode_typed_search_attribute_value(
     # type when we set null
     if value is None:
         return default().payload_converter.to_payload(None)
-    if not isinstance(value, key.origin_value_type):
+    if not isinstance(value, key.origin_value_type) or (
+        key.origin_value_type is int and isinstance(value, bool)
+    ):
         raise TypeError(
             f"Value of type {value} not suitable for indexed value type {key.indexed_value_type}"
         )
