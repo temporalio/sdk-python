@@ -184,6 +184,9 @@ class Info:
     _scheduled_event_id: int = 0
     """Allow Stream writes when the task token has no scheduling event ID."""
 
+    _local_activity_origin: tuple[int, str] | None = None
+    """Keep the original task and Activity IDs when a retry gets a new sequence number."""
+
     @property
     def in_workflow(self) -> bool:
         """Was this activity started by a workflow?"""
