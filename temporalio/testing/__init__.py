@@ -4,7 +4,7 @@ from ._activity import ActivityEnvironment
 from ._timeskipping import (
     SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
     FastForwardConfig,
-    FastForwardPollResult,
+    ScheduleFastForwardPollResult,
     TimeSkipper,
     TimeSkippingConfig,
     TimeSkippingFastForwardInfo,
@@ -16,7 +16,7 @@ __all__ = [
     "SCHEDULE_FAST_FORWARD_POLL_TIMEOUT",
     "ActivityEnvironment",
     "FastForwardConfig",
-    "FastForwardPollResult",
+    "ScheduleFastForwardPollResult",
     "TimeSkipper",
     "TimeSkippingConfig",
     "TimeSkippingFastForwardInfo",

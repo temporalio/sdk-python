@@ -29,7 +29,7 @@ from temporalio.common import (
 __all__ = [
     "SCHEDULE_FAST_FORWARD_POLL_TIMEOUT",
     "FastForwardConfig",
-    "FastForwardPollResult",
+    "ScheduleFastForwardPollResult",
     "TimeSkipper",
     "TimeSkippingConfig",
     "TimeSkippingFastForwardInfo",
@@ -38,11 +38,11 @@ __all__ = [
 
 
 @dataclass(frozen=True)
-class FastForwardPollResult:
+class ScheduleFastForwardPollResult:
     """Outcome of waiting for a schedule's fast-forward.
 
     A fast-forward that stops without completing is reported as a
-    :py:class:`FastForwardPollResult` rather than as an error.
+    :py:class:`ScheduleFastForwardPollResult` rather than as an error.
 
     .. warning::
        This API is experimental and unstable.
@@ -386,7 +386,7 @@ class TimeSkipper:
             it has never had time skipping enabled.
         """
         info = await self.get_schedule_time_skipping_info(handle)
-        if info is None or info.current_time is None:
+        if info is None:
             return datetime.now(timezone.utc)
         return info.current_time
 
@@ -463,13 +463,13 @@ class TimeSkipper:
         /,
         *,
         timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
-    ) -> FastForwardPollResult:
+    ) -> ScheduleFastForwardPollResult:
         """Wait for a fast-forward on a schedule to finish.
 
         This is a client-side poll.
 
         A poll on a fast-forward that stops without completing returns a result
-        with :py:attr:`FastForwardPollResult.failed_reason` set, not as an
+        with :py:attr:`ScheduleFastForwardPollResult.failed_reason` set, not as an
         exception.
 
         The loop ignores the schedule's state until it has gotted a server
@@ -512,11 +512,11 @@ class TimeSkipper:
             if current_info is not None and current_info.id == fast_forward_id:
                 observed_own_write = True
                 if current_info.has_completed:
-                    return FastForwardPollResult(
+                    return ScheduleFastForwardPollResult(
                         completed=True, fast_forward_info=current_info
                     )
             elif observed_own_write and current_info is not None and current_info.id:
-                return FastForwardPollResult(
+                return ScheduleFastForwardPollResult(
                     completed=False,
                     failed_reason=(
                         f"the schedule's current fast-forward is {current_info.id!r}, "
@@ -530,7 +530,7 @@ class TimeSkipper:
                 and info.effective_config is not None
                 and not info.effective_config.enabled
             ):
-                return FastForwardPollResult(
+                return ScheduleFastForwardPollResult(
                     completed=False,
                     failed_reason=(
                         "time skipping is no longer enabled on this schedule — it "

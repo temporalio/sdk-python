@@ -28,7 +28,7 @@ import temporalio.service
 import temporalio.worker
 from temporalio.testing._timeskipping import (
     SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
-    FastForwardPollResult,
+    ScheduleFastForwardPollResult,
     TimeSkipper,
     TimeSkippingConfig,
 )
@@ -589,7 +589,7 @@ class WorkflowEnvironment:
         timeout: timedelta  # pyright: ignore[reportUnusedParameter]
         | float
         | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
-    ) -> FastForwardPollResult:
+    ) -> ScheduleFastForwardPollResult:
         """Wait for an identified fast-forward on a schedule to finish.
 
         .. warning::
@@ -682,7 +682,7 @@ class WorkflowEnvironment:
 
         Returns:
             The schedule's virtual clock, falling back to wall-clock time when
-            the schedule reports none — it has never had time skipping enabled.
+            it has never had time skipping enabled.
 
         Raises:
             RuntimeError: If called on a V1 or non-time-skipping environment.
@@ -1071,7 +1071,7 @@ class _V2WorkflowEnvironment(_HasAServer):
         /,
         *,
         timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
-    ) -> FastForwardPollResult:
+    ) -> ScheduleFastForwardPollResult:
         return await self._ts_skipper.poll_schedule_fast_forward(
             handle, fast_forward_id, timeout=timeout
         )
