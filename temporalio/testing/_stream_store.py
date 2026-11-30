@@ -300,7 +300,6 @@ class _MemoryStreams(StreamStore):
         records = stream.records[start:end]
         return ReadRecordsResponse(
             records=records,
-            last_offset=records[-1].offset if records else request.after_offset,
             done=stream.closed and end == len(stream.records),
         )
 

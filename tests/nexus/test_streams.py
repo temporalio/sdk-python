@@ -397,7 +397,6 @@ class _FakeReads(temporalio.client.OutboundInterceptor):
                 StreamRecord(body=at, offset=at.to_bytes(8, "big"))
                 for at in range(start + 1, end + 1)
             ],
-            last_offset=end.to_bytes(8, "big") if end else None,
             done=self._closed and end == self._records,
         )
         handle: NexusOperationHandle[Any] = NexusOperationHandle(Mock(), input.id)

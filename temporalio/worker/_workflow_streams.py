@@ -197,7 +197,6 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             return
         page = proto.ReadRecordsResponse(
             records=job.page.records,
-            last_offset=job.page.last_offset,
             done=job.page.done,
         )
         # A body that the converter refuses fails the Workflow Task, as a result of a

@@ -92,7 +92,8 @@ async def _answers(
             elif operation == "read":
                 page = await stream.read_page()
                 bodies = [record.body for record in page.records]
-                answers.append([bodies, (page.last_offset or b"").hex(), page.done])
+                offset = page.records[-1].offset if page.records else b""
+                answers.append([bodies, offset.hex(), page.done])
             else:
                 described = await stream.describe()
                 answers.append([described.status, (described.last_offset or b"").hex()])
@@ -936,7 +937,8 @@ class _LatePagesWorkflow:
             # The task around this read lets the reader of `s` run first if its wait ended.
             page = await asyncio.ensure_future(t.read_page(wait=wait))
             reader.cancel()
-            last = await t.read_page(after_offset=page.last_offset)
+            offset = page.records[-1].offset if page.records else None
+            last = await t.read_page(after_offset=offset)
             await reader
             return [[r.body for r in page.records], [r.body for r in last.records]]
         if how == "two readers":
@@ -944,15 +946,17 @@ class _LatePagesWorkflow:
             # `t`, and then reads `s` on from the offset of the first one.
             first = asyncio.ensure_future(s.read_page(wait=wait))
             await t.read_page(wait=wait)
-            offset = (await first).last_offset
+            first_page = await first
+            offset = first_page.records[-1].offset if first_page.records else None
             second = await s.read_page(after_offset=offset, wait=wait)
-            return [[r.body for r in page.records] for page in (await first, second)]
+            return [[r.body for r in page.records] for page in (first_page, second)]
         pages: list[list[str]] = []
         offset = None
         while True:
             page = await s.read_page(after_offset=offset, wait=wait)
             pages.append([record.body for record in page.records])
-            offset = page.last_offset
+            if page.records:
+                offset = page.records[-1].offset
             if page.done:
                 return pages
 

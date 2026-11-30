@@ -2095,7 +2095,7 @@ class ReadStream(google.protobuf.message.Message):
     * no Records and `done`, if the Stream is closed and has none after `after_offset`
     * no Records, if none came within `wait`
 
-    To read on, lang sends a new `ReadStream` whose `after_offset` is the `last_offset` of the page.
+    To read on, lang sends a new `ReadStream` after the last Record, or at the same offset for an empty page.
 
     What a read costs:
     * Each page takes a command, an activation and an entry in the ledger of its Workflow Task.
@@ -2192,7 +2192,7 @@ class RequestCancelStreamRead(google.protobuf.message.Message):
     """Cancels a read, as `RequestCancelLocalActivity` cancels a Local Activity whose cancellation type
     is `TRY_CANCEL`. The read still gets its one `ResolveStreamRead` job. Once Core has the cancel,
     that job has `cancelled`, unless lang already got the job of the read. Core drops a page or a
-    failure of the read that lang didn't get, and the next read from the same `after_offset` gives
+    failure of the read that lang didn't get, and the next read after the same `after_offset` gives
     the Records of a dropped page.
 
     If the activation that lang answers with the cancel has a job of the read, that job stays as it

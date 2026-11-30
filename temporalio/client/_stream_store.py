@@ -157,21 +157,18 @@ class StreamStore(ABC):
     * A page has at most ``max_records`` Records, and Records of at most
       ``max_bytes`` in total, where zero is no limit. It always has its first
       Record, even when that Record alone is over ``max_bytes``.
-    * The ``last_offset`` of a page is where the next read continues. It's never
-      below ``after_offset`` or the offset of a Record in the page, and it must not
-      skip a Record.
+    * Resume after the last Record. An empty page keeps the request's ``after_offset``.
     * A page is ``done`` when the Stream is closed and no Record comes after the
       page. That holds for an empty page too.
     * A read with nothing after ``after_offset`` answers once a Record comes, once
       the Stream is closed, or once its ``wait`` is up. With no ``wait``, or one
       of zero, it answers immediately.
     * A Store takes every offset that a response returned as the ``after_offset``
-      of a read. That's the offset of a Record, an offset of an append, and a
-      ``last_offset``. A read fails with ``OFFSET_TOO_HIGH`` only when
+      of a read. That's the offset of a Record, an offset of an append, or the offset
+      from a describe. A read fails with ``OFFSET_TOO_HIGH`` only when
       ``after_offset`` is past the end of the Stream.
 
-    A describe returns the status of the Stream, and a ``last_offset`` that is
-    never below the offset of the newest Record.
+    A describe returns the status of the Stream, and the offset of its newest Record.
 
     A method refuses a call by raising a
     :py:class:`temporalio.exceptions.StreamError` with the reason, such as

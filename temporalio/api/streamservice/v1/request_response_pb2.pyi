@@ -306,14 +306,7 @@ class ReadRecordsResponse(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     RECORDS_FIELD_NUMBER: builtins.int
-    LAST_OFFSET_FIELD_NUMBER: builtins.int
     DONE_FIELD_NUMBER: builtins.int
-    last_offset: builtins.bytes
-    """The last position that the read covered. The next read passes it as `after_offset`. Every
-    Store can give it, as the offset of the last Record in this page, or as the `after_offset`
-    of the request for an empty page. A Store can also give a later offset that skips only
-    entries of its own that aren't Records, so the next read doesn't scan them again.
-    """
     done: builtins.bool
     """True when the Stream is closed and this page has its last Record. A read has no other sign
     of a close, because a close stores no Record. A read of a closed Stream with no Record left
@@ -324,7 +317,9 @@ class ReadRecordsResponse(google.protobuf.message.Message):
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.stream.v1.message_pb2.StreamRecord
-    ]: ...
+    ]:
+        """Resume after the last Record. An empty page leaves the request's `after_offset` unchanged."""
+
     def __init__(
         self,
         *,
@@ -332,14 +327,10 @@ class ReadRecordsResponse(google.protobuf.message.Message):
             temporalio.api.stream.v1.message_pb2.StreamRecord
         ]
         | None = ...,
-        last_offset: builtins.bytes = ...,
         done: builtins.bool = ...,
     ) -> None: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "done", b"done", "last_offset", b"last_offset", "records", b"records"
-        ],
+        self, field_name: typing.Literal["done", b"done", "records", b"records"]
     ) -> None: ...
 
 global___ReadRecordsResponse = ReadRecordsResponse
@@ -380,8 +371,8 @@ class DescribeStreamResponse(google.protobuf.message.Message):
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     status: temporalio.api.enums.v1.stream_pb2.StreamStatus.ValueType
     last_offset: builtins.bytes
-    """The offset of the newest Record, or an offset after it that skips no Record. A read from it
-    returns only the Records that come later. It's empty when the Stream has no Record.
+    """The offset of the newest Record. A read after it returns only later Records.
+    Empty when the Stream has no Record.
     """
     def __init__(
         self,

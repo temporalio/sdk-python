@@ -1237,10 +1237,9 @@ temporalio.converter.transfer_type_convertible(
 )(ReadRecordsRequest)  # pyright: ignore[reportUnusedCallResult]
 
 
-@dataclasses.dataclass(slots=True, kw_only=True)
+@dataclasses.dataclass(slots=True)
 class ReadRecordsResponse(typing.Generic[BodyT]):
     records: list[StreamRecord[BodyT]]
-    last_offset: bytes | None = None
     done: bool
 
 
@@ -1274,7 +1273,6 @@ class _ReadRecordsResponseTransferTypeConverter(
         done = value.done
         return ReadRecordsResponse(
             records=records,
-            last_offset=value.last_offset if bool(value.last_offset) else None,
             done=done,
         )
 
@@ -1291,8 +1289,6 @@ class _ReadRecordsResponseTransferTypeConverter(
             item.CopyFrom(
                 _StreamRecordTransferTypeConverter().to_transfer_type(element)
             )
-        if value.last_offset is not None:
-            message.last_offset = value.last_offset
         message.done = value.done
         return message
 
