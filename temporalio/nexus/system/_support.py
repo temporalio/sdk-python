@@ -149,7 +149,7 @@ def default_producer(
 
 
 def workflow_producer() -> "Producer":
-    """Return the Producer of the Workflow run. It has no attempt, which Core sets."""
+    """Leave task identity and attempt for Core to set from the current Workflow Task."""
     from temporalio.nexus.system.stream_service import models
     from temporalio.workflow import info
 
@@ -159,6 +159,7 @@ def workflow_producer() -> "Producer":
                 namespace=info().namespace,
                 workflow_id=info().workflow_id,
                 run_id=info().run_id,
+                workflow_task_id=0,
             )
         )
     )
