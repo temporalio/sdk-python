@@ -550,7 +550,7 @@ class WorkflowEnvironment:
         | float
         | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
     ) -> bool:
-        """Advance a schedule's virtual clock by `duration`, and wait for it.
+        """Advance a schedule's virtual clock by ``duration``, and wait for it.
 
         .. warning::
            This API is experimental and unstable.
@@ -560,7 +560,7 @@ class WorkflowEnvironment:
 
         Args:
             handle: Target schedule.
-            duration: Advance by this amount (`timedelta`, or seconds as a
+            duration: Advance by this amount (``timedelta``, or seconds as a
                 `float`). Must be positive.
             timeout: How long to wait for the fast-forward. `None` waits
                 forever.
@@ -570,10 +570,10 @@ class WorkflowEnvironment:
             first.
 
         Raises:
-            ValueError: If `duration` is not positive.
+            ValueError: If ``duration`` is not positive.
             RuntimeError: If called on a V1 or non-time-skipping environment, or
                 if a later fast-forward replaced this one.
-            TimeoutError: If `timeout` elapses first.
+            TimeoutError: If ``timeout`` elapses first.
         """
         raise RuntimeError(
             "fast_forward_schedule requires a V2 time-skipping environment; "
@@ -609,9 +609,9 @@ class WorkflowEnvironment:
             The outcome of the wait.
 
         Raises:
-            ValueError: If `fast_forward_id` is empty.
+            ValueError: If ``fast_forward_id`` is empty.
             RuntimeError: If called on a V1 or non-time-skipping environment.
-            TimeoutError: If `timeout` elapses first.
+            TimeoutError: If ``timeout`` elapses first.
         """
         raise RuntimeError(
             "poll_schedule_fast_forward requires a V2 time-skipping environment; "
@@ -648,7 +648,7 @@ class WorkflowEnvironment:
         self,
         handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
     ) -> temporalio.common.TimeSkippingInfo | None:
-        """Fetch a schedule's `TimeSkippingInfo` via `DescribeSchedule`.
+        """Fetch a schedule's `TimeSkippingInfo` via ``DescribeSchedule``.
 
         .. warning::
            This API is experimental and unstable.

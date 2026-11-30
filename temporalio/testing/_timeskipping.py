@@ -272,7 +272,7 @@ class TimeSkipper:
         self,
         handle: temporalio.client.WorkflowHandle[Any, Any],
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
-        """Fetch a workflow's `TimeSkippingInfo` via `DescribeWorkflowExecution`.
+        """Fetch a workflow's `TimeSkippingInfo` via ``DescribeWorkflowExecution``.
 
         Returns `None` if time skipping has never been enabled on the
         workflow.
@@ -336,7 +336,7 @@ class TimeSkipper:
     ) -> None:
         """Replace a schedule's time-skipping configuration.
 
-        Sent as a `PatchSchedule`.
+        Sent as a ``PatchSchedule``.
 
         Args:
             handle: Target schedule.
@@ -366,7 +366,7 @@ class TimeSkipper:
         self,
         handle: temporalio.client.ScheduleHandle,
     ) -> TimeSkippingInfo | None:
-        """Fetch a schedule's `TimeSkippingInfo` via `DescribeSchedule`.
+        """Fetch a schedule's `TimeSkippingInfo` via ``DescribeSchedule``.
 
         Returns:
             The schedule's time-skipping state, or ``None`` if time skipping has
@@ -414,10 +414,10 @@ class TimeSkipper:
             budget spent.
 
         Raises:
-            ValueError: If `duration` is not positive.
+            ValueError: If ``duration`` is not positive.
             RuntimeError: If a later fast-forward replaced this one, which means
                 this one can never complete.
-            TimeoutError: If `timeout` elapses first. The message says what the
+            TimeoutError: If ``timeout`` elapses first. The message says what the
                 schedule was last seen doing.
         """
         if not isinstance(duration, timedelta):
@@ -472,8 +472,8 @@ class TimeSkipper:
         with :py:attr:`ScheduleFastForwardPollResult.failed_reason` set, not as an
         exception.
 
-        The loop ignores the schedule's state until it has gotted a server
-        response containing the `fast_forward_id` that it's waiting for.
+        The loop ignores the schedule's state until it has gotten a server
+        response containing the ``fast_forward_id`` that it's waiting for.
 
         Args:
             handle: Target schedule.
@@ -484,8 +484,8 @@ class TimeSkipper:
             The outcome of the wait.
 
         Raises:
-            ValueError: If `fast_forward_id` is empty.
-            TimeoutError: If `timeout` elapses first. The message says what the
+            ValueError: If ``fast_forward_id`` is empty.
+            TimeoutError: If ``timeout`` elapses first. The message says what the
                 schedule was last seen doing, since a schedule's clock only
                 advances while it is idle.
         """
