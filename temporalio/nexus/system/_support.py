@@ -246,18 +246,12 @@ DEFAULT_READ_WAIT = timedelta(minutes=1)
 def next_read_request(
     request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
 ) -> "ReadRecordsRequest[_BodyT] | None":
-    cursor = response.last_offset or request.after_offset
-    if not response.last_offset and response.records:
-        # An unflagged replay must issue its next read at the recorded request cursor.
-        flags = _current_workflow_flags.get()
-        if flags is None or flags.is_flag_enabled(
-            _WorkflowLogicFlag.USE_LAST_STREAM_RECORD_OFFSET
-        ):
-            cursor = response.records[-1].offset
     # Empty pages don't end a Stream. The default wait avoids busy polling.
     return dataclasses.replace(
         request,
-        after_offset=cursor,
+        after_offset=response.records[-1].offset
+        if response.records
+        else request.after_offset,
         wait=DEFAULT_READ_WAIT if request.wait is None else request.wait,
     )
 
