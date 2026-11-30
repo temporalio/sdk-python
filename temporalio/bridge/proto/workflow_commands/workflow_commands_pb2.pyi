@@ -2059,13 +2059,13 @@ global___CloseStream = CloseStream
 class ReadStream(google.protobuf.message.Message):
     """Reads one page of a Stream, which has the Records after `after_offset`. The result comes in one
     `ResolveStreamRead` job, by the activation rules of `ResolveStreamAppend`. To read on, lang sends
-    a new `ReadStream` from the `last_offset` of the page.
+    a new `ReadStream` after the last Record. An empty page keeps the request's offset.
 
     A read has a time limit in each Workflow Task (`StreamSettings::read_time`), which is always
     before the heartbeat of the task. So a read alone never keeps a task open with heartbeats. At
     the limit, a read with no answer fails with `STREAM_ERROR_REASON_STORE_UNAVAILABLE` if its last
-    try failed or got no answer. Otherwise a read with a `wait` gives a page with no Record whose
-    `last_offset` is its `after_offset`, and a read with no `wait` goes on until the Store answers,
+    try failed or got no answer. Otherwise a read with a `wait` gives a page with no Record.
+    A read with no `wait` goes on until the Store answers,
     since only the Store can say that the Stream has no Record. From the limit on, no read keeps
     the task open.
 

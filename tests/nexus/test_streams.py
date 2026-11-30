@@ -9,7 +9,7 @@ import pkgutil
 import random
 import subprocess
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any, cast
@@ -385,7 +385,6 @@ class _FakeReads(temporalio.client.OutboundInterceptor):
                 StreamRecord(body=at, offset=at.to_bytes(8, "big"))
                 for at in range(start + 1, end + 1)
             ],
-            last_offset=end.to_bytes(8, "big") if end else None,
             done=self._closed and end == self._records,
         )
         handle: NexusOperationHandle[Any] = NexusOperationHandle(Mock(), input.id)
@@ -690,22 +689,13 @@ def test_a_client_call_past_its_rpc_timeout_cancels_the_store_call() -> None:
     run_with_virtual_clock(script())
 
 
-def test_a_page_with_no_last_offset_ends_at_its_last_record() -> None:
-    async def unset(call: Callable[[], Awaitable[Any]]) -> Any:
-        page = await call()
-        page.ClearField("last_offset")
-        return page
-
-    async def script() -> None:
-        store = FaultStore()
-        client = Client(Mock(spec=ServiceClient), stream_config=StreamConfig([store]))
-        stream = await client.create_stream(id="s", body_type=int)
-        await stream.append(1, 2)
-        store.faults["read_records"].extend([unset, unset])
-        page = await stream.read_page()
-        assert page.last_offset == page.records[-1].offset
-        # A page with no Record ends where its read started.
-        empty = await stream.read_page(after_offset=page.last_offset)
-        assert (empty.records, empty.last_offset) == ([], page.last_offset)
-
-    run_with_virtual_clock(script())
+async def test_a_read_resumes_after_the_last_returned_record() -> None:
+    store = FaultStore()
+    client = Client(Mock(spec=ServiceClient), stream_config=StreamConfig([store]))
+    stream = await client.create_stream(id="s", body_type=int)
+    await stream.append(1, 2)
+    first = await stream.read_page(max_records=1)
+    rest = await stream.read_page(after_offset=first.records[-1].offset)
+    assert [record.body for record in rest.records] == [2]
+    empty = await stream.read_page(after_offset=rest.records[-1].offset)
+    assert empty.records == []

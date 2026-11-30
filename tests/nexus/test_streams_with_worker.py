@@ -93,7 +93,8 @@ async def _answers(
             elif operation == "read":
                 page = await stream.read_page()
                 bodies = [record.body for record in page.records]
-                answers.append([bodies, (page.last_offset or b"").hex(), page.done])
+                offset = page.records[-1].offset if page.records else b""
+                answers.append([bodies, offset.hex(), page.done])
             else:
                 described = await stream.describe()
                 answers.append([described.status, (described.last_offset or b"").hex()])
@@ -902,15 +903,17 @@ class _LatePagesWorkflow:
             # `t`, and then reads `s` on from the offset of the first one.
             first = asyncio.ensure_future(self._page(s))
             await self._page(t)
-            offset = (await first).last_offset
+            first_page = await first
+            offset = first_page.records[-1].offset if first_page.records else None
             second = await self._page(s, offset)
-            return [[r.body for r in page.records] for page in (await first, second)]
+            return [[r.body for r in page.records] for page in (first_page, second)]
         pages: list[list[str]] = []
         offset = None
         while True:
             page = await s.read_page(after_offset=offset, wait=timedelta(seconds=30))
             pages.append([record.body for record in page.records])
-            offset = page.last_offset
+            if page.records:
+                offset = page.records[-1].offset
             if page.done:
                 return pages
 
@@ -923,7 +926,6 @@ class _LatePagesWorkflow:
             )
             if page.records:
                 return page
-            offset = page.last_offset
 
 
 @pytest.mark.parametrize("how", ["a loop", "two readers"])

@@ -220,7 +220,6 @@ class _Model:
         records = stream.records[start:][: request.max_records or None]
         return ReadRecordsResponse(
             records=records,
-            last_offset=records[-1].offset if records else request.after_offset,
             done=stream.closed and start + len(records) == len(stream.records),
         )
 

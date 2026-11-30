@@ -264,7 +264,6 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
         DONE_FIELD_NUMBER: builtins.int
         DIGEST_FIELD_NUMBER: builtins.int
         RECORD_BYTES_FIELD_NUMBER: builtins.int
-        LAST_OFFSET_FIELD_NUMBER: builtins.int
         record_count: builtins.int
         """The number of Records in the page."""
         done: builtins.bool
@@ -277,10 +276,6 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
         """The size of the Records in bytes, as the `max_bytes` of a read measures it. It's set when
         `digest` is, so a replay knows how much to read.
         """
-        last_offset: builtins.bytes
-        """The `last_offset` that Workflow code got with the page. A replay gives the same value,
-        since another read of the Store can end at another offset.
-        """
         def __init__(
             self,
             *,
@@ -288,7 +283,6 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
             done: builtins.bool = ...,
             digest: builtins.bytes = ...,
             record_bytes: builtins.int = ...,
-            last_offset: builtins.bytes = ...,
         ) -> None: ...
         def ClearField(
             self,
@@ -297,8 +291,6 @@ class WorkflowTaskStreamCalls(google.protobuf.message.Message):
                 b"digest",
                 "done",
                 b"done",
-                "last_offset",
-                b"last_offset",
                 "record_bytes",
                 b"record_bytes",
                 "record_count",

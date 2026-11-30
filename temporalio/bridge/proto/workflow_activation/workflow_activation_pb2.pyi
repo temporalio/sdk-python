@@ -1847,13 +1847,8 @@ class StreamPage(google.protobuf.message.Message):
 
     RECORDS_FIELD_NUMBER: builtins.int
     DONE_FIELD_NUMBER: builtins.int
-    LAST_OFFSET_FIELD_NUMBER: builtins.int
     done: builtins.bool
     """True if the Stream is closed and has no Record after this page."""
-    last_offset: builtins.bytes
-    """The offset where the page ends, also for a page with no Record. The next read can pass it as
-    its `after_offset`.
-    """
     @property
     def records(
         self,
@@ -1873,13 +1868,9 @@ class StreamPage(google.protobuf.message.Message):
         ]
         | None = ...,
         done: builtins.bool = ...,
-        last_offset: builtins.bytes = ...,
     ) -> None: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "done", b"done", "last_offset", b"last_offset", "records", b"records"
-        ],
+        self, field_name: typing.Literal["done", b"done", "records", b"records"]
     ) -> None: ...
 
 global___StreamPage = StreamPage

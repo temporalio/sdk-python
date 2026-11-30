@@ -178,9 +178,7 @@ class StreamStore(ABC):
         * A page has at most ``max_records`` Records, and Records of at most
           ``max_bytes`` in total, where zero is no limit. It always has its first
           Record, even when that Record alone is over ``max_bytes``.
-        * ``last_offset`` is where the next read continues. A Store doesn't have to
-          set it. If it's empty, the caller gets the offset of the last Record of
-          the page, or ``after_offset`` for a page with no Record.
+        * Resume after the last Record. An empty page keeps the request's ``after_offset``.
         * A page is ``done`` when the Stream is closed and no Record comes after
           the page.
         * A read with nothing after ``after_offset`` answers once a Record comes,
@@ -209,9 +207,7 @@ class StreamStore(ABC):
     async def describe_stream(
         self, request: DescribeStreamRequest
     ) -> DescribeStreamResponse:
-        """Return the status of a Stream, and a ``last_offset`` that is never below
-        the offset of its newest Record.
-        """
+        """Return the status of a Stream, and the offset of its newest Record."""
         raise NotImplementedError
 
 
@@ -496,11 +492,6 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
             "within its rpc_timeout",
             reason=StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE,
         ) from err
-    if isinstance(response, ReadRecordsResponse) and not response.last_offset:
-        assert isinstance(request, ReadRecordsRequest)
-        # The page shows where it ended, so a Store doesn't have to say it.
-        records = response.records
-        response.last_offset = records[-1].offset if records else request.after_offset
     if codec and isinstance(response, ReadRecordsResponse):
         for record in response.records:
             [body] = await codec.decode([record.body])

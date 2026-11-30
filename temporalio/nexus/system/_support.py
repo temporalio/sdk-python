@@ -187,11 +187,11 @@ def next_read_request(
     request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
 ) -> "ReadRecordsRequest[_BodyT] | None":
     # A read with no wait, or a wait of zero, ends at its first page with no Record.
-    if response.done or (not request.wait and not response.records):
+    if response.done:
         return None
-    return dataclasses.replace(
-        request, after_offset=response.last_offset or request.after_offset
-    )
+    if not response.records:
+        return request if request.wait else None
+    return dataclasses.replace(request, after_offset=response.records[-1].offset)
 
 
 def resume_read_request(
