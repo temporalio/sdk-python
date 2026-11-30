@@ -1576,10 +1576,9 @@ class TimeSkippingInfo:
        This API is experimental and unstable.
     """
 
-    current_time: datetime | None
+    current_time: datetime
     """Current virtual time. An execution that has not skipped any time yet
-    reports wall-clock time here. `None` when the server sent no current
-    time at all."""
+    reports wall-clock time here."""
 
     effective_config: TimeSkippingConfig | None
     """The configuration actually in force, which can differ from the one last
@@ -1600,9 +1599,7 @@ class TimeSkippingInfo:
         proto: temporalio.api.common.v1.TimeSkippingInfo,
     ) -> TimeSkippingInfo:
         return TimeSkippingInfo(
-            current_time=proto.current_time.ToDatetime().replace(tzinfo=timezone.utc)
-            if proto.HasField("current_time")
-            else None,
+            current_time=proto.current_time.ToDatetime().replace(tzinfo=timezone.utc),
             effective_config=TimeSkippingConfig._from_proto(proto.effective_config)
             if proto.HasField("effective_config")
             else None,
