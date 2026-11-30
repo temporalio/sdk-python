@@ -222,20 +222,14 @@ class ReadRecordsResponse(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     RECORDS_FIELD_NUMBER: builtins.int
-    LAST_OFFSET_FIELD_NUMBER: builtins.int
-    last_offset: builtins.bytes
-    """The last position that the read covered. The next read passes it as `after_offset`. A Store
-    doesn't have to set it. If it's empty, that position is the offset of the last Record in
-    this page, or the `after_offset` of the request for an empty page. A Store can set a later
-    offset that skips only entries of its own that aren't Records, so the next read doesn't
-    scan them again.
-    """
     @property
     def records(
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.stream.v1.message_pb2.StreamRecord
-    ]: ...
+    ]:
+        """Resume after the last Record. An empty page leaves the request's `after_offset` unchanged."""
+
     def __init__(
         self,
         *,
@@ -243,14 +237,8 @@ class ReadRecordsResponse(google.protobuf.message.Message):
             temporalio.api.stream.v1.message_pb2.StreamRecord
         ]
         | None = ...,
-        last_offset: builtins.bytes = ...,
     ) -> None: ...
-    def ClearField(
-        self,
-        field_name: typing.Literal[
-            "last_offset", b"last_offset", "records", b"records"
-        ],
-    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["records", b"records"]) -> None: ...
 
 global___ReadRecordsResponse = ReadRecordsResponse
 
@@ -284,8 +272,8 @@ class DescribeStreamResponse(google.protobuf.message.Message):
 
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     last_offset: builtins.bytes
-    """The offset of the newest Record, or an offset after it that skips no Record. A read from it
-    returns only the Records that come later. It's empty when the Stream has no Record.
+    """The offset of the newest Record. A read after it returns only later Records.
+    Empty when the Stream has no Record.
     """
     def __init__(
         self,
