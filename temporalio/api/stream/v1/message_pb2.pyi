@@ -131,7 +131,8 @@ global___ActivityAttempt = ActivityAttempt
 @typing.final
 class WorkflowProducer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Workflow writes share one Producer per run. Local Activity writes use `LocalActivityProducer`.
+    Workflow Task retries share a Producer so readers can replace writes from an earlier attempt.
+    Writes after a completed Workflow Task use a different Producer.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -139,6 +140,7 @@ class WorkflowProducer(google.protobuf.message.Message):
     NAMESPACE_FIELD_NUMBER: builtins.int
     WORKFLOW_ID_FIELD_NUMBER: builtins.int
     RUN_ID_FIELD_NUMBER: builtins.int
+    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Required."""
@@ -146,6 +148,10 @@ class WorkflowProducer(google.protobuf.message.Message):
     """Required."""
     run_id: builtins.str
     """Required. This run id separates the Producer from other runs in the chain."""
+    workflow_task_id: builtins.int
+    """The SDK sets this id so that retries share a Producer and separate Workflow Tasks do not.
+    The id is stable across retries. Zero identifies the first Workflow Task in a run.
+    """
     @property
     def attempt(self) -> global___WorkflowTaskAttempt:
         """Workflow code leaves this empty so that the SDK can set the actual Workflow Task attempt."""
@@ -156,6 +162,7 @@ class WorkflowProducer(google.protobuf.message.Message):
         namespace: builtins.str = ...,
         workflow_id: builtins.str = ...,
         run_id: builtins.str = ...,
+        workflow_task_id: builtins.int = ...,
         attempt: global___WorkflowTaskAttempt | None = ...,
     ) -> None: ...
     def HasField(
@@ -172,6 +179,8 @@ class WorkflowProducer(google.protobuf.message.Message):
             b"run_id",
             "workflow_id",
             b"workflow_id",
+            "workflow_task_id",
+            b"workflow_task_id",
         ],
     ) -> None: ...
 

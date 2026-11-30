@@ -430,11 +430,12 @@ temporalio.converter.transfer_type_convertible(_ProducerTransferTypeConverter)(P
 
 @dataclasses.dataclass(slots=True)
 class WorkflowProducer:
-    """The Producer of a Workflow run."""
+    """Workflow Task retries share this Producer. Separate tasks have different ids."""
 
     namespace: str
     workflow_id: str
     run_id: str
+    workflow_task_id: int
     attempt: WorkflowTaskAttempt | None = None
 
 
@@ -462,10 +463,12 @@ class _WorkflowProducerTransferTypeConverter(
         if not value.run_id:
             raise ValueError("missing required field WorkflowProducer.run_id")
         run_id = value.run_id
+        workflow_task_id = value.workflow_task_id
         return WorkflowProducer(
             namespace=namespace,
             workflow_id=workflow_id,
             run_id=run_id,
+            workflow_task_id=workflow_task_id,
             attempt=_WorkflowTaskAttemptTransferTypeConverter().from_transfer_type(
                 value.attempt, WorkflowTaskAttempt
             )
@@ -482,6 +485,7 @@ class _WorkflowProducerTransferTypeConverter(
         message.namespace = value.namespace
         message.workflow_id = value.workflow_id
         message.run_id = value.run_id
+        message.workflow_task_id = value.workflow_task_id
         if value.attempt is not None:
             message.attempt.CopyFrom(
                 _WorkflowTaskAttemptTransferTypeConverter().to_transfer_type(
