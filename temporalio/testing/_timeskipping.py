@@ -1,4 +1,4 @@
-"""Per-workflow time-skipping API and testing helper."""
+"""Per-workflow and -schedule time-skipping API and testing helper."""
 
 from __future__ import annotations
 
@@ -503,12 +503,15 @@ class TimeSkipper:
         # Kept for the timeout message.
         last_paused = False
         last_actions = 0
+        last_reported_id = ""
         while True:
             desc = await handle.describe()
             last_paused = desc.schedule.state.paused
             last_actions = desc.info.num_actions
             info = desc.info.time_skipping_info
             current_info = None if info is None else info.fast_forward_info
+            if current_info is not None and current_info.id:
+                last_reported_id = current_info.id
             if current_info is not None and current_info.id == fast_forward_id:
                 observed_own_write = True
                 if current_info.has_completed:
@@ -547,6 +550,7 @@ class TimeSkipper:
                         observed_own_write=observed_own_write,
                         paused=last_paused,
                         actions=last_actions,
+                        reported_id=last_reported_id,
                     )
                 )
             await asyncio.sleep(_SCHEDULE_FAST_FORWARD_POLL_INTERVAL.total_seconds())
@@ -559,14 +563,22 @@ class TimeSkipper:
         observed_own_write: bool,
         paused: bool,
         actions: int,
+        reported_id: str,
     ) -> str:
         if not observed_own_write:
+            if reported_id:
+                return (
+                    f"schedule {handle.id!r} never reported fast-forward "
+                    f"{fast_forward_id!r} (paused={paused}, actions so far="
+                    f"{actions}). Its current fast-forward is {reported_id!r}, "
+                    "so check the ID that was passed."
+                )
             return (
                 f"schedule {handle.id!r} never reported fast-forward "
-                f"{fast_forward_id!r}, so no time skipping config carrying it "
-                f"took effect (paused={paused}, actions so far={actions}). "
-                "Either nothing applied that config, or time skipping is not enabled "
-                "for this namespace."
+                f"{fast_forward_id!r}, and reports no time skipping at all "
+                f"(paused={paused}, actions so far={actions}). Either nothing "
+                "applied that config, or this server ignores it — a build "
+                "predating schedule time skipping."
             )
         return (
             f"timeout waiting for fast-forward {fast_forward_id!r} on schedule "

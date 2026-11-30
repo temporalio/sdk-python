@@ -1,4 +1,4 @@
-"""Workflow test environment."""
+"""Test environment."""
 
 from __future__ import annotations
 
