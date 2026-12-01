@@ -573,8 +573,9 @@ async def test_replayer_async_ordering(
     assert test_replayer_workflow_res == expected
 
     if uses_single_batch:
-        # These histories do not exercise cancellation, so the batching-only
-        # flag must replay them with the same scheduling order.
+        # These histories do not cancel the workflow. The newer flag differs
+        # from flag 2 only in how it sends cancellation, so it must replay
+        # them with the same order.
         for event in history.events:
             if event.HasField("workflow_task_completed_event_attributes"):
                 flags = event.workflow_task_completed_event_attributes.sdk_metadata.lang_used_flags

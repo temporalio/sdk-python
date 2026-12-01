@@ -513,19 +513,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._legacy_single_batch = self._workflow_logic_flag_enabled(
             _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
         )
-        # The task-local wait condition fix must not change the behavior of
-        # histories that use the original single-batch flag.
+        # Histories that use the original single-batch flag must keep its
+        # workflow-wide cancellation check, so do not check the newer flag.
         self._preserve_task_cancellation = (
             not self._legacy_single_batch
             and self._workflow_logic_flag_enabled(
-                _WorkflowLogicFlag.PRESERVE_TASK_CANCELLATION
-            )
-        )
-        single_batch_activation = (
-            self._legacy_single_batch
-            or self._workflow_logic_flag_enabled(
                 _WorkflowLogicFlag.APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS
             )
+        )
+        # Both flags apply all jobs before running tasks. They differ only in
+        # how they send cancellation.
+        single_batch_activation = (
+            self._legacy_single_batch or self._preserve_task_cancellation
         )
         # Check this flag before queries can arrive,
         # even when no input needs decoding.
