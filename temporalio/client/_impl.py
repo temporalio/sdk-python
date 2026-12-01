@@ -34,7 +34,6 @@ import temporalio.converter._serialization_context
 import temporalio.exceptions
 import temporalio.nexus
 import temporalio.nexus._operation_context
-import temporalio.nexus.system
 from temporalio.activity import ActivityCancellationDetails
 from temporalio.converter import (
     ActivitySerializationContext,
@@ -43,10 +42,14 @@ from temporalio.converter import (
     StorageDriverWorkflowInfo,
     WorkflowSerializationContext,
 )
+from temporalio.nexus.system.stream_service.client._system_nexus_interceptor import (
+    _SystemNexusClientOutboundInterceptorTerminal,
+)
 from temporalio.service import (
     RPCError,
     RPCStatusCode,
 )
+from temporalio.types import ReturnType
 
 from ..common import HeaderCodecBehavior
 from ._activity import (
@@ -144,7 +147,9 @@ if TYPE_CHECKING:
     from ._client import Client
 
 
-class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
+class _ClientImpl(  # pyright: ignore[reportUnusedClass]
+    _SystemNexusClientOutboundInterceptorTerminal, OutboundInterceptor
+):
     def __init__(self, client: Client) -> None:  # type: ignore
         # We are intentionally not calling the base class's __init__ here
         self._client = client
@@ -1586,15 +1591,18 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
 
     ### Nexus operation calls
 
+    async def _start_system_nexus_operation(
+        self,
+        input: StartNexusOperationInput[Any, ReturnType],
+    ) -> NexusOperationHandle[ReturnType]:
+        if input.service != _STREAM_SERVICE.name:
+            raise ValueError(f"unsupported System Nexus service: {input.service}")
+        return await _call_stream_store(self._client, input)
+
     async def start_nexus_operation(
         self, input: StartNexusOperationInput
     ) -> NexusOperationHandle[Any]:
         """Start a nexus operation and return a handle to it."""
-        if (
-            temporalio.nexus.system.is_system_endpoint(input.endpoint)
-            and input.service == _STREAM_SERVICE.name
-        ):
-            return await _call_stream_store(self._client, input)
         nexus_context = temporalio.converter.NexusSerializationContext(
             endpoint=input.endpoint,
             service=input.service,
