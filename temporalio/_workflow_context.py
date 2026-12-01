@@ -31,14 +31,9 @@ class _WorkflowLogicFlag(IntEnum):
     # Remove the explicit overrides for this flag from tests/worker/test_workflow_flags.py
     # when enabling it. Then remove this reminder.
     DECODE_DATETIME_PROXIES = 3
-    REPORT_EXISTING_STREAM_AS_FALSE = 5
 
 
-_DEFAULT_ENABLED_WORKFLOW_LOGIC_FLAGS: frozenset[_WorkflowLogicFlag] = frozenset(
-    {
-        _WorkflowLogicFlag.REPORT_EXISTING_STREAM_AS_FALSE,
-    }
-)
+_DEFAULT_ENABLED_WORKFLOW_LOGIC_FLAGS: frozenset[_WorkflowLogicFlag] = frozenset()
 
 
 @dataclass(frozen=True)

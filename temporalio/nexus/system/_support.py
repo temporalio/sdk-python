@@ -15,7 +15,6 @@ import temporalio.api.workflow.v1
 import temporalio.common
 import temporalio.converter
 import temporalio.nexus.system
-from temporalio._workflow_context import _current_workflow_flags, _WorkflowLogicFlag
 from temporalio.converter._payload_converter import _get_transfer_type_converter
 
 if typing.TYPE_CHECKING:
@@ -105,19 +104,12 @@ def stream_from_create(
 
     if result.ref is None:
         raise RuntimeError("CreateStream answered without `ref`")
-    created: bool | None = bool(result.created)
+    created = bool(result.created)
     if isinstance(nexus_client, temporalio.workflow.NexusClient):
         from temporalio.nexus.system.stream_service.workflow._resources import (
             Stream as WorkflowStream,
         )
 
-        if not created:
-            flags = _current_workflow_flags.get()
-            # Unflagged replay must retain None, including responses from interceptors.
-            if flags is not None and not flags.is_flag_enabled(
-                _WorkflowLogicFlag.REPORT_EXISTING_STREAM_AS_FALSE
-            ):
-                created = None
         return WorkflowStream[body_type](  # type: ignore[valid-type, reportInvalidTypeForm]
             ref=result.ref, created=created
         )
