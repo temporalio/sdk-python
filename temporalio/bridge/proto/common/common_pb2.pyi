@@ -69,6 +69,31 @@ build ID.
 global___VersioningIntent = VersioningIntent
 
 @typing.final
+class LocalActivityOrigin(google.protobuf.message.Message):
+    """Timer-backed retries keep the original Producer identity even when the execution id changes."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
+    ACTIVITY_ID_FIELD_NUMBER: builtins.int
+    workflow_task_id: builtins.int
+    activity_id: builtins.str
+    def __init__(
+        self,
+        *,
+        workflow_task_id: builtins.int = ...,
+        activity_id: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "activity_id", b"activity_id", "workflow_task_id", b"workflow_task_id"
+        ],
+    ) -> None: ...
+
+global___LocalActivityOrigin = LocalActivityOrigin
+
+@typing.final
 class NamespacedWorkflowExecution(google.protobuf.message.Message):
     """Identifying information about a particular workflow execution, including namespace"""
 
