@@ -39,6 +39,7 @@ from temporalio.api.streamservice.v1 import (
 from temporalio.converter import PayloadCodec
 from temporalio.exceptions import StreamError
 from temporalio.nexus.system.stream_service import StreamService
+from temporalio.types import ReturnType
 
 _definition = nexusrpc.get_service_definition(StreamService)
 assert _definition
@@ -681,8 +682,8 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
 
 async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
     client: temporalio.client.Client,
-    input: temporalio.client.StartNexusOperationInput,
-) -> temporalio.client.NexusOperationHandle[Any]:
+    input: temporalio.client.StartNexusOperationInput[Any, ReturnType],
+) -> temporalio.client.NexusOperationHandle[ReturnType]:
     stream_config = client._config["stream_config"]
     if stream_config is None:
         raise ValueError(
@@ -707,8 +708,11 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         request_id,
         input.rpc_timeout,
     )
-    result_type: Any = input.result_type
-    handle: temporalio.client.NexusOperationHandle[Any] = (
+    result_type = (
+        input.result_type
+        or _STREAM_SERVICE.operation_definitions[input.operation].output_type
+    )
+    handle: temporalio.client.NexusOperationHandle[ReturnType] = (
         temporalio.client.NexusOperationHandle(
             client,
             input.id,
