@@ -148,6 +148,7 @@ class Worker:
         nexus_task_poller_behavior: PollerBehavior | None = None,
         disable_payload_error_limit: bool = False,
         max_workflow_task_external_storage_concurrency: int = _DEFAULT_WORKFLOW_TASK_EXTERNAL_STORAGE_CONCURRENCY,
+        stream_read_time: timedelta | None = None,
     ) -> None:
         """Create a worker to process workflows and/or activities.
 
@@ -347,6 +348,15 @@ class Worker:
                 Please report any issues you encounter with this setting or if you
                 feel the default should be changed.
                 WARNING: This setting is experimental.
+            stream_read_time: Maximum time that Stream reads can keep a Workflow
+                Task open, measured from its start or the end of replay. Defaults
+                to half the task timeout and always ends before its heartbeat.
+                Reads alone don't cause task heartbeats. Appends have no such limit.
+                At the limit, waiting reads return empty pages. Iterators continue
+                with a new wait, possibly in another task. Unset iterator waits
+                default to one minute after the first page. Immediate reads can
+                continue without holding the task open until the Store answers.
+                WARNING: This setting is experimental.
 
         """
         config = WorkerConfig(
@@ -396,6 +406,7 @@ class Worker:
             nexus_task_poller_behavior=nexus_task_poller_behavior,
             disable_payload_error_limit=disable_payload_error_limit,
             max_workflow_task_external_storage_concurrency=max_workflow_task_external_storage_concurrency,
+            stream_read_time=stream_read_time,
         )
 
         plugins_from_client = cast(
@@ -722,6 +733,14 @@ class Worker:
                 ),
                 streams=_bridge_streams(
                     lambda: self.client._config["stream_config"],
+                    config.get("stream_read_time"),
+                ),
+                stream_replay_as_workflow_fail=self._workflow_worker is not None
+                and self._workflow_worker.stream_replay_as_workflow_fail(),
+                stream_replay_as_workflow_fail_for_types=(
+                    self._workflow_worker.stream_replay_as_workflow_fail_for_types()
+                    if self._workflow_worker
+                    else set()
                 ),
             ),
         )
@@ -1072,6 +1091,7 @@ class WorkerConfig(TypedDict, total=False):
     nexus_task_poller_behavior: PollerBehavior | None
     disable_payload_error_limit: bool
     max_workflow_task_external_storage_concurrency: int
+    stream_read_time: timedelta | None
 
 
 def _poller_behavior_to_bridge(

@@ -107,6 +107,7 @@ class WorkflowCommand(google.protobuf.message.Message):
     SCHEDULE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     REQUEST_CANCEL_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     APPEND_TO_STREAM_FIELD_NUMBER: builtins.int
+    READ_STREAM_FIELD_NUMBER: builtins.int
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
         """User metadata that may or may not be persisted into history depending on the command type.
@@ -185,6 +186,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     ) -> global___RequestCancelNexusOperation: ...
     @property
     def append_to_stream(self) -> global___AppendToStream: ...
+    @property
+    def read_stream(self) -> global___ReadStream: ...
     def __init__(
         self,
         *,
@@ -224,6 +227,7 @@ class WorkflowCommand(google.protobuf.message.Message):
         request_cancel_nexus_operation: global___RequestCancelNexusOperation
         | None = ...,
         append_to_stream: global___AppendToStream | None = ...,
+        read_stream: global___ReadStream | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -246,6 +250,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"fail_workflow_execution",
             "modify_workflow_properties",
             b"modify_workflow_properties",
+            "read_stream",
+            b"read_stream",
             "request_cancel_activity",
             b"request_cancel_activity",
             "request_cancel_external_workflow_execution",
@@ -303,6 +309,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"fail_workflow_execution",
             "modify_workflow_properties",
             b"modify_workflow_properties",
+            "read_stream",
+            b"read_stream",
             "request_cancel_activity",
             b"request_cancel_activity",
             "request_cancel_external_workflow_execution",
@@ -364,6 +372,7 @@ class WorkflowCommand(google.protobuf.message.Message):
             "schedule_nexus_operation",
             "request_cancel_nexus_operation",
             "append_to_stream",
+            "read_stream",
         ]
         | None
     ): ...
@@ -2012,3 +2021,97 @@ class AppendToStream(google.protobuf.message.Message):
     ) -> None: ...
 
 global___AppendToStream = AppendToStream
+
+@typing.final
+class ReadStream(google.protobuf.message.Message):
+    """Reads one page after after_offset. A reader continues after the last Record it received until
+    an application Record tells it to stop.
+    ResolveStreamRead follows the ordering of ResolveStreamAppend.
+
+    A page returns as soon as Records are available. After an empty page Core polls from the same
+    offset at most once per 100 ms until wait expires or the task reaches its read time.
+    StreamSettings.read_time defaults to half the task timeout and starts when replay ends.
+    An empty page reports wait_cut when the task read time shortens the wait.
+
+    Before completing a task, Core checks unanswered reads with a nonblocking Store call and a
+    one-second deadline. If the task has a command or a server message, it waits only for this check.
+    Core carries available Records into the next task when a command must go first. An empty
+    blocking read resumes on a later task. An idle Stream alone does not request another task.
+    A nonblocking read can return an empty page in the current task, even after the read deadline.
+
+    Each task delivers at most 16 MiB of encoded Records. After 256 read results, new reads wait
+    for the next task. Reads already running can finish. A single Record over 16 MiB gives a failed
+    job with stream_unsupported. A Store outage or an unanswered check fails the Workflow Task with
+    StreamStoreUnavailable. Lang must accept results it no longer awaits. The terminal Workflow
+    command drops unresolved reads.
+
+    Replay matches seq, Stream and after_offset. It rereads the recorded range and verifies the
+    Record count and digest. Retention must cover Workflow replay and later queries. Missing or
+    changed Records give a StreamReplay error. A missing runtime or unavailable Store fails the
+    Workflow Task, or the legacy query. Replay loads History in parts. The Store selection rules
+    are the same as for AppendToStream.
+
+    Negative limits or wait, an offset over 1024 bytes, or an invalid seq or Stream reference
+    fail the Workflow Task.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
+    WAIT_FIELD_NUMBER: builtins.int
+    MAX_RECORDS_FIELD_NUMBER: builtins.int
+    MAX_BYTES_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for reads, starting at 1."""
+    after_offset: builtins.bytes
+    """The page has the Records after this offset. If it's empty, the page starts at the beginning
+    of the Stream.
+    """
+    max_records: builtins.int
+    """The maximum number of Records in the page, which is 256 if this is zero."""
+    max_bytes: builtins.int
+    """Page size in encoded Record bytes. Zero selects 4 MiB. A single Record may exceed this
+    request limit up to the Workflow Task limit of 16 MiB.
+    """
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    @property
+    def wait(self) -> google.protobuf.duration_pb2.Duration:
+        """How long the read waits for a Record if the Stream has none after `after_offset`. If it's
+        unset, the read doesn't wait.
+        """
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+        after_offset: builtins.bytes = ...,
+        wait: google.protobuf.duration_pb2.Duration | None = ...,
+        max_records: builtins.int = ...,
+        max_bytes: builtins.int = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream", "wait", b"wait"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "after_offset",
+            b"after_offset",
+            "max_bytes",
+            b"max_bytes",
+            "max_records",
+            b"max_records",
+            "seq",
+            b"seq",
+            "stream",
+            b"stream",
+            "wait",
+            b"wait",
+        ],
+    ) -> None: ...
+
+global___ReadStream = ReadStream
