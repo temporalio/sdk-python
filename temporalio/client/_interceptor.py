@@ -24,6 +24,9 @@ import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.nexus
 from temporalio.converter import DataConverter
+from temporalio.nexus.system.stream_service.client._system_nexus_interceptor import (
+    _SystemNexusClientOutboundInterceptorBase,
+)
 
 if TYPE_CHECKING:
     from ._activity import (
@@ -739,10 +742,17 @@ class Interceptor:
         return next
 
 
-class OutboundInterceptor:
+class OutboundInterceptor(_SystemNexusClientOutboundInterceptorBase):
     """OutboundInterceptor for intercepting client calls.
 
     This should be extended by any client outbound interceptors.
+
+    Stream calls use the ``start_create_stream``, ``start_append_records``,
+    ``start_read_records``, and ``start_describe_stream`` hooks, taking a typed
+    :py:class:`StartNexusOperationInput` and returning a
+    :py:class:`NexusOperationHandle`. They do not call the generic Nexus start or
+    result hooks. Reuse the input, or a dataclass copy of it, when retrying so the
+    Store can deduplicate a write whose response was lost.
     """
 
     def __init__(self, next: OutboundInterceptor) -> None:
@@ -753,6 +763,11 @@ class OutboundInterceptor:
                 of all calls is to delegate to the next interceptor.
         """
         self.next = next
+
+    def _next_system_nexus_interceptor(
+        self,
+    ) -> _SystemNexusClientOutboundInterceptorBase:
+        return self.next
 
     ### Workflow calls
 
