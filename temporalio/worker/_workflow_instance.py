@@ -3644,6 +3644,10 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
                     self._input.local_retry_threshold
                 )
             if local_backoff:
+                if local_backoff.HasField("local_activity_origin"):
+                    command.schedule_local_activity.local_activity_origin.CopyFrom(
+                        local_backoff.local_activity_origin
+                    )
                 command.schedule_local_activity.attempt = local_backoff.attempt
                 command.schedule_local_activity.original_schedule_time.CopyFrom(
                     local_backoff.original_schedule_time
