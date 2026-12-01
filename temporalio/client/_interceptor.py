@@ -13,7 +13,10 @@ from datetime import timedelta
 from typing import (
     TYPE_CHECKING,
     Any,
+    Generic,
 )
+
+from typing_extensions import TypeVar
 
 import temporalio.api.common.v1
 import temporalio.api.workflowservice.v1
@@ -584,20 +587,27 @@ class GetWorkerTaskReachabilityInput:
     rpc_timeout: timedelta | None
 
 
+_NexusInputT = TypeVar("_NexusInputT", default=Any)
+_NexusOutputT = TypeVar("_NexusOutputT", default=Any)
+
+
 @dataclass
-class StartNexusOperationInput:
+class StartNexusOperationInput(Generic[_NexusInputT, _NexusOutputT]):
     """Input for :py:meth:`OutboundInterceptor.start_nexus_operation`.
+
+    Type parameters describe the operation argument and result. Operation-specific
+    Stream hooks use them to type the envelope without unpacking its call options.
 
     .. warning::
        This API is experimental and unstable.
     """
 
     operation: str
-    arg: Any
+    arg: _NexusInputT
     id: str
     endpoint: str
     service: str
-    result_type: type | None
+    result_type: type[_NexusOutputT] | None
     schedule_to_close_timeout: timedelta | None
     schedule_to_start_timeout: timedelta | None
     start_to_close_timeout: timedelta | None

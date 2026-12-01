@@ -26,7 +26,7 @@ workflow_output_dir = base_dir / "temporalio" / "nexus" / "system" / "workflow_s
 notification_output_dir = base_dir / "temporalio" / "nexus" / "notifications"
 stream_output_dir = base_dir / "temporalio" / "nexus" / "system" / "stream_service"
 workflow_init_path = base_dir / "temporalio" / "workflow" / "__init__.py"
-NEX_GEN_REVISION = "38c39883e78980a864b1b838aa8f6ff91561bb9f"
+NEX_GEN_REVISION = "db48bf91ace1f2669022c26ca3d00f1ae6889056"
 proto_files = [
     gen_protos.api_proto_dir
     / "temporal"

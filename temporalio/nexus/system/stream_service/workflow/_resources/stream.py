@@ -87,7 +87,7 @@ class Stream(typing.Generic[BodyT]):
         wait: datetime.timedelta | None = None,
         max_bytes: int | None = None,
     ) -> collections.abc.AsyncGenerator[ReadRecordsResponse[BodyT], None]:
-        """Yield each response of ``read_page`` until the poll helper returns ``None``.
+        """Yield each response of ``read_page`` until the poll helper stops.
 
         Read one page of Records. The poll iterator keeps reading after a page with no
         Record.
