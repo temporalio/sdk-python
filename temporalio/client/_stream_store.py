@@ -238,6 +238,25 @@ class StreamConfig:
       error. A call not awaited before Workflow completion may not run.
     * Workers read the limits at startup. A replacement client must have the same
       limits and Store names.
+    * Pages default to 256 Records and 4 MiB, with a 16 MiB byte cap. A live read
+      rejects a Record over :py:attr:`max_record_bytes` with
+      ``STREAM_ERROR_REASON_UNSUPPORTED``. Reader limits must cover writer limits.
+      Replay accepts recorded successes even if the limits decrease.
+    * An immediate read can return an empty page. A waiting read stops at its
+      wait or the Worker's ``stream_read_time`` limit, whichever comes first.
+      At the task limit, ``read_page`` returns an empty page.
+    * Iterators can continue across Workflow Tasks. Each page adds a result to
+      History, so zero or short waits can cause rapid History growth. The default
+      wait limits empty pages, and an idle Stream doesn't create new tasks.
+    * A waiting read holds its task and delays Signals until its page or the read
+      limit. A server command waits for at most one immediate Store call per read,
+      bounded by one second.
+    * An unfinished waiting read restarts in the next task. It requests that task
+      only when Core knows more Records are available. A task returns at most
+      256 read results. Later reads start in the next task.
+    * Replay reads the Records from the Store again. Retention must cover the
+      Workflow's life and any later replay or query.
+    * A body that can't convert to the Stream's type fails the Workflow Task.
 
     .. warning::
         This API is experimental and subject to change.
