@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import typing
 from collections.abc import Callable, Generator
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 import google.protobuf.json_format
@@ -17,6 +20,7 @@ import temporalio.api.sdk.v1 as sdk
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1 as proto
 import temporalio.bridge.proto.workflow_activation
+import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.streams
 import temporalio.common
 import temporalio.exceptions
@@ -41,6 +45,12 @@ if TYPE_CHECKING:
 _STORE_CALL_ACTIVITY = "__temporal_stream_store_call"
 
 
+@dataclass
+class _Read:
+    waiter: asyncio.Future[Any]
+    page_type: Any
+
+
 class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     """Use Local Activities for create and describe because Core has no commands
     for those operations.
@@ -50,6 +60,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self._instance = instance
         self._appends: dict[int, asyncio.Future[Any]] = {}
         self.task_error: Exception | None = None
+        # Cancelled reads still receive one result from Core.
+        self._reads: dict[int, _Read] = {}
 
     def start(
         self, input: StartNexusOperationInput[Any, OutputT]
@@ -69,13 +81,23 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         model = input.input
         result_type: Any = input.output_type
         request = temporalio.nexus.system._support.model_to_proto(model, *converters)
+        # Reject missing type information before a result could fail the task.
+        if isinstance(request, sdk.ReadRecordsRequest) and typing.get_args(
+            result_type
+        ) == (object,):
+            raise TypeError(
+                "Cannot read a Stream with no body type. Give get_stream a "
+                "body_type, or a StreamRef with a type argument."
+            )
         store = self._store(_request_ref(request)).name()
-        result = _start_call(self, store, operation, request)
+        result = _start_call(self, store, operation, request, result_type)
 
         async def call() -> OutputT:
             # `asyncio.wait` ends at a cancel of this task. `await result` would pass the
             # cancel on and wait for the cancelled Local Activity.
             await asyncio.wait([result])
+            if isinstance(request, sdk.ReadRecordsRequest):
+                return result.result()
             return temporalio.nexus.system._support.model_from_proto(
                 self._response(operation, request, result),
                 result_type,
@@ -119,6 +141,28 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             future.set_exception(self._error(job.failed))
         else:
             future.set_result(job.appended)
+
+    def resolve_read(
+        self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamRead
+    ) -> None:
+        read = self._reads.pop(job.seq, None)
+        if read is None:
+            raise RuntimeError(f"Failed finding Stream read for sequence {job.seq}")
+        if read.waiter.done():
+            return
+        if job.HasField("failed"):
+            read.waiter.set_exception(self._error(job.failed))
+            return
+        page = proto.ReadRecordsResponse(records=job.page.records)
+        # Conversion failures must fail the task before Workflow code resumes.
+        read.waiter.set_result(
+            temporalio.nexus.system._support.model_from_proto(
+                page,
+                read.page_type,
+                self._instance._context_free_payload_converter,
+                self._instance._context_free_failure_converter,
+            )
+        )
 
     def _error(self, failure: temporalio.api.failure.v1.Failure) -> BaseException:
         instance = self._instance
@@ -209,6 +253,7 @@ def _start_call(
     store: str,
     operation: str,
     request: google.protobuf.message.Message,
+    result_type: Any,
 ) -> asyncio.Future[Any]:
     """Use the selected Store in commands so replay can detect routing changes."""
     instance = streams._instance
@@ -220,6 +265,21 @@ def _start_call(
         append.stream.CopyFrom(stream)
         append.bodies.extend(record.body for record in request.records)
         result = streams._appends[seq] = instance.create_future()
+        return result
+    if isinstance(request, sdk.ReadRecordsRequest):
+        seq = instance._next_seq("stream_read")
+        instance._add_command().read_stream.CopyFrom(
+            temporalio.bridge.proto.workflow_commands.ReadStream(
+                seq=seq,
+                stream=stream,
+                after_offset=request.after_offset,
+                wait=request.wait if request.HasField("wait") else None,
+                max_records=request.max_records,
+                max_bytes=request.max_bytes,
+            )
+        )
+        result = instance.create_future()
+        streams._reads[seq] = _Read(result, result_type)
         return result
     # Runs in a chain must retry the same create.
     request_id = None
@@ -309,6 +369,7 @@ def _for_core(
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
     stream_config: Callable[[], StreamConfig | None],
+    read_time: timedelta | None,
 ) -> temporalio.bridge.streams.WorkerStreams:
     """Resolve Store instances at call time so client replacement takes effect."""
 
@@ -325,6 +386,9 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
             (name, _StoreCaller(functools.partial(store, name)))
             for name in sorted(names)
         ],
+        read_time_millis=int(1000 * read_time.total_seconds())
+        if read_time is not None
+        else None,
     )
 
 
