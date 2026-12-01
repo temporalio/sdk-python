@@ -1,0 +1,154 @@
+"""Tests of the client path of Streams, with no server."""
+
+import dataclasses
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import patch
+
+import pytest
+from google.protobuf.timestamp_pb2 import Timestamp
+
+import temporalio.converter
+from temporalio.activity import WorkflowTaskAttempt
+from temporalio.api.stream.v1 import (
+    Producer,
+)
+from temporalio.contrib.streams import as_producer, current_producer
+from temporalio.nexus.system import _support
+from temporalio.testing import ActivityEnvironment
+
+
+def _producer_proto(producer: Any) -> Producer:
+    converter = temporalio.converter.DataConverter.default
+    message = _support.model_to_proto(
+        producer, converter.payload_converter, converter.failure_converter
+    )
+    assert isinstance(message, Producer)
+    return message
+
+
+@dataclasses.dataclass(frozen=True)
+class _WriterInfo:
+    kind: str
+    namespace: str
+    workflow_id: str
+    run_id: str
+    activity_id: str
+    attempt: int
+    time: datetime
+    event_id: int
+
+
+def _default_producer(writer: _WriterInfo) -> Any:
+    """Return the default Producer of a write of ``writer``."""
+    if writer.kind == "workflow":
+        info = SimpleNamespace(
+            namespace=writer.namespace,
+            workflow_id=writer.workflow_id,
+            run_id=writer.run_id,
+        )
+        with patch("temporalio.workflow.info", lambda: info):
+            return _support.workflow_producer()
+    in_workflow = writer.kind != "standalone_activity"
+    activity = ActivityEnvironment()
+    activity.info = dataclasses.replace(
+        activity.info,
+        namespace=writer.namespace,
+        activity_id=writer.activity_id,
+        attempt=writer.attempt,
+        current_attempt_scheduled_time=writer.time,
+        is_local=writer.kind == "local_activity",
+        workflow_id=writer.workflow_id if in_workflow else None,
+        workflow_run_id=writer.run_id if in_workflow else None,
+        activity_run_id=None if in_workflow else writer.run_id,
+        workflow_task=WorkflowTaskAttempt(
+            writer.event_id + 3, writer.attempt + 1, writer.time
+        )
+        if writer.kind == "local_activity"
+        else None,
+        _local_activity_origin=(writer.event_id, "original")
+        if writer.kind == "local_activity"
+        else None,
+        _scheduled_event_id=writer.event_id
+        if writer.kind == "workflow_activity"
+        else 0,
+    )
+    producer = activity.run(current_producer)
+    # The default of a write in an Activity is that Producer, and it reads no client.
+    assert activity.run(_support.default_producer, cast(Any, None)) == producer
+    return producer
+
+
+def _expected_producer(writer: _WriterInfo) -> Producer:
+    """Return the whole Producer of ``writer``, built field by field."""
+    time = Timestamp()
+    time.FromDatetime(writer.time)
+    producer = Producer()
+    kind = getattr(producer, writer.kind)
+    kind.namespace, kind.run_id = writer.namespace, writer.run_id
+    if writer.kind != "standalone_activity":
+        kind.workflow_id = writer.workflow_id
+    if writer.kind == "workflow":
+        return producer
+    kind.activity_id = writer.activity_id
+    kind.attempt.attempt = writer.attempt
+    if writer.kind == "local_activity":
+        kind.workflow_task_id, kind.activity_id = writer.event_id, "original"
+        task = kind.attempt.task
+        task.started_event_id, task.attempt = writer.event_id + 3, writer.attempt + 1
+        task.started_time.CopyFrom(time)
+    else:
+        kind.attempt.attempt_scheduled_time.CopyFrom(time)
+    if writer.kind == "workflow_activity":
+        kind.scheduled_event_id = writer.event_id
+    return producer
+
+
+@pytest.mark.parametrize(
+    ("kind", "event_id"),
+    [
+        ("workflow", 7),
+        ("local_activity", 0),
+        ("local_activity", 9),
+        ("workflow_activity", 0),
+        ("workflow_activity", 17),
+        ("standalone_activity", 0),
+    ],
+)
+def test_a_writer_keeps_its_identity_and_attempt(kind: str, event_id: int) -> None:
+    writer = _WriterInfo(
+        kind=kind,
+        namespace="ns:/é",
+        workflow_id="workflow",
+        run_id="run",
+        activity_id="activity",
+        attempt=3,
+        time=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        event_id=event_id,
+    )
+    producer = _default_producer(writer)
+    assert _producer_proto(producer) == _expected_producer(writer)
+    converter = temporalio.converter.PayloadConverter.default
+    # Heartbeat details can be decoded without a type hint.
+    [stored] = converter.from_payloads(converter.to_payloads([producer]))
+    assert as_producer(stored) == producer
+    assert as_producer(producer) is producer
+
+
+def test_a_local_activity_requires_its_origin_to_identify_a_stream_producer() -> None:
+    activity = ActivityEnvironment()
+    activity.info = dataclasses.replace(
+        activity.info, is_local=True, workflow_task=WorkflowTaskAttempt(17, 2, None)
+    )
+    with pytest.raises(RuntimeError, match="no scheduling origin"):
+        activity.run(current_producer)
+
+
+def test_a_workflow_producer_preserves_the_task_id_and_attempt() -> None:
+    proto = Producer()
+    task = proto.workflow
+    task.namespace, task.workflow_id, task.run_id = "ns", "workflow", "run"
+    task.workflow_task_id = 11
+    task.attempt.started_event_id, task.attempt.attempt = 37, 2
+    assert _producer_proto(as_producer(proto)) == proto
