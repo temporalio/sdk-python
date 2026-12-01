@@ -287,14 +287,3 @@ async def test_temporal_operation_accepts_direct_payload_annotations(
     result = await handler.start_operation(client, None)
     assert isinstance(result, nexus.TemporalOperationResult)
     assert result.value is value
-
-
-def test_temporal_operation_rejects_union_with_result_wrapper():
-    class Handler:
-        async def start(
-            self, _client: nexus.TemporalNexusClient, _input: None
-        ) -> Output | nexus.TemporalOperationResult[Output]:
-            raise NotImplementedError
-
-    with pytest.raises(TypeError, match="mixes a payload type with"):
-        nexus.temporal_operation(Handler.start)

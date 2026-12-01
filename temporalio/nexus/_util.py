@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import functools
 import inspect
-import types
 import typing
 import warnings
 from collections.abc import Awaitable, Callable
@@ -82,16 +81,6 @@ def get_temporal_operation_start_method_input_and_output_type_annotations(
         args = typing.get_args(return_type)
         return input_type, args[0] if args else None
 
-    if origin in (typing.Union, types.UnionType) and any(  # pyright: ignore[reportDeprecated]
-        (typing.get_origin(arg) or arg) is TemporalOperationResult
-        for arg in typing.get_args(return_type)
-    ):
-        raise TypeError(
-            f"@temporal_operation method {start} mixes a payload type with "
-            "TemporalOperationResult in its return annotation. Annotate it with "
-            "TemporalOperationResult[...] and return TemporalOperationResult.sync(...) "
-            "for immediate results."
-        )
     return input_type, return_type
 
 
