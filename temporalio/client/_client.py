@@ -14,6 +14,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Concatenate,
+    TypeVar,
     cast,
     overload,
 )
@@ -29,6 +30,11 @@ import temporalio.converter
 import temporalio.runtime
 import temporalio.service
 import temporalio.workflow
+from temporalio.nexus.system.stream_service import StreamIdConflictPolicy, StreamRef
+from temporalio.nexus.system.stream_service.client import (
+    Stream,
+    StreamServiceClientExtension,
+)
 from temporalio.service import (
     ConnectConfig,
     DnsLoadBalancingConfig,
@@ -95,6 +101,7 @@ from ._schedule import (
     ScheduleBackfill,
     ScheduleHandle,
 )
+from ._stream_store import StreamConfig
 from ._worker_versioning import (
     BuildIdOp,
     TaskReachabilityType,
@@ -113,6 +120,25 @@ from ._workflow import (
 if TYPE_CHECKING:
     from ._interceptor import Interceptor
     from ._plugin import Plugin
+
+_BodyT = TypeVar("_BodyT")
+
+
+class _StreamCalls(StreamServiceClientExtension):
+    """Starts the Stream operations of a client, so that the generated extension
+    stays out of the bases of :py:class:`Client`.
+    """
+
+    def __init__(self, client: Client) -> None:
+        self._client = client
+
+    def create_nexus_client(
+        self,
+        service: type[NexusServiceType] | str,
+        endpoint: str,
+    ) -> NexusClient[NexusServiceType]:
+        """Return the Nexus client of the client."""
+        return self._client.create_nexus_client(service, endpoint)
 
 
 class Client:
@@ -157,6 +183,7 @@ class Client:
         grpc_compression: GrpcCompression = GrpcCompression.GZIP,
         payload_limits: PayloadLimitsConfig = PayloadLimitsConfig(),
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
+        stream_config: StreamConfig | None = None,
     ) -> Self:
         """Connect to a Temporal server.
 
@@ -226,6 +253,13 @@ class Client:
             payload_limits: Warning thresholds for outbound payload/memo sizes. Over-threshold
                 fields are logged but still sent. Set a threshold to 0 to disable it.
             header_codec_behavior: Encoding behavior for headers sent by the client.
+            stream_config: Stream Stores of this client and of each worker that
+                uses it. The client sends each Stream call to one of these
+                Stores, so a Stream call of a client with none raises
+                :exc:`ValueError`.
+
+                .. warning::
+                    This API is experimental and subject to change.
         """
         connect_config = temporalio.service.ConnectConfig(
             target_host=target_host,
@@ -263,6 +297,7 @@ class Client:
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
             plugins=plugins,
+            stream_config=stream_config,
         )
 
     def __init__(
@@ -276,6 +311,7 @@ class Client:
         default_workflow_query_reject_condition: None
         | (temporalio.common.QueryRejectCondition) = None,
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
+        stream_config: StreamConfig | None = None,
     ):
         """Create a Temporal client from a service client.
 
@@ -290,6 +326,7 @@ class Client:
             interceptors=interceptors,
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
+            stream_config=stream_config,
         )
         self._initial_config = config.copy()
         self._stream_producer_id = str(uuid.uuid4())
@@ -2874,6 +2911,114 @@ class Client:
         """
         return _NexusClient(client=self, service=service, endpoint=endpoint)
 
+    @overload
+    async def create_stream(
+        self,
+        *,
+        id: str,
+        store: str | None = None,
+        id_conflict_policy: StreamIdConflictPolicy | None = None,
+        body_type: type[_BodyT],
+        rpc_metadata: Mapping[str, str | bytes] | None = None,
+        rpc_timeout: timedelta | None = None,
+    ) -> Stream[_BodyT]: ...
+
+    @overload
+    async def create_stream(
+        self,
+        *,
+        id: str,
+        store: str | None = None,
+        id_conflict_policy: StreamIdConflictPolicy | None = None,
+        body_type: None = None,
+        rpc_metadata: Mapping[str, str | bytes] | None = None,
+        rpc_timeout: timedelta | None = None,
+    ) -> Stream[object]: ...
+
+    async def create_stream(
+        self,
+        *,
+        id: str,
+        store: str | None = None,
+        id_conflict_policy: StreamIdConflictPolicy | None = None,
+        body_type: Any = None,
+        rpc_metadata: Mapping[str, str | bytes] | None = None,
+        rpc_timeout: timedelta | None = None,
+    ) -> Stream[Any]:
+        """Create a Stream on a Store of the client's ``stream_config``.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Args:
+            id: The Stream id. It must not be empty.
+            store: The name of the Store. If empty, the client uses its Store
+                selector or its only Store.
+            id_conflict_policy: What the create does if the Stream already exists.
+                Unspecified means fail.
+            body_type: The type of the Record bodies. ``None`` means any type.
+            rpc_metadata: Passed to the interceptor hooks. A Store call doesn't use
+                it.
+            rpc_timeout: How long the Store has to answer.
+
+        Returns:
+            The handle of the Stream.
+        """
+        return await _StreamCalls(self).create_stream(
+            id=id,
+            store=store,
+            id_conflict_policy=id_conflict_policy,
+            body_type=body_type,
+            rpc_metadata=rpc_metadata,
+            rpc_timeout=rpc_timeout,
+        )
+
+    @overload
+    def get_stream(
+        self,
+        ref: StreamRef[_BodyT],
+        *,
+        created: bool | None = None,
+        body_type: None = None,
+    ) -> Stream[_BodyT]: ...
+
+    @overload
+    def get_stream(
+        self,
+        ref: StreamRef[_BodyT] | StreamRef[object],
+        *,
+        created: bool | None = None,
+        body_type: type[_BodyT],
+    ) -> Stream[_BodyT]: ...
+
+    def get_stream(
+        self,
+        ref: StreamRef[Any],
+        *,
+        created: bool | None = None,
+        body_type: Any = None,
+    ) -> Stream[Any]:
+        """Return the handle of the Stream of ``ref``, with no call.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Args:
+            ref: The ref of the Stream. A typed ref, such as ``StreamRef[str]``,
+                gives the type of the Record bodies.
+            created: The ``created`` value of the handle. ``None`` means unknown.
+            body_type: The type of the Record bodies. ``None`` means the type of a
+                typed ref, else ``object``. With a typed ref other than
+                ``StreamRef[object]``, it must be the type of the ref.
+
+        Returns:
+            The handle of the Stream.
+
+        Raises:
+            TypeError: ``body_type`` differs from the type of a typed ref.
+        """
+        return _StreamCalls(self).get_stream(ref, created=created, body_type=body_type)
+
     def list_nexus_operations(
         self,
         query: str,
@@ -3031,6 +3176,7 @@ class ClientConnectConfig(TypedDict, total=False):
     grpc_compression: GrpcCompression
     payload_limits: PayloadLimitsConfig
     header_codec_behavior: HeaderCodecBehavior
+    stream_config: StreamConfig | None
 
 
 class ClientConfig(TypedDict, total=False):
@@ -3045,3 +3191,4 @@ class ClientConfig(TypedDict, total=False):
         temporalio.common.QueryRejectCondition | None
     ]
     header_codec_behavior: Required[HeaderCodecBehavior]
+    stream_config: Required[StreamConfig | None]
