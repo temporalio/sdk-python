@@ -743,19 +743,19 @@ async def direct_temporal_operation_types(client: Client) -> None:
 _handler: TemporalOperationStartHandlerFunc[
     MyServiceHandler,
     int,
-    None,
+    temporalio.nexus.TemporalOperationResult[None],
 ] = MyServiceHandler.my_temporal_operation
 
 _BadHandler: TypeAlias = temporalio.nexus.TemporalOperationStartHandlerFunc[
     MyServiceHandler,
     str,
-    None,
+    temporalio.nexus.TemporalOperationResult[None],
 ]
 
 _bad_handler: TemporalOperationStartHandlerFunc[
     MyServiceHandler,
     str,
-    None,
+    temporalio.nexus.TemporalOperationResult[None],
     # assert-type-error-pyright: 'is not assignable to declared type'
 ] = MyServiceHandler.my_temporal_operation  # type: ignore
 

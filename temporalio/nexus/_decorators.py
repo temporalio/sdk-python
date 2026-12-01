@@ -146,19 +146,14 @@ def workflow_run_operation(
 
 
 TemporalOperationStartHandlerFunc: TypeAlias = Callable[
-    [NexusServiceType, TemporalNexusClient, InputT],
-    Awaitable[TemporalOperationResult[OutputT] | OutputT],
-]
-
-_TemporalOperationMethod: TypeAlias = Callable[
     [NexusServiceType, TemporalNexusClient, InputT], Awaitable[ReturnType]
 ]
 
 
 @overload
 def temporal_operation(
-    start: _TemporalOperationMethod[NexusServiceType, InputT, ReturnType],
-) -> _TemporalOperationMethod[NexusServiceType, InputT, ReturnType]: ...
+    start: TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType],
+) -> TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType]: ...
 
 
 @overload
@@ -167,21 +162,22 @@ def temporal_operation(
     name: str | None = None,
     dynamic: bool = False,
 ) -> Callable[
-    [_TemporalOperationMethod[NexusServiceType, InputT, ReturnType]],
-    _TemporalOperationMethod[NexusServiceType, InputT, ReturnType],
+    [TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType]],
+    TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType],
 ]: ...
 
 
 def temporal_operation(
-    start: None | _TemporalOperationMethod[NexusServiceType, InputT, ReturnType] = None,
+    start: None
+    | TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType] = None,
     *,
     name: str | None = None,
     dynamic: bool = False,
 ) -> (
-    _TemporalOperationMethod[NexusServiceType, InputT, ReturnType]
+    TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType]
     | Callable[
-        [_TemporalOperationMethod[NexusServiceType, InputT, ReturnType]],
-        _TemporalOperationMethod[NexusServiceType, InputT, ReturnType],
+        [TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType]],
+        TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType],
     ]
 ):
     """Decorator marking a method as the start method for an operation that interacts with Temporal.
@@ -210,8 +206,8 @@ def temporal_operation(
         raise ValueError("A dynamic operation handler cannot specify name")
 
     def decorator(
-        start: _TemporalOperationMethod[NexusServiceType, InputT, ReturnType],
-    ) -> _TemporalOperationMethod[NexusServiceType, InputT, ReturnType]:
+        start: TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType],
+    ) -> TemporalOperationStartHandlerFunc[NexusServiceType, InputT, ReturnType]:
         if not is_async_callable(start):
             raise RuntimeError(
                 f"{start} is not an `async def` method. "
