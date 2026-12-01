@@ -1458,8 +1458,9 @@ class FastForwardConfig:
     ID is matched against ``TimeSkippingInfo.fast_forward_info.id``."""
 
     duration: timedelta
-    """Advance the execution's virtual time by this amount. Time skipping
-    auto-disables when the target time is reached."""
+    """Advance the execution's virtual time by this amount. The fast-forward
+    is one-shot: time skipping auto-disables once this duration has been
+    applied."""
 
     def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
         proto = temporalio.api.common.v1.FastForwardConfig(id=self.id)

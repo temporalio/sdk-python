@@ -2684,8 +2684,8 @@ class Client:
                 client-level RPC metadata keys.
             rpc_timeout: Optional RPC deadline to set for the RPC call.
             time_skipping_config: Time skipping (V2) configuration for the
-                schedule, applied as part of the schedule's initial patch. A
-                bounded ``fast_forward_config`` is required.
+                schedule. A ``fast_forward_config`` with a ``duration`` is
+                required.
 
                 .. warning::
                    This API is experimental and unstable.
