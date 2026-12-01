@@ -49,7 +49,7 @@ def get_workflow_run_start_method_input_and_output_type_annotations(
     )
 
 
-def get_temporal_operation_start_method_types(
+def get_temporal_operation_start_method_input_and_output_type_annotations(
     start: Callable[
         [
             NexusServiceType,
@@ -61,30 +61,26 @@ def get_temporal_operation_start_method_types(
 ) -> tuple[
     type[InputT] | None,
     type[OutputT] | None,
-    bool,
 ]:
-    """Return operation input and output types, and whether ``start`` returns a wrapper.
+    """Return operation input and output types.
 
     The output type is the payload type, whether ``start`` is annotated with the
     payload type or with :py:class:`temporalio.nexus.TemporalOperationResult`. For
     example, a start method annotated ``-> MyOutput`` or
     ``-> TemporalOperationResult[MyOutput]`` has output type ``MyOutput``.
 
-    The last value is ``True`` when ``start`` must return a
-    :py:class:`temporalio.nexus.TemporalOperationResult`: it is annotated with one, or
-    its return type is unspecified (``Any`` or no annotation).
     """
     input_type, return_type = _get_start_method_input_and_output_type_annotations(
         start, expected_param_types=(TemporalNexusClient,)
     )
 
     if return_type is None or return_type is Any:
-        return input_type, None, True
+        return input_type, None
 
     origin = typing.get_origin(return_type) or return_type
     if origin is TemporalOperationResult:
         args = typing.get_args(return_type)
-        return input_type, args[0] if args else None, True
+        return input_type, args[0] if args else None
 
     if origin in (typing.Union, types.UnionType) and any(  # pyright: ignore[reportDeprecated]
         (typing.get_origin(arg) or arg) is TemporalOperationResult
@@ -96,7 +92,7 @@ def get_temporal_operation_start_method_types(
             "TemporalOperationResult[...] and return TemporalOperationResult.sync(...) "
             "for immediate results."
         )
-    return input_type, return_type, False
+    return input_type, return_type
 
 
 def _get_wrapped_start_method_input_and_output_type_annotations(
