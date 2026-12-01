@@ -1,10 +1,14 @@
 """Tests of the client path of Streams, with no server."""
 
 import asyncio
+import concurrent.futures
 import copy
 import dataclasses
 import pickle
+import pkgutil
 import random
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -21,6 +25,7 @@ import temporalio.api.streamservice.v1 as proto
 import temporalio.client
 import temporalio.converter
 import temporalio.nexus.system
+import temporalio.workflow
 from temporalio.activity import WorkflowTaskAttempt
 from temporalio.api.common.v1 import Payload
 from temporalio.api.enums.v1 import StreamErrorReason, StreamIdConflictPolicy
@@ -1195,6 +1200,92 @@ def test_a_client_uses_one_producer_for_all_its_streams() -> None:
     ]
     assert first == second != third
     assert first.client.namespace == "default" and first.client.id
+
+
+@dataclasses.dataclass
+class _Turn:
+    text: str
+
+
+@pytest.mark.parametrize(
+    ("hint", "ref", "body_type"),
+    [
+        (StreamRef[int], StreamRef[int](id="count", store="a"), int),
+        (StreamRef[str], StreamRef[str](id="text"), str),
+        (StreamRef[_Turn], StreamRef[_Turn](id="turn", store="b"), _Turn),
+        (StreamRef, StreamRef(id="untyped"), object),
+        (StreamRef[int] | None, None, None),
+        (StreamRef[str] | None, StreamRef[str](id="optional"), str),
+    ],
+)
+def test_a_stream_ref_keeps_its_body_type(
+    hint: Any, ref: StreamRef[Any] | None, body_type: type | None
+) -> None:
+    converter = temporalio.converter.DataConverter.default.payload_converter
+    client = Client(
+        Mock(spec=ServiceClient), stream_config=StreamConfig([FaultStore()])
+    )
+    [decoded] = converter.from_payloads(converter.to_payloads([ref]), [hint])
+    assert decoded == ref
+    if decoded is not None:
+        for get_stream in (client.get_stream, temporalio.workflow.get_stream):
+            assert get_stream(decoded).body_type is body_type
+
+
+@dataclasses.dataclass
+class _RefFields:
+    typed: StreamRef[_Turn]
+    untyped: StreamRef
+    nested: list[StreamRef[int] | None]
+
+
+def test_stream_ref_fields_keep_their_body_types_inside_lists() -> None:
+    value = [
+        _RefFields(
+            typed=StreamRef[_Turn](id="turn", store="a"),
+            untyped=StreamRef(id="untyped"),
+            nested=[StreamRef[int](id="count"), None],
+        )
+    ]
+    converter = temporalio.converter.DataConverter.default.payload_converter
+    client = Client(
+        Mock(spec=ServiceClient), stream_config=StreamConfig([FaultStore()])
+    )
+    [decoded] = converter.from_payloads(
+        converter.to_payloads([value]), [list[_RefFields]]
+    )
+    assert decoded == value
+    [fields] = decoded
+    assert fields.nested[1] is None
+    for get_stream in (client.get_stream, temporalio.workflow.get_stream):
+        assert get_stream(fields.typed).body_type is _Turn
+        assert get_stream(fields.untyped).body_type is object
+        assert get_stream(fields.nested[0]).body_type is int
+
+
+def test_each_stream_module_can_be_the_first_import() -> None:
+    system = temporalio.nexus.system
+    modules = [
+        "temporalio.client._stream_store",
+        "temporalio.testing._stream_store",
+        "temporalio.contrib.streams",
+        "temporalio.workflow",
+        system.__name__,
+        *(
+            module.name
+            for module in pkgutil.walk_packages(system.__path__, system.__name__ + ".")
+        ),
+    ]
+
+    def first_import(module: str) -> str:
+        imported = subprocess.run(
+            [sys.executable, "-c", f"import {module}"], capture_output=True, text=True
+        )
+        return imported.stderr if imported.returncode else ""
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for module, error in zip(modules, pool.map(first_import, modules)):
+            assert not error, f"{module}: {error}"
 
 
 def test_a_client_call_past_its_rpc_timeout_cancels_the_store_call() -> None:
