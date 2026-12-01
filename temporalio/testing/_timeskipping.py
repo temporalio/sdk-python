@@ -49,7 +49,7 @@ class ScheduleFastForwardPollResult:
     """
 
     completed: bool
-    """True when the fast-forward applied its full duration."""
+    """True when the fast-forward completed its full duration."""
 
     failed_reason: str = ""
     """Why the fast-forward stopped without completing. Empty when
