@@ -46,6 +46,11 @@ Workflow code batches values in one Stream `append` call.
 `as_producer` to restore it from heartbeat details. Pass the restored value as
 `append(..., producer=...)` when resumed work must retain that Producer.
 
+A `WorkflowProducer` includes `workflow_task_id` so readers can distinguish
+retries from separate Workflow Tasks. Core sets it to the started event ID of the
+last completed Workflow Task, or zero for the first task. Each retry has its own
+`attempt`.
+
 ## Read a Stream
 
 Pass `body_type=` or a typed ref such as `StreamRef[str](id=...)` to `get_stream`.
