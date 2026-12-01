@@ -1624,7 +1624,7 @@ Standalone Nexus Operations are in [Public Preview](https://docs.temporal.io/eva
 We aim to preserve backward compatibility and avoid breaking changes. See https://docs.temporal.io/nexus.
 
 To get started quickly using Nexus with Temporal, see the Python Nexus sample:
-https://github.com/temporalio/samples-python/tree/nexus/hello_nexus.
+https://github.com/temporalio/samples-python/tree/main/hello_nexus.
 
 
 Two types of Nexus operation are supported, each using a decorator:
@@ -1637,7 +1637,7 @@ Two types of Nexus operation are supported, each using a decorator:
 may do network I/O, but it must respond within 10 seconds.
 
 The following steps are an overview of the [Python Nexus sample](
-https://github.com/temporalio/samples-python/tree/nexus/hello_nexus).
+https://github.com/temporalio/samples-python/tree/main/hello_nexus).
 
 1. Create the caller and handler namespaces, and the Nexus endpoint. For example,
     ```
