@@ -1530,14 +1530,13 @@ class TrapCancelWorkflow:
 _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG = (
     _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
 )
-_BATCH_ONLY_WORKFLOW_LOGIC_FLAG = (
+_APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG = (
     _WorkflowLogicFlag.APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS
 )
-_PRESERVE_TASK_CANCELLATION_FLAG = _WorkflowLogicFlag.PRESERVE_TASK_CANCELLATION
 
 
 @pytest.mark.parametrize(
-    "flag", [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _BATCH_ONLY_WORKFLOW_LOGIC_FLAG]
+    "flag", [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG]
 )
 def test_single_batch_workflow_activation_jobs_default_disabled(
     flag: _WorkflowLogicFlag,
@@ -1633,7 +1632,8 @@ async def test_workflow_logic_flag_enabled_after_replay(client: Client) -> None:
 
 
 @pytest.mark.parametrize(
-    "flag", [None, _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _PRESERVE_TASK_CANCELLATION_FLAG]
+    "flag",
+    [None, _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG],
 )
 async def test_workflow_cancel_before_run(
     client: Client, flag: _WorkflowLogicFlag | None
@@ -1695,18 +1695,17 @@ class CancelAtWaitConditionWorkflow:
 
 
 @pytest.mark.parametrize(
-    "flags",
+    "flag",
     [
-        pytest.param((_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG,), id="original-single-batch"),
+        pytest.param(_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, id="original-single-batch"),
         pytest.param(
-            (_BATCH_ONLY_WORKFLOW_LOGIC_FLAG, _PRESERVE_TASK_CANCELLATION_FLAG),
-            id="batching-with-task-cancellation",
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG, id="batching-with-task-cancellation"
         ),
     ],
 )
 @pytest.mark.parametrize("timeout", [False, True])
 async def test_workflow_cancel_and_condition_ready_in_same_activation(
-    client: Client, timeout: bool, flags: tuple[_WorkflowLogicFlag, ...]
+    client: Client, timeout: bool, flag: _WorkflowLogicFlag
 ):
     task_queue = str(uuid.uuid4())
     runner = CustomWorkflowRunner()
@@ -1727,8 +1726,7 @@ async def test_workflow_cancel_and_condition_ready_in_same_activation(
         # the normal queue.
         max_cached_workflows=0,
     )
-    for flag in flags:
-        worker._set_default_workflow_logic_flag(flag, enabled=True)
+    worker._set_default_workflow_logic_flag(flag, enabled=True)
     async with worker:
 
         async def ready() -> bool:
@@ -1747,8 +1745,7 @@ async def test_workflow_cancel_and_condition_ready_in_same_activation(
         task_queue=task_queue,
         workflow_runner=runner,
     )
-    for flag in flags:
-        worker._set_default_workflow_logic_flag(flag, enabled=True)
+    worker._set_default_workflow_logic_flag(flag, enabled=True)
     async with worker:
 
         async def waiting_after_cancel() -> bool:
@@ -1760,12 +1757,10 @@ async def test_workflow_cancel_and_condition_ready_in_same_activation(
         await handle.signal(CancelAtWaitConditionWorkflow.finish_after_cancel)
         assert await handle.result() == "cancelled"
 
-    used_flags = {
-        flag
+    assert any(
+        flag in completion.successful.used_internal_flags
         for _, completion in runner._pairs
-        for flag in completion.successful.used_internal_flags
-    }
-    assert used_flags.issuperset(flags)
+    )
     assert any(
         {"signal_workflow", "cancel_workflow"}.issubset(
             {job.WhichOneof("variant") for job in activation.jobs}
@@ -1812,24 +1807,24 @@ class ShieldedWaitConditionWorkflow:
 
 @pytest.mark.parametrize("timeout", [False, True])
 @pytest.mark.parametrize(
-    ("batch_flag", "cleanup_completes"),
+    ("original_single_batch", "cleanup_completes"),
     [
-        pytest.param(_BATCH_ONLY_WORKFLOW_LOGIC_FLAG, True, id="task-cancellation"),
-        pytest.param(
-            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, False, id="original-behavior-preserved"
-        ),
+        pytest.param(False, True, id="task-cancellation"),
+        pytest.param(True, False, id="original-behavior-preserved"),
     ],
 )
 async def test_workflow_shielded_wait_condition_after_cancel(
     client: Client,
     timeout: bool,
-    batch_flag: _WorkflowLogicFlag,
+    original_single_batch: bool,
     cleanup_completes: bool,
 ) -> None:
     worker = new_worker(client, ShieldedWaitConditionWorkflow)
-    worker._set_default_workflow_logic_flag(batch_flag, enabled=True)
     worker._set_default_workflow_logic_flag(
-        _PRESERVE_TASK_CANCELLATION_FLAG, enabled=True
+        _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, enabled=original_single_batch
+    )
+    worker._set_default_workflow_logic_flag(
+        _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG, enabled=True
     )
     async with worker:
         handle = await client.start_workflow(
@@ -1860,7 +1855,7 @@ async def test_workflow_shielded_wait_condition_after_cancel(
     )
     assert (
         any(
-            _PRESERVE_TASK_CANCELLATION_FLAG
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG
             in event.workflow_task_completed_event_attributes.sdk_metadata.lang_used_flags
             for event in history.events
         )
@@ -1907,13 +1902,15 @@ class CancelAtChildCompletionWorkflow:
 @pytest.mark.parametrize(
     "flag",
     [
-        pytest.param(_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, id="with-cancellation-changes"),
-        pytest.param(_BATCH_ONLY_WORKFLOW_LOGIC_FLAG, id="batch-only"),
-        pytest.param(_PRESERVE_TASK_CANCELLATION_FLAG, id="cancellation-only"),
+        pytest.param(None, id="no-flag"),
+        pytest.param(_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, id="original-single-batch"),
+        pytest.param(
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG, id="batching-with-task-cancellation"
+        ),
     ],
 )
 async def test_workflow_cancel_and_child_completion_in_same_activation(
-    client: Client, flag: _WorkflowLogicFlag
+    client: Client, flag: _WorkflowLogicFlag | None
 ):
     parent_task_queue = str(uuid.uuid4())
     child_task_queue = str(uuid.uuid4())
@@ -1943,7 +1940,8 @@ async def test_workflow_cancel_and_child_completion_in_same_activation(
             # worker stops on the normal queue.
             max_cached_workflows=0,
         )
-        parent_worker._set_default_workflow_logic_flag(flag, enabled=True)
+        if flag is not None:
+            parent_worker._set_default_workflow_logic_flag(flag, enabled=True)
         async with parent_worker:
 
             async def child_started() -> bool:
@@ -1973,9 +1971,10 @@ async def test_workflow_cancel_and_child_completion_in_same_activation(
             task_queue=parent_task_queue,
             workflow_runner=runner,
         )
-        parent_worker._set_default_workflow_logic_flag(flag, enabled=True)
+        if flag is not None:
+            parent_worker._set_default_workflow_logic_flag(flag, enabled=True)
         async with parent_worker:
-            if flag == _BATCH_ONLY_WORKFLOW_LOGIC_FLAG:
+            if flag is None:
                 # Legacy cancellation handling lets the completed child result win.
                 assert await handle.result() == "child complete"
             else:
@@ -1983,10 +1982,11 @@ async def test_workflow_cancel_and_child_completion_in_same_activation(
                     await handle.result()
                 assert isinstance(err.value.cause, CancelledError)
 
-    assert any(
-        flag in completion.successful.used_internal_flags
-        for _, completion in runner._pairs
-    )
+    if flag is not None:
+        assert any(
+            flag in completion.successful.used_internal_flags
+            for _, completion in runner._pairs
+        )
     assert any(
         {"resolve_child_workflow_execution", "cancel_workflow"}.issubset(
             {job.WhichOneof("variant") for job in activation.jobs}
@@ -8632,7 +8632,7 @@ async def test_wait_condition_timer_options_not_used_by_later_timers(
         )
     worker = new_worker(client, WaitConditionThenSleepWorkflow)
     worker._set_default_workflow_logic_flag(
-        _PRESERVE_TASK_CANCELLATION_FLAG, enabled=task_cancellation
+        _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG, enabled=task_cancellation
     )
     async with worker:
         handle = await client.start_workflow(
