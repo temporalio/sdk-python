@@ -27,6 +27,11 @@ if details:
     producer = activity.payload_converter().from_payload(details[0], Producer)
 ```
 
+A `WorkflowProducer` includes `workflow_task_id` so readers can distinguish
+retries from separate Workflow Tasks. Core sets it to the started event ID of the
+last completed Workflow Task, or zero for the first task. Each retry has its own
+`attempt`.
+
 ## Read a Stream
 
 A read needs a body type to decode the Records, so pass `body_type=` or a typed ref
