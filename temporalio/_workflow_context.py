@@ -31,12 +31,12 @@ class _WorkflowLogicFlag(IntEnum):
     # Remove the explicit overrides for this flag from tests/worker/test_workflow_flags.py
     # when enabling it. Then remove this reminder.
     DECODE_DATETIME_PROXIES = 3
-    # Batch activation jobs without enabling the cancellation changes in flag 2.
+    # Apply all activation jobs before running workflow tasks, as flag 2 does.
+    # Send cancellation only to the task that receives it. Flag 2 checks for
+    # cancellation across the workflow, so it also cancels shielded waits.
+    # Added on 2026-11-30.
     # Not enabled by default.
     APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS = 4
-    # Preserve task cancellation when a condition or operation completes concurrently.
-    # Not enabled by default.
-    PRESERVE_TASK_CANCELLATION = 5
 
 
 _DEFAULT_ENABLED_WORKFLOW_LOGIC_FLAGS: frozenset[_WorkflowLogicFlag] = frozenset()
