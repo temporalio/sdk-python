@@ -1460,7 +1460,7 @@ class FastForwardConfig:
     duration: timedelta
     """Advance the execution's virtual time by this amount. The fast-forward
     is one-shot: time skipping auto-disables once this duration has been
-    applied."""
+    completed."""
 
     def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
         proto = temporalio.api.common.v1.FastForwardConfig(id=self.id)
