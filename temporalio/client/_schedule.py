@@ -852,13 +852,16 @@ class ScheduleActionStartWorkflow(ScheduleAction):
                 self.typed_search_attributes,
                 action.start_workflow.search_attributes,
             )
-        if self.headers:
+        if self.headers and self._from_raw:
+            temporalio.common._apply_headers(
+                self.headers, action.start_workflow.header.fields
+            )
+        elif self.headers:
             await _apply_headers(
                 self.headers,
                 action.start_workflow.header.fields,
                 client.config(active_config=True)["header_codec_behavior"]
-                == HeaderCodecBehavior.CODEC
-                and not self._from_raw,
+                == HeaderCodecBehavior.CODEC,
                 client.data_converter._with_store_context(
                     StorageDriverStoreContext(namespace=client.namespace)
                 ),
