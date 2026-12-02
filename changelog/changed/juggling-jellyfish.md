@@ -1,0 +1,1 @@
+Route client and Activity Stream calls through operation-specific outbound interceptor hooks using typed Nexus input envelopes and operation handles, without invoking generic Nexus start or result hooks. Preserve request IDs and call options across interceptor retries.
