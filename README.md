@@ -358,6 +358,24 @@ This data converter supports conversion of all types supported by Pydantic to an
 In addition to Pydantic models, these include all `json.dump`-able types, various non-`json.dump`-able standard library
 types such as dataclasses, types from the datetime module, sets, UUID, etc, and custom types composed of any of these.
 
+Pydantic models used as payloads must accept the keys their JSON serialization produces. For example, a field with
+only `validation_alias="documentId"` is serialized as `document_id`, but by default accepts only `documentId` when
+validating. A round trip can therefore raise a validation error, or use the field's default instead of its original value.
+To accept the field name as well as the validation alias, configure the model:
+
+```python
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DocumentInput(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    document_id: str = Field(validation_alias="documentId")
+```
+
+`populate_by_name=True` works throughout the supported Pydantic v2 range. On Pydantic 2.11+, prefer
+`ConfigDict(validate_by_name=True, validate_by_alias=True)` as described in the
+[Pydantic alias configuration documentation](https://docs.pydantic.dev/latest/concepts/alias/#validation).
+
 Pydantic v1 is not supported by this data converter. If you are not yet able to upgrade from Pydantic v1, see
 https://github.com/temporalio/samples-python/tree/main/pydantic_converter/v1 for limited v1 support.
 
