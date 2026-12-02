@@ -139,10 +139,10 @@ temporalio.converter.transfer_type_convertible(
 )(StreamRef)  # pyright: ignore[reportUnusedCallResult]
 
 
-@dataclasses.dataclass(slots=True)
+@dataclasses.dataclass(slots=True, kw_only=True)
 class CreateStreamResult(typing.Generic[BodyT]):
     ref: StreamRef[BodyT] | None = None
-    created: bool | None = None
+    created: bool
 
 
 class _CreateStreamResultTransferTypeConverter(
@@ -161,6 +161,7 @@ class _CreateStreamResultTransferTypeConverter(
         type_hint: type[CreateStreamResult[BodyT]],
     ) -> CreateStreamResult[BodyT]:
         (body_type,) = typing.get_args(type_hint) or (typing.Any,)
+        created = value.created
         return CreateStreamResult(
             ref=typing.cast(
                 StreamRef[BodyT],
@@ -170,7 +171,7 @@ class _CreateStreamResultTransferTypeConverter(
             )
             if value.HasField("ref")
             else None,
-            created=value.created if bool(value.created) else None,
+            created=created,
         )
 
     @typing_extensions.override
@@ -183,8 +184,7 @@ class _CreateStreamResultTransferTypeConverter(
             message.ref.CopyFrom(
                 _StreamRefTransferTypeConverter().to_transfer_type(value.ref)
             )
-        if value.created is not None:
-            message.created = value.created
+        message.created = value.created
         return message
 
 

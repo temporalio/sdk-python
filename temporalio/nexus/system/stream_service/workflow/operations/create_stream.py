@@ -5,7 +5,6 @@ from __future__ import annotations
 import typing
 
 import temporalio.nexus.system
-import temporalio.nexus.system._support as _support
 import temporalio.workflow
 
 from ...models import (
@@ -33,7 +32,12 @@ async def _create_stream(
         output_type=CreateStreamResult[body_type],
     )
     result = await handle
-    return _support.stream_from_create(result, nexus_client, body_type)
+    if result.ref is None:
+        raise RuntimeError("CreateStream answered without `ref`")
+    return Stream[body_type](
+        ref=result.ref,
+        created=result.created,
+    )
 
 
 @typing.overload

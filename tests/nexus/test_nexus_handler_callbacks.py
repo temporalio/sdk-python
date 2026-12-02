@@ -19,6 +19,7 @@ from nexusrpc.handler import service_handler
 import temporalio.api.common.v1
 import temporalio.converter
 import temporalio.nexus.notifications as notifications
+import temporalio.nexus.system as nexus_system
 from temporalio import activity, nexus, workflow
 from temporalio.client import (
     Client,
@@ -33,6 +34,7 @@ from temporalio.nexus._notification import _OnCompleteCallback
 from temporalio.nexus.notifications.models import (
     OnCompleteRequestResultFailure,
     OnCompleteRequestResultSuccess,
+    _OnCompleteRequestTransferTypeConverter,
 )
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -464,6 +466,30 @@ async def test_on_complete_callback_to_proto_applies_codec() -> None:
     assert await data_converter.decode([source_context], [NotificationValue]) == [
         NotificationValue("context")
     ]
+
+
+def test_on_complete_request_without_source_context() -> None:
+    """A request with no source context converts both ways without one."""
+    converter = _OnCompleteRequestTransferTypeConverter[EchoOutput, CallbackContext]()
+    request = notifications.OnCompleteRequest[EchoOutput, CallbackContext](
+        result=OnCompleteRequestResultSuccess(EchoOutput(value="hello")),
+    )
+
+    data_converter = temporalio.converter.DataConverter.default
+    with nexus_system._user_converter_context(
+        nexus_system._SystemNexusUserConverters(
+            payload_converter=data_converter.payload_converter,
+            failure_converter=data_converter.failure_converter,
+        )
+    ):
+        proto = converter.to_transfer_type(request)
+        assert not proto.HasField("source_context")
+        assert (
+            converter.from_transfer_type(
+                proto, notifications.OnCompleteRequest[EchoOutput, CallbackContext]
+            )
+            == request
+        )
 
 
 # ---------------------------------------------------------------------------
