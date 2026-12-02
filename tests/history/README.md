@@ -1,0 +1,142 @@
+# Test history corpus
+
+This experimental test infrastructure collects replay cases into an accumulating
+local directory. The directory can live outside this checkout, including in a
+separate Git repository.
+
+## Opt in a test
+
+Declare an importable, zero-argument factory returning a `Replayer`, then pass the
+function directly to the marker:
+
+```python
+def make_replayer() -> Replayer:
+    return Replayer(workflows=[ParentWorkflow, ChildWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_replayer)
+async def test_parent_child(client): ...
+```
+
+One factory must support every collected execution from that test, including
+children and continue-as-new, retry, and cron successors. Configure converters,
+interceptors, plugins, and workflow runners explicitly in the factory as needed.
+Factories cannot depend on live fixtures, closures, or lambdas. Secrets needed by
+a factory must come from the replay environment, never the corpus.
+Factories must be defined in the SDK's committed test sources.
+
+Tests whose executions need incompatible replay configurations should not opt in.
+Only tests that pass setup, call, and teardown contribute cases. Histories may
+be staged in memory before their environment shuts down or an execution is
+deleted, but are discarded when the test fails or is skipped.
+
+## Collect
+
+```sh
+poe test --export-histories=/path/to/corpus
+# Or:
+TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
+```
+
+Commit the test markers, factories, and workflow implementations before collecting.
+Collection requires `tests/`, `scripts/`, `conftest.py`, `pyproject.toml`, and
+`uv.lock` to match `HEAD`, including staged changes and nonignored new files.
+The SDK implementation being tested may have working-tree changes.
+
+Collection observes successful start, signal-with-start, update-with-start, and
+reset RPCs made through Python SDK service clients during function-scoped fixture
+setup, the test body, and teardown. It fetches complete paginated histories and
+recursively follows recorded child starts and successor run IDs.
+
+Starts in broader-scoped fixture setup, subprocesses, or server-side schedules
+are outside this collection scope. Collection does not wait for abandoned
+children or background workflows to finish: an open execution contributes the
+history available at collection time, marked `closed: false`. Factories must
+support these prefixes too. Collection does not terminate workflows or change
+time-skipping behavior.
+Directly stopping a bridge server, bypassing `WorkflowEnvironment.shutdown`, is
+not supported.
+
+Use the `--export-histories=...` spelling so pytest can discover the test
+configuration even when the destination already exists outside the checkout.
+The CLI option takes precedence over the environment variable. Normal runs do
+not collect histories or validate factories. Export failures fail the test run;
+they are not silently treated as missing coverage.
+
+## Corpus format
+
+```text
+corpus/
+  <producing-sdk-version>/
+    <recipe-id>/
+      <history-fingerprint>/
+        manifest.json
+        history.json
+```
+
+`history.json` is unmodified Temporal history JSON. `manifest.json` records:
+
+- Schema and normalization versions.
+- Producing SDK version and workflow environment.
+- Parametrized pytest test ID and replay factory import path.
+- Full SDK Git commit ID identifying the test sources (`source_revision`).
+- Namespace, workflow type, workflow ID, concrete run ID, and whether the execution
+  was closed.
+- The normalized history fingerprint.
+
+Manifests use schema version 2. Test code is resolved from `source_revision` in
+the SDK repository.
+
+Repeated runs append distinct cases within the same SDK version, source commit,
+test case, factory, and workflow environment. Fingerprints normalize event
+timestamps, identities, server task IDs, workflow/run/namespace/request IDs, task
+queue names, auto-reset-point timestamps, recorded history byte-size counters,
+and the server's initial workflow-task backoff. Identifier relationships are
+preserved, and SDK flag lists are sorted.
+Payload contents and metadata, event ordering, event references, command
+durations, failures, worker version metadata, and SDK replay flag values are
+retained. Deduplication is conservative, not a proof of behavioral equivalence;
+workflows can observe some normalized values. Normalization rules are versioned.
+
+Each case is published as a complete immutable directory.
+There is no shared manifest to race over: local xdist workers can contribute to
+the same directory, and the first representative of a duplicate wins. Distinct
+checkouts or machines should collect locally, then combine their immutable
+directories in an aggregation step. Ignore `.staging-*` directories if a process
+was killed during export.
+
+This layout can be committed to a separate Git repository. Release tags there
+can preserve immutable corpus snapshots while subsequent commits grow the
+development corpus. This implementation does not manage that repository or
+publish release artifacts.
+
+## Replay
+
+With the candidate SDK available in the current Python environment:
+
+```sh
+uv run python -m tests.history.replay /path/to/corpus
+# To resolve commits from another local SDK repository:
+uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-python
+```
+
+This replays **every retained case**, including cases from older producing SDK
+versions. Run it against the producing SDK first to establish a baseline.
+
+The SDK repository must contain every recorded commit. The runner reads test
+sources from those Git commits into temporary directories, then starts a fresh
+interpreter per commit. It imports the candidate SDK first, loads the committed
+factories and workflow code, and replays histories independently. A parent's
+replay does not replay its children.
+Loading/configuration failures are reported separately from replay failures;
+either produces a nonzero exit status. No Temporal server is required.
+
+The default repository is the SDK checkout containing the runner. Git objects
+are read locally; fetch any missing commits before replay. Replay reads committed
+sources regardless of working-tree changes in that repository.
+
+Only replay trusted corpora: importing factories executes committed Python code.
+Dependencies required by old test modules must be available in the replay
+environment. The commit's dependency files document the producing dependencies.
+Source compatibility with later Python/SDK versions is not guaranteed, and load
+failures may require maintenance independently of replay determinism.
