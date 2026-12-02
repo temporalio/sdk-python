@@ -519,8 +519,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 _WorkflowLogicFlag.APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS
             )
         )
-        # Check the original flag last, so a run that uses the newer flag never
-        # records it.
+        # Check the original single-batch flag last, so a run that uses the
+        # newer flag never records it.
         self._single_batch_flag = (
             not self._apply_jobs_first_flag
             and self._workflow_logic_flag_enabled(
