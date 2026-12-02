@@ -19,6 +19,7 @@ import tarfile
 import tempfile
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator, Iterable, Iterator
+from contextlib import ExitStack
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -176,9 +177,100 @@ def _materialize_sources(repository: Path, revision: str, source: Path) -> None:
             path.chmod(member.mode & 0o777)
 
 
+def _shard_manifests(
+    cases: list[tuple[Path, dict[str, Any]]], jobs: int
+) -> list[tuple[int, list[Path]]]:
+    factories: dict[str, list[Path]] = defaultdict(list)
+    workflow_types: dict[str, set[str]] = defaultdict(set)
+    for path, manifest in cases:
+        reference = manifest["replay_factory"]
+        factories[reference].append(path)
+        workflow_types[reference].add(manifest.get("workflow_type", ""))
+    shards: list[tuple[int, list[Path]]] = [
+        (0, []) for _ in range(min(jobs, len(factories)))
+    ]
+    weighted = [
+        (len(paths) + len(workflow_types[reference]), reference, paths)
+        for reference, paths in factories.items()
+    ]
+    # Approximate both per-history sandbox execution and registration costs.
+    # Keeping a factory together avoids repeating its registration preparation.
+    for weight, _, paths in sorted(weighted, reverse=True):
+        index = min(range(len(shards)), key=lambda index: shards[index][0])
+        load, manifests = shards[index]
+        manifests.extend(paths)
+        shards[index] = (load + weight, manifests)
+    return shards
+
+
+async def _run_shards(
+    shards: list[tuple[int, Path, list[Path]]],
+    *,
+    directory: Path,
+    sdk_path: Path,
+    jobs: int,
+) -> int:
+    semaphore = asyncio.Semaphore(jobs)
+
+    async def run(source: Path, manifests: list[Path]) -> int:
+        async with semaphore:
+            process = await asyncio.create_subprocess_exec(
+                sys.executable,
+                str(Path(__file__).resolve()),
+                str(directory),
+                "--source",
+                str(source),
+                "--sdk-path",
+                str(sdk_path),
+                cwd=source,
+                stdin=asyncio.subprocess.PIPE,
+            )
+            try:
+                await process.communicate(
+                    json.dumps([str(path) for path in manifests]).encode()
+                )
+            finally:
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    await process.wait()
+            if process.returncode:
+                print(
+                    f"FAIL worker {process.pid}: exited with status {process.returncode}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            return int(process.returncode != 0)
+
+    tasks = [
+        asyncio.create_task(run(source, manifests))
+        for _, source, manifests in sorted(
+            shards, key=lambda shard: shard[0], reverse=True
+        )
+    ]
+    try:
+        return int(any(await asyncio.gather(*tasks)))
+    finally:
+        # Also reap active children before their source directories are removed
+        # when interrupted or when another worker cannot be started.
+        for task in tasks:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="Maximum concurrent replay processes (default: 1)",
+    )
     parser.add_argument(
         "--repository",
         type=Path,
@@ -188,6 +280,8 @@ def main() -> int:
     parser.add_argument("--source", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--sdk-path", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be a positive integer")
     if args.source:
         manifests = [Path(path) for path in json.load(sys.stdin)]
         return asyncio.run(_replay(args.source, manifests, args.sdk_path))
@@ -196,43 +290,40 @@ def main() -> int:
     from tests.history.corpus import SCHEMA_VERSION
 
     directory = args.directory.resolve()
-    groups: dict[str, list[Path]] = defaultdict(list)
+    groups: dict[str, list[tuple[Path, dict[str, Any]]]] = defaultdict(list)
     for path in sorted(directory.glob("*/*/*/manifest.json")):
         manifest = json.loads(path.read_text())
         if manifest["schema_version"] != SCHEMA_VERSION:
             parser.error(f"Unsupported manifest schema: {path}")
-        groups[manifest["source_revision"]].append(path)
+        groups[manifest["source_revision"]].append((path, manifest))
     if not groups:
         parser.error(f"No replay cases found in {directory}")
-    failed = False
-    for revision, manifests in groups.items():
-        with tempfile.TemporaryDirectory(
-            prefix="temporal-history-replay-"
-        ) as temporary:
-            source = Path(temporary)
+    with ExitStack() as stack:
+        shards: list[tuple[int, Path, list[Path]]] = []
+        for revision, cases in groups.items():
+            source = Path(
+                stack.enter_context(
+                    tempfile.TemporaryDirectory(prefix="temporal-history-replay-")
+                )
+            )
             try:
                 _materialize_sources(args.repository, revision, source)
             except (ValueError, subprocess.CalledProcessError) as err:
                 parser.error(f"Unable to load SDK commit {revision}: {err}")
-            # A fresh interpreter per commit prevents cached tests.* modules from
-            # selecting workflow code belonging to a different SDK revision.
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    str(directory),
-                    "--source",
-                    str(source),
-                    "--sdk-path",
-                    str(Path(temporalio.__file__).resolve().parent.parent),
-                ],
-                cwd=source,
-                check=False,
-                input=json.dumps([str(path) for path in manifests]),
-                text=True,
+            # Shards never mix commits: cached tests.* imports must not select
+            # workflow code from a different revision.
+            shards.extend(
+                (weight, source, manifests)
+                for weight, manifests in _shard_manifests(cases, args.jobs)
             )
-            failed |= result.returncode != 0
-    return int(failed)
+        return asyncio.run(
+            _run_shards(
+                shards,
+                directory=directory,
+                sdk_path=Path(temporalio.__file__).resolve().parent.parent,
+                jobs=args.jobs,
+            )
+        )
 
 
 if __name__ == "__main__":

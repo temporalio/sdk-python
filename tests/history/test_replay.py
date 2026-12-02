@@ -1,21 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 import temporalio
+from tests.history import replay
 from tests.history.corpus import SCHEMA_VERSION, _publish_directory, canonical_json
 
 _FACTORY = """
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
+import os
 import temporalio
 from temporalio import workflow
 from temporalio.worker import Replayer
@@ -44,7 +48,11 @@ class CountingReplayer(Replayer):
 def make_replayer():
     assert f"REVISION_LABEL = {REVISION_LABEL!r}" in Path("tests/committed.py").read_text()
     print("REVISION", REVISION_LABEL, "SDK", temporalio.__version__)
+    print("PROCESS", os.getpid())
     return CountingReplayer(workflows=[CommittedWorkflow])
+
+def make_other_replayer():
+    return make_replayer()
 """
 
 
@@ -119,7 +127,9 @@ def _add_case(
     )
 
 
-def _run(directory: Path, repository: Path) -> subprocess.CompletedProcess[str]:
+def _run(
+    directory: Path, repository: Path, *, jobs: int = 1
+) -> subprocess.CompletedProcess[str]:
     root = Path(__file__).resolve().parents[2]
     return subprocess.run(
         [
@@ -129,6 +139,8 @@ def _run(directory: Path, repository: Path) -> subprocess.CompletedProcess[str]:
             str(directory),
             "--repository",
             str(repository),
+            "--jobs",
+            str(jobs),
         ],
         cwd=root,
         env={**os.environ, "PYTHONPATH": str(root)},
@@ -139,7 +151,8 @@ def _run(directory: Path, repository: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_history_replay_commit_isolation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_history_replay_commit_isolation(tmp_path: Path, jobs: int) -> None:
     directory = tmp_path / "corpus"
     repository = tmp_path / "sdk"
     for label in ("first", "second"):
@@ -147,7 +160,7 @@ def test_history_replay_commit_isolation(tmp_path: Path) -> None:
     (repository / "tests/committed.py").write_text(
         'raise AssertionError("Working-tree test code must not be imported")\n'
     )
-    result = _run(directory, repository)
+    result = _run(directory, repository, jobs=jobs)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("PASS ") == 2
     for label in ("first", "second"):
@@ -155,8 +168,10 @@ def test_history_replay_commit_isolation(tmp_path: Path) -> None:
     assert not (directory / "sources").exists()
 
 
+@pytest.mark.parametrize("jobs", [1, 4])
 def test_history_replay_reuses_session_without_reusing_workflow_state(
     tmp_path: Path,
+    jobs: int,
 ) -> None:
     repository = tmp_path / "sdk"
     revision = _commit(repository, "shared")
@@ -164,7 +179,7 @@ def test_history_replay_reuses_session_without_reusing_workflow_state(
     # These deliberately have identical workflow/run IDs and history contents.
     for case_id in ("first", "second", "third"):
         _add_case(directory, revision, case_id=case_id)
-    result = _run(directory, repository)
+    result = _run(directory, repository, jobs=jobs)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("PASS ") == 3
     assert result.stdout.count("REVISION shared SDK") == 1
@@ -209,14 +224,17 @@ def test_history_replay_continues_after_invalid_history(tmp_path: Path) -> None:
     assert result.stdout.count("SESSION invalid") == 1
 
 
-def test_history_replay_reports_each_factory_load_failure(tmp_path: Path) -> None:
+@pytest.mark.parametrize("jobs", [1, 2])
+def test_history_replay_reports_each_factory_load_failure(
+    tmp_path: Path, jobs: int
+) -> None:
     repository = tmp_path / "sdk"
     revision = _commit(repository, "load")
     directory = tmp_path / "corpus"
     for case_id in ("a-bad", "b-bad"):
         _add_case(directory, revision, failure="load", case_id=case_id)
     _add_case(directory, revision, case_id="c-good")
-    result = _run(directory, repository)
+    result = _run(directory, repository, jobs=jobs)
     assert result.returncode == 1, result.stdout + result.stderr
     assert result.stdout.count("FAIL load ") == 2
     assert result.stdout.count("PASS ") == 1
@@ -335,3 +353,173 @@ def test_history_replay_rejects_snapshot_schema(tmp_path: Path) -> None:
     result = _run(tmp_path, tmp_path)
     assert result.returncode == 2
     assert "Unsupported manifest schema" in result.stderr
+
+
+@pytest.mark.parametrize("jobs", [1, 2, 8])
+def test_sharding_keeps_factories_together(jobs: int) -> None:
+    cases = [
+        (
+            Path(f"{factory}-{index}"),
+            {"replay_factory": factory, "workflow_type": f"Type{index % 2}"},
+        )
+        for factory, count in (("large", 5), ("medium", 3), ("small", 2))
+        for index in range(count)
+    ]
+    shards = replay._shard_manifests(cases, jobs)
+    assert len(shards) == min(jobs, 3)
+    assert sorted(path for _, paths in shards for path in paths) == sorted(
+        path for path, _ in cases
+    )
+    for factory in ("large", "medium", "small"):
+        assert (
+            sum(
+                any(path.name.startswith(factory) for path in paths)
+                for _, paths in shards
+            )
+            == 1
+        )
+    assert shards == replay._shard_manifests(cases, jobs)
+
+
+def test_parallel_factories_use_separate_processes(tmp_path: Path) -> None:
+    repository = tmp_path / "sdk"
+    revision = _commit(repository, "parallel")
+    directory = tmp_path / "corpus"
+    _add_case(directory, revision, case_id="first")
+    _add_case(directory, revision, case_id="second", factory="make_other_replayer")
+    result = _run(directory, repository, jobs=2)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.count("PASS ") == 2
+    processes = {
+        line for line in result.stdout.splitlines() if line.startswith("PROCESS ")
+    }
+    assert len(processes) == 2
+
+
+@pytest.mark.parametrize("jobs", [0, -1])
+def test_history_replay_rejects_invalid_jobs(tmp_path: Path, jobs: int) -> None:
+    result = _run(tmp_path, tmp_path, jobs=jobs)
+    assert result.returncode == 2
+    assert "--jobs must be a positive integer" in result.stderr
+
+
+async def test_parallel_replay_cancellation_reaps_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = asyncio.Event()
+    spawned = []
+
+    class Process:
+        returncode: int | None = None
+        pid = 123
+        reaped = False
+
+        async def communicate(self, _data: bytes) -> None:
+            started.set()
+            await asyncio.Event().wait()
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+        async def wait(self) -> int:
+            self.reaped = True
+            assert self.returncode is not None
+            return self.returncode
+
+    async def create_process(*_args: Any, **_kwargs: Any) -> Process:
+        process = Process()
+        spawned.append(process)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    task = asyncio.create_task(
+        replay._run_shards(
+            [(2, tmp_path, [Path("first")]), (1, tmp_path, [Path("second")])],
+            directory=tmp_path,
+            sdk_path=tmp_path,
+            jobs=1,
+        )
+    )
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(spawned) == 1
+    assert spawned[0].returncode == -9
+    assert spawned[0].reaped
+
+
+@pytest.mark.parametrize("jobs", [1, 2, 4])
+async def test_parallel_replay_bounds_active_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, jobs: int
+) -> None:
+    active = peak = 0
+
+    class Process:
+        returncode: int | None = None
+        pid = 123
+
+        async def communicate(self, _data: bytes) -> None:
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0)
+            active -= 1
+            self.returncode = 0
+
+    async def create_process(*_args: Any, **_kwargs: Any) -> Process:
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create_process)
+    assert (
+        await replay._run_shards(
+            [(1, tmp_path, [Path(str(index))]) for index in range(8)],
+            directory=tmp_path,
+            sdk_path=tmp_path,
+            jobs=jobs,
+        )
+        == 0
+    )
+    assert peak == jobs
+    assert active == 0
+
+
+def test_parallel_replay_materializes_each_commit_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = tmp_path / "sdk"
+    revision = _commit(repository, "materialized")
+    directory = tmp_path / "corpus"
+    _add_case(directory, revision, case_id="first")
+    _add_case(directory, revision, case_id="second", factory="make_other_replayer")
+    sources = []
+    materialize = replay._materialize_sources
+
+    def tracked(repository: Path, revision: str, source: Path) -> None:
+        sources.append(source)
+        materialize(repository, revision, source)
+
+    async def run_shards(
+        shards: list[tuple[int, Path, list[Path]]], **_kwargs: Any
+    ) -> int:
+        assert len(shards) == 2
+        assert all(source == sources[0] and source.exists() for _, source, _ in shards)
+        return 0
+
+    monkeypatch.setattr(replay, "_materialize_sources", tracked)
+    monkeypatch.setattr(replay, "_run_shards", run_shards)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "replay",
+            str(directory),
+            "--repository",
+            str(repository),
+            "--jobs",
+            "2",
+        ],
+    )
+    assert replay.main() == 0
+    assert len(sources) == 1
+    assert not sources[0].exists()

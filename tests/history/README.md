@@ -141,6 +141,8 @@ With the candidate SDK available in the current Python environment:
 
 ```sh
 uv run python -m tests.history.replay /path/to/corpus
+# Run up to four replay processes:
+uv run python -m tests.history.replay /path/to/corpus --jobs 4
 # To resolve commits from another local SDK repository:
 uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-python
 ```
@@ -148,10 +150,18 @@ uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-
 This replays **every retained case**, including cases from older producing SDK
 versions. Run it against the producing SDK first to establish a baseline.
 
+`--jobs N` bounds concurrent child processes and defaults to `1`. Each source
+commit is extracted once, and each factory's histories stay together in one
+process to avoid repeating registration preparation. Work is balanced
+approximately by history and workflow-type counts; distinct commits never share
+an interpreter. Choose concurrency to fit CI CPU and memory limits. Output order
+is unspecified with multiple workers; any failed worker makes the overall
+command fail.
+
 The SDK repository must contain every recorded commit. The runner reads test
-sources from those Git commits into temporary directories, then starts a fresh
-interpreter per commit. It imports the candidate SDK first, loads the committed
-factories and workflow code, and replays histories independently. A parent's
+sources from those Git commits into temporary directories, then starts worker
+interpreters for each commit. Each imports the candidate SDK first, loads the
+committed factories and workflow code, and replays histories independently. A parent's
 replay does not replay its children.
 Within each commit, cases sharing a factory use one factory invocation and one
 SDK replay iterator. This amortizes worker creation and sandbox registration
