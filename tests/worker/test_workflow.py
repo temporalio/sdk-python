@@ -1998,6 +1998,97 @@ async def test_workflow_cancel_and_child_completion_in_same_activation(
     )
 
 
+@workflow.defn
+class CancelAtChildStartWorkflow:
+    @workflow.run
+    async def run(self, child_task_queue: str) -> None:
+        await workflow.start_child_workflow(
+            CompleteChildOnSignalWorkflow.run,
+            id=f"{workflow.info().workflow_id}-child",
+            task_queue=child_task_queue,
+        )
+        # The child starts too fast to stop the worker before the start
+        # resolves. Failed tasks keep the start pending until the cancellation
+        # arrives in the same activation, where the start raises instead.
+        raise RuntimeError("Intentional task failure")
+
+
+@pytest.mark.parametrize(
+    ("flag", "child_cancel_requested"),
+    [
+        pytest.param(None, True, id="no-flag"),
+        pytest.param(
+            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, False, id="original-single-batch"
+        ),
+        pytest.param(
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG,
+            True,
+            id="batching-with-task-cancellation",
+        ),
+    ],
+)
+async def test_workflow_cancel_and_child_start_in_same_activation(
+    client: Client, flag: _WorkflowLogicFlag | None, child_cancel_requested: bool
+):
+    task_queue = str(uuid.uuid4())
+    runner = CustomWorkflowRunner()
+
+    def parent_worker() -> Worker:
+        worker = new_worker(
+            client,
+            CancelAtChildStartWorkflow,
+            task_queue=task_queue,
+            workflow_runner=runner,
+            # The Java test server does not reliably reschedule an abandoned
+            # sticky task after its timeout, so keep events sent after this
+            # worker stops on the normal queue.
+            max_cached_workflows=0,
+        )
+        if flag is not None:
+            worker._set_default_workflow_logic_flag(flag, enabled=True)
+        return worker
+
+    handle = await client.start_workflow(
+        CancelAtChildStartWorkflow.run,
+        # No worker polls the child's queue, so the child keeps running.
+        str(uuid.uuid4()),
+        id=f"workflow-{uuid.uuid4()}",
+        task_queue=task_queue,
+    )
+    async with parent_worker():
+        await assert_task_fail_eventually(
+            handle, message_contains="Intentional task failure"
+        )
+    await handle.cancel()
+
+    async with parent_worker():
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+        assert isinstance(err.value.cause, CancelledError)
+
+    if flag is not None:
+        assert any(
+            flag in completion.successful.used_internal_flags
+            for _, completion in runner._pairs
+        )
+    assert any(
+        {"resolve_child_workflow_execution_start", "cancel_workflow"}.issubset(
+            {job.WhichOneof("variant") for job in activation.jobs}
+        )
+        for activation, _ in runner._pairs
+    )
+    history = await handle.fetch_history()
+    assert (
+        any(
+            event.event_type
+            == EventType.EVENT_TYPE_REQUEST_CANCEL_EXTERNAL_WORKFLOW_EXECUTION_INITIATED
+            for event in history.events
+        )
+        is child_cancel_requested
+    )
+    await Replayer(workflows=[CancelAtChildStartWorkflow]).replay_workflow(history)
+
+
 @activity.defn
 async def wait_forever() -> NoReturn:
     await asyncio.Future()
