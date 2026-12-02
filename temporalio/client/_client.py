@@ -2663,6 +2663,7 @@ class Client:
         ) = None,
         rpc_metadata: Mapping[str, str | bytes] = {},
         rpc_timeout: timedelta | None = None,
+        time_skipping_config: temporalio.common.TimeSkippingConfig | None = None,
     ) -> ScheduleHandle:
         """Create a schedule and return its handle.
 
@@ -2682,6 +2683,12 @@ class Client:
             rpc_metadata: Headers used on the RPC call. Keys here override
                 client-level RPC metadata keys.
             rpc_timeout: Optional RPC deadline to set for the RPC call.
+            time_skipping_config: Time skipping (V2) configuration for the
+                schedule. A ``fast_forward_config`` with a ``duration`` is
+                required.
+
+                .. warning::
+                   This API is experimental and unstable.
 
         Returns:
             A handle to the created schedule.
@@ -2701,6 +2708,7 @@ class Client:
                 search_attributes=search_attributes,
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
+                time_skipping_config=time_skipping_config,
             )
         )
 

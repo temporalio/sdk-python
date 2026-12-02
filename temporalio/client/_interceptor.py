@@ -469,6 +469,7 @@ class CreateScheduleInput:
     )
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
+    time_skipping_config: temporalio.common.TimeSkippingConfig | None = None
 
 
 @dataclass
