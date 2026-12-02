@@ -14,7 +14,7 @@ def test_history_plugin_lifecycle(tmp_path: Path) -> None:
     (source / "tests/__init__.py").write_text("")
     (package / "__init__.py").write_text("")
     (source / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
-    for name in ("plugin.py", "corpus.py"):
+    for name in ("plugin.py", "corpus.py", "replay.py"):
         (package / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     (source / "pyproject.toml").write_text("""
 [tool.pytest.ini_options]
@@ -64,8 +64,14 @@ async def fake_rpc(self, rpc, req, *args, **kwargs):
                     "originalExecutionRunId": req.execution.run_id,
                     "attempt": fetches[self.config.target_host]
                 }
+            }, {
+                "eventId": "2",
+                "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+                "workflowTaskCompletedEventAttributes": {}
             }]
         }).events
+        if req.execution.workflow_id == "unprocessed":
+            events = events[:1]
         return api.GetWorkflowExecutionHistoryResponse(
             history=temporalio.api.history.v1.History(events=events))
     if rpc == "delete_workflow_execution":
@@ -110,6 +116,10 @@ eligible = pytest.mark.export_history(replay_factory=make_replayer)
 @eligible
 async def test_pass():
     await start("pass")
+
+@eligible
+async def test_unprocessed():
+    await start("unprocessed")
 
 async def test_unmarked():
     await start("unmarked")

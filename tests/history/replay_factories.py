@@ -501,3 +501,106 @@ def client_visibility() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[c.ListableWorkflow, c.CountableWorkflow]
     )
+
+
+def workflow_locks() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow as w
+
+    return temporalio.worker.Replayer(
+        workflows=[
+            w.CoroutinesUseLockOrSemaphoreWorkflow,
+            w.HandlerCoroutinesUseLockOrSemaphoreWorkflow,
+        ]
+    )
+
+
+def workflow_signal_completion() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow as w
+
+    return temporalio.worker.Replayer(
+        workflows=[
+            w.FirstCompletionCommandIsHonoredWorkflow,
+            w.FirstCompletionCommandIsHonoredSignalWaitWorkflow,
+        ]
+    )
+
+
+def datetime_sandboxed() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow_flags as f
+
+    return temporalio.worker.Replayer(
+        workflows=[
+            f.DatetimeArgumentWorkflow,
+            f.DatetimeListWorkflow,
+            f.DatetimeDataclassWorkflow,
+        ],
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def datetime_passthrough() -> temporalio.worker.Replayer:
+    import temporalio.worker.workflow_sandbox
+    from tests.worker import test_workflow_flags as f
+
+    restrictions = temporalio.worker.workflow_sandbox.SandboxRestrictions.default.with_passthrough_modules(
+        f.__name__
+    )
+    return temporalio.worker.Replayer(
+        workflows=[
+            f.DatetimeArgumentWorkflow,
+            f.DatetimeListWorkflow,
+            f.DatetimeDataclassWorkflow,
+        ],
+        workflow_runner=temporalio.worker.workflow_sandbox.SandboxedWorkflowRunner(
+            restrictions
+        ),
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def datetime_unsandboxed() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow_flags as f
+
+    return temporalio.worker.Replayer(
+        workflows=[
+            f.DatetimeArgumentWorkflow,
+            f.DatetimeListWorkflow,
+            f.DatetimeDataclassWorkflow,
+        ],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def datetime_signals() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow_flags as f
+
+    return temporalio.worker.Replayer(workflows=[f.DatetimeSignalWorkflow])
+
+
+def datetime_memo() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow_flags as f
+
+    return temporalio.worker.Replayer(
+        workflows=[f.DatetimeMemoWorkflow], workflow_failure_exception_types=[Exception]
+    )
+
+
+def datetime_queries() -> temporalio.worker.Replayer:
+    from tests.worker import test_workflow_flags as f
+
+    return temporalio.worker.Replayer(workflows=[f.DatetimeQueryWorkflow])
+
+
+def worker_lifecycle() -> temporalio.worker.Replayer:
+    from tests.worker import test_worker as w
+
+    return temporalio.worker.Replayer(
+        workflows=[
+            w.WaitOnSignalWorkflow,
+            w.SimpleWorkflow,
+            w.CustomSlotSupplierWorkflow,
+            w.HeartbeatingFanOutWorkflow,
+            w.TestClientUpdateWorkflow,
+        ]
+    )

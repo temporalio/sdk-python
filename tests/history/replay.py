@@ -18,8 +18,15 @@ import sys
 import tarfile
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+
+
+def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
+    return any(
+        event.HasField("workflow_task_completed_event_attributes") for event in events
+    )
 
 
 async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
@@ -49,6 +56,9 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
                 manifest["workflow_id"],
                 (path.parent / manifest["history"]).read_text(),
             )
+            if not has_replayable_workflow_task(history.events):
+                print(f"SKIP {path}: no completed workflow tasks", flush=True)
+                continue
             await replayer.replay_workflow(history)
         except Exception as err:  # noqa: BLE001 - continue validating the other cases
             print(f"FAIL replay {path}: {err}", flush=True)

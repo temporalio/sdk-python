@@ -47,6 +47,7 @@ To collect these tests:
 ```sh
 poe test tests/worker/test_workflow.py tests/worker/test_activity.py \
   tests/worker/test_event_groups.py tests/worker/test_update_with_start.py \
+  tests/worker/test_worker.py tests/worker/test_workflow_flags.py \
   tests/worker/test_replayer.py tests/test_client.py \
   -m export_history --export-histories=/path/to/corpus
 ```
@@ -75,6 +76,9 @@ children or background workflows to finish: an open execution contributes the
 history available at collection time, marked `closed: false`. Factories must
 support these prefixes too. Collection does not terminate workflows or change
 time-skipping behavior.
+Executions without a completed workflow task are omitted: they contain no
+durable workflow commands to replay. The runner explicitly skips such prefixes
+in existing corpora rather than waiting for a task that never ran.
 Directly stopping a bridge server, bypassing `WorkflowEnvironment.shutdown`, is
 not supported.
 

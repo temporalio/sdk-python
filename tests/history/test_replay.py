@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -158,6 +159,22 @@ def test_history_replay_empty_corpus(tmp_path: Path) -> None:
     result = _run(tmp_path, tmp_path)
     assert result.returncode == 2
     assert "No replay cases found" in result.stderr
+
+
+def test_history_replay_skips_unprocessed_start(tmp_path: Path) -> None:
+    repository = tmp_path / "sdk"
+    revision = _commit(repository, "unprocessed")
+    directory = tmp_path / "corpus"
+    _add_case(directory, revision)
+    path = next(directory.glob("*/*/*/history.json"))
+    history = json.loads(path.read_text())
+    history["events"] = history["events"][:1]
+    path.write_text(json.dumps(history))
+    result = _run(directory, repository)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "SKIP " in result.stdout
+    assert "no completed workflow tasks" in result.stdout
+    assert "PASS " not in result.stdout
 
 
 def test_history_replay_rejects_snapshot_schema(tmp_path: Path) -> None:

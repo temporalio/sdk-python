@@ -15,6 +15,7 @@ import temporalio.worker.workflow_sandbox
 import temporalio.workflow
 from temporalio._workflow_context import _WorkflowLogicFlag
 from tests.helpers import assert_eq_eventually
+from tests.history import replay_factories as history
 
 
 @temporalio.workflow.defn
@@ -43,7 +44,27 @@ class DatetimeListWorkflow:
         return values[0].isoformat()
 
 
-@pytest.mark.parametrize("runner", ["sandboxed", "passthrough", "unsandboxed"])
+@pytest.mark.parametrize(
+    "runner",
+    [
+        pytest.param(
+            "sandboxed",
+            marks=pytest.mark.export_history(replay_factory=history.datetime_sandboxed),
+        ),
+        pytest.param(
+            "passthrough",
+            marks=pytest.mark.export_history(
+                replay_factory=history.datetime_passthrough
+            ),
+        ),
+        pytest.param(
+            "unsandboxed",
+            marks=pytest.mark.export_history(
+                replay_factory=history.datetime_unsandboxed
+            ),
+        ),
+    ],
+)
 @pytest.mark.parametrize("datetime_decoding_enabled", [False, True])
 @pytest.mark.parametrize("shape", ["bare", "list", "dataclass"])
 async def test_datetime_arguments_respect_workflow_flag(
@@ -143,6 +164,7 @@ class DatetimeSignalWorkflow:
         self.when = when.isoformat()
 
 
+@pytest.mark.export_history(replay_factory=history.datetime_signals)
 async def test_datetime_signal_records_workflow_flag(
     client: temporalio.client.Client,
 ) -> None:
@@ -254,6 +276,7 @@ class DatetimeMemoWorkflow:
 
 @pytest.mark.parametrize("read_after_signal", [False, True])
 @pytest.mark.parametrize("datetime_decoding_enabled", [False, True])
+@pytest.mark.export_history(replay_factory=history.datetime_memo)
 async def test_workflow_flag_applies_to_typed_memo(
     client: temporalio.client.Client,
     read_after_signal: bool,
@@ -334,6 +357,7 @@ class DatetimeQueryWorkflow:
         self.finished = True
 
 
+@pytest.mark.export_history(replay_factory=history.datetime_queries)
 async def test_enabled_datetime_flag_is_recorded_before_first_datetime_query(
     client: temporalio.client.Client,
 ) -> None:

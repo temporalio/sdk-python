@@ -8090,12 +8090,14 @@ class FirstCompletionCommandIsHonoredSignalWaitWorkflow(
         return await super().run()
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_signal_completion)
 async def test_first_of_two_signal_completion_commands_is_honored(client: Client):
     await _do_first_completion_command_is_honored_test(
         client, main_workflow_returns_before_signal_completions=False
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_signal_completion)
 async def test_workflow_return_is_honored_when_it_precedes_signal_completion_command(
     client: Client,
 ):
@@ -9115,6 +9117,7 @@ async def _do_update_handler_lock_or_semaphore_test(
         assert summary == expectation
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_workflow_coroutines_can_use_lock(client: Client):
     await _do_workflow_coroutines_lock_or_semaphore_test(
         client,
@@ -9126,6 +9129,7 @@ async def test_workflow_coroutines_can_use_lock(client: Client):
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_update_handler_can_use_lock_to_serialize_handler_executions(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9141,6 +9145,7 @@ async def test_update_handler_can_use_lock_to_serialize_handler_executions(
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_workflow_coroutines_lock_acquisition_respects_timeout(client: Client):
     await _do_workflow_coroutines_lock_or_semaphore_test(
         client,
@@ -9152,6 +9157,7 @@ async def test_workflow_coroutines_lock_acquisition_respects_timeout(client: Cli
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_update_handler_lock_acquisition_respects_timeout(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9167,6 +9173,7 @@ async def test_update_handler_lock_acquisition_respects_timeout(
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_workflow_coroutines_can_use_semaphore(client: Client):
     await _do_workflow_coroutines_lock_or_semaphore_test(
         client,
@@ -9178,6 +9185,7 @@ async def test_workflow_coroutines_can_use_semaphore(client: Client):
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_update_handler_can_use_semaphore_to_control_handler_execution_concurrency(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9193,6 +9201,7 @@ async def test_update_handler_can_use_semaphore_to_control_handler_execution_con
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_workflow_coroutine_semaphore_acquisition_respects_timeout(
     client: Client,
 ):
@@ -9209,6 +9218,7 @@ async def test_workflow_coroutine_semaphore_acquisition_respects_timeout(
     )
 
 
+@pytest.mark.export_history(replay_factory=history.workflow_locks)
 async def test_update_handler_semaphore_acquisition_respects_timeout(
     client: Client, env: WorkflowEnvironment
 ):

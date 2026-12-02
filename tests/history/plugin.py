@@ -22,6 +22,7 @@ import temporalio.client
 import temporalio.service
 import temporalio.testing._workflow
 from tests.history.corpus import Corpus, factory_reference
+from tests.history.replay import has_replayable_workflow_task
 
 _REPORTS = pytest.StashKey[dict[str, pytest.TestReport]]()
 _COLLECTOR = pytest.StashKey["HistoryCollector"]()
@@ -182,6 +183,10 @@ class HistoryCollector:
 
     def publish(self, corpus: Corpus) -> None:
         for execution, history in self.histories.items():
+            # Replayer needs a completed task; unprocessed starts have no
+            # durable workflow commands and can otherwise wait indefinitely.
+            if not has_replayable_workflow_task(history.events):
+                continue
             last = history.events[-1].WhichOneof("attributes") or ""
             closed = last in {
                 "workflow_execution_completed_event_attributes",
