@@ -210,7 +210,7 @@ class HistoryCollector:
 
 
 @pytest.fixture(autouse=True)
-def _enable_history_export(request: pytest.FixtureRequest) -> None:
+def _enable_history_export(request: pytest.FixtureRequest) -> None:  # pyright: ignore[reportUnusedFunction]
     if _CORPUS in request.config.stash and request.node.get_closest_marker(
         "export_history"
     ):
@@ -218,7 +218,7 @@ def _enable_history_export(request: pytest.FixtureRequest) -> None:
 
 
 @pytest_asyncio.fixture  # type: ignore[reportUntypedFunctionDecorator]
-async def _export_test_histories(
+async def _export_test_histories(  # pyright: ignore[reportUnusedFunction]
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[None]:

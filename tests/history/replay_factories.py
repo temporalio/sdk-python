@@ -58,6 +58,7 @@ def workflow_children() -> temporalio.worker.Replayer:
 
 
 def workflow_external() -> temporalio.worker.Replayer:
+    from tests.helpers.cache_eviction import WaitForeverWorkflow
     from tests.worker import test_workflow as w
 
     return temporalio.worker.Replayer(
@@ -66,7 +67,7 @@ def workflow_external() -> temporalio.worker.Replayer:
             w.CancelExternalStopWaitingWorkflow,
             w.CancelExternalThenCleanUpWorkflow,
             w.TrapCancelWorkflow,
-            w.WaitForeverWorkflow,
+            WaitForeverWorkflow,
             w.SignalExternalWorkflow,
             w.ReturnSignalWorkflow,
         ]
