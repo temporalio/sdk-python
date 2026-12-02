@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -22,6 +23,7 @@ from temporalio import activity, workflow
 from temporalio.api.common.v1 import Payload
 from temporalio.client import (
     Client,
+    WorkflowExecutionStatus,
     WorkflowFailureError,
     WorkflowHandle,
     WorkflowHistory,
@@ -30,6 +32,7 @@ from temporalio.common import RetryPolicy
 from temporalio.converter import (
     ActivitySerializationContext,
     ExternalStorage,
+    InMemoryPayloadCache,
     PayloadCodec,
     SerializationContext,
     StorageDriver,
@@ -42,7 +45,9 @@ from temporalio.converter import (
     WithSerializationContext,
     WorkflowSerializationContext,
 )
+from temporalio.converter._payload_cache import _MetricsPayloadCache
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
 from temporalio.testing._workflow import WorkflowEnvironment
 from temporalio.worker import Replayer
 from tests.helpers import assert_task_fail_eventually, new_worker
@@ -1670,3 +1675,189 @@ async def test_extstore_continue_as_new_result_stored_under_current_run(
     assert isinstance(result_ctx.target, StorageDriverWorkflowInfo)
     assert result_ctx.target.run_id is not None
     assert result_ctx.target.run_id == last_run_id
+
+
+async def _connect_client_with_payload_cache(
+    env: WorkflowEnvironment,
+    driver: InMemoryTestDriver,
+    cache: InMemoryPayloadCache,
+    **kwargs: Any,
+) -> Client:
+    return await env.connect_client(
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            external_storage=ExternalStorage(
+                drivers=[driver],
+                payload_size_threshold=512,
+            ),
+        ),
+        payload_cache=cache,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    ("metric_prefix", "hit_metric_name"),
+    [
+        (None, "temporal_payload_cache_lookup_hit"),
+        ("custom_", "custom_payload_cache_lookup_hit"),
+    ],
+)
+async def test_extstore_worker_uses_client_payload_cache_with_metrics(
+    env: WorkflowEnvironment, metric_prefix: str | None, hit_metric_name: str
+):
+    """The worker reads payloads that the client and the worker itself stored from
+    the client's cache, and each cache hit is recorded once, by the worker or the
+    client that looked it up."""
+    buffer = MetricBuffer(10000)
+    runtime = Runtime(
+        telemetry=TelemetryConfig(metrics=buffer, metric_prefix=metric_prefix)
+    )
+    driver = InMemoryTestDriver()
+    cache = InMemoryPayloadCache()
+    client = await _connect_client_with_payload_cache(
+        env, driver, cache, runtime=runtime
+    )
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        assert worker._workflow_worker
+        worker_storage = worker._workflow_worker._data_converter.external_storage
+        assert worker_storage
+        worker_cache = worker_storage._payload_cache
+        assert isinstance(worker_cache, _MetricsPayloadCache)
+        assert worker_cache._cache is cache
+
+        result = await client.execute_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="wi" * 512,
+                activity_input_size=1024,
+                activity_output_size=1024,
+                output_size=1024,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+    assert result == "wo" * 512
+    assert driver._retrieve_calls == 0
+    hits = [
+        update
+        for update in buffer.retrieve_updates()
+        if update.metric.name == hit_metric_name
+    ]
+    worker_hits = [update for update in hits if "task_queue" in update.attributes]
+    client_hits = [update for update in hits if "task_queue" not in update.attributes]
+    assert sum(update.value for update in worker_hits) == 3
+    for update in worker_hits:
+        assert update.attributes["namespace"] == client.namespace
+        assert update.attributes["task_queue"] == worker.task_queue
+    assert sum(update.value for update in client_hits) == 1
+    for update in client_hits:
+        assert update.attributes["namespace"] == client.namespace
+
+
+@activity.defn
+async def fetch_result_with_activity_client(workflow_id: str) -> int:
+    """Activity that fetches a workflow result with the activity's client."""
+    result = await activity.client().get_workflow_handle(workflow_id).result()
+    return len(result)
+
+
+@workflow.defn
+class FetchResultWithActivityClientWorkflow:
+    """Workflow that runs an activity which fetches another workflow's result."""
+
+    @workflow.run
+    async def run(self, workflow_id: str) -> int:
+        return await workflow.execute_activity(
+            fetch_result_with_activity_client,
+            workflow_id,
+            schedule_to_close_timeout=timedelta(seconds=10),
+        )
+
+
+async def test_extstore_activity_client_records_payload_cache_metrics(
+    env: WorkflowEnvironment,
+):
+    """A client used inside an activity records cache hits tagged with the
+    namespace only."""
+    buffer = MetricBuffer(10000)
+    runtime = Runtime(telemetry=TelemetryConfig(metrics=buffer))
+    driver = InMemoryTestDriver()
+    client = await _connect_client_with_payload_cache(
+        env, driver, InMemoryPayloadCache(), runtime=runtime
+    )
+
+    async with new_worker(
+        client,
+        ExtStoreWorkflow,
+        FetchResultWithActivityClientWorkflow,
+        activities=[ext_store_activity, fetch_result_with_activity_client],
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="wi" * 512,
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=1024,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        while (await handle.describe()).status != WorkflowExecutionStatus.COMPLETED:
+            await asyncio.sleep(0.1)
+        buffer.retrieve_updates()
+
+        length = await client.execute_workflow(
+            FetchResultWithActivityClientWorkflow.run,
+            handle.id,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+    assert length == 1024
+    assert driver._retrieve_calls == 0
+    hits = [
+        update
+        for update in buffer.retrieve_updates()
+        if update.metric.name == "temporal_payload_cache_lookup_hit"
+    ]
+    assert sum(update.value for update in hits) == 1
+    assert hits[0].attributes["namespace"] == client.namespace
+    assert "task_queue" not in hits[0].attributes
+
+
+async def test_replay_does_not_use_client_payload_cache(env: WorkflowEnvironment):
+    """A Replayer given a client's data converter does not use that client's
+    payload cache."""
+    driver = InMemoryTestDriver()
+    client = await _connect_client_with_payload_cache(
+        env, driver, InMemoryPayloadCache()
+    )
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="wi" * 512,
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=10,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        await handle.result()
+    assert driver._retrieve_calls == 0
+
+    await Replayer(
+        workflows=[ExtStoreWorkflow],
+        data_converter=client.data_converter,
+    ).replay_workflow(await handle.fetch_history())
+
+    assert driver._retrieve_calls == 1

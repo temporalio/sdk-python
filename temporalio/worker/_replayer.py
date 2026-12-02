@@ -250,7 +250,7 @@ class Replayer:
             data_converter = (
                 self._config.get("data_converter")
                 or temporalio.converter.DataConverter.default
-            )
+            )._without_payload_cache()
             workflow_worker = _WorkflowWorker(
                 bridge_worker=lambda: bridge_worker,
                 namespace=self._config.get("namespace", "ReplayNamespace"),
