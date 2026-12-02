@@ -2444,7 +2444,13 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 if fut.done():
                     # Retrying the shield after both futures become ready would
                     # return the result and erase the task cancellation.
-                    if self._legacy_single_batch or self._preserve_task_cancellation:
+                    if self._preserve_task_cancellation:
+                        if reraise_on_workflow_cancellation:
+                            # A start that raises gives the caller no handle,
+                            # so the caller cannot cancel the operation itself.
+                            apply_cancel(err)
+                        raise
+                    if self._legacy_single_batch:
                         raise
                     if completed_cancellation_flag is not None and (
                         not self._is_replaying
