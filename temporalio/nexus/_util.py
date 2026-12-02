@@ -55,7 +55,7 @@ def get_temporal_operation_start_method_input_and_output_type_annotations(
             TemporalNexusClient,
             InputT,
         ],
-        Awaitable[TemporalOperationResult[OutputT]],
+        Awaitable[TemporalOperationResult[OutputT] | OutputT],
     ],
 ) -> tuple[
     type[InputT] | None,
@@ -63,14 +63,25 @@ def get_temporal_operation_start_method_input_and_output_type_annotations(
 ]:
     """Return operation input and output types.
 
-    ``start`` must be a type-annotated start method that returns a
-    :py:class:`temporalio.nexus.TemporalOperationResult`.
+    The output type is the payload type, whether ``start`` is annotated with the
+    payload type or with :py:class:`temporalio.nexus.TemporalOperationResult`. For
+    example, a start method annotated ``-> MyOutput`` or
+    ``-> TemporalOperationResult[MyOutput]`` has output type ``MyOutput``.
+
     """
-    return _get_wrapped_start_method_input_and_output_type_annotations(
-        start,
-        expected_param_types=(TemporalNexusClient,),
-        expected_return_origin=TemporalOperationResult,
+    input_type, return_type = _get_start_method_input_and_output_type_annotations(
+        start, expected_param_types=(TemporalNexusClient,)
     )
+
+    if return_type is None or return_type is Any:
+        return input_type, None
+
+    origin = typing.get_origin(return_type) or return_type
+    if origin is TemporalOperationResult:
+        args = typing.get_args(return_type)
+        return input_type, args[0] if args else None
+
+    return input_type, return_type
 
 
 def _get_wrapped_start_method_input_and_output_type_annotations(
