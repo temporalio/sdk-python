@@ -34,6 +34,8 @@ class _WorkflowLogicFlag(IntEnum):
     # Apply all activation jobs before running workflow tasks, as flag 2 does.
     # Send cancellation only to the task that receives it. Flag 2 checks for
     # cancellation across the workflow, so it also cancels shielded waits.
+    # When a child workflow or Nexus operation start resolves with the
+    # cancellation, send a cancel request to it. Flag 2 sends none.
     # Added on 2026-11-30.
     # Not enabled by default.
     APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS = 4

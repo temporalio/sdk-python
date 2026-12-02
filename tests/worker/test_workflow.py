@@ -134,6 +134,7 @@ from tests.helpers import (
     LogHandler,
     admitted_update_task,
     assert_eq_eventually,
+    assert_event_subsequence,
     assert_eventually,
     assert_pending_activity_exists_eventually,
     assert_task_fail_eventually,
@@ -2007,61 +2008,72 @@ class CancelAtChildStartWorkflow:
             id=f"{workflow.info().workflow_id}-child",
             task_queue=child_task_queue,
         )
-        # The child starts too fast to stop the worker before the start
-        # resolves. Failed tasks keep the start pending until the cancellation
-        # arrives in the same activation, where the start raises instead.
+        # The child starts before the test can cancel. Failed tasks complete
+        # nothing, so the next activation also gets the later jobs, and there
+        # the start raises instead.
         raise RuntimeError("Intentional task failure")
 
 
 @pytest.mark.parametrize(
-    ("flag", "child_cancel_requested"),
+    ("flag", "terminate_child", "child_cancel_requested"),
     [
-        pytest.param(None, True, id="no-flag"),
+        pytest.param(None, False, True, id="no-flag"),
         pytest.param(
-            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, False, id="original-single-batch"
+            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG,
+            False,
+            False,
+            id="original-single-batch",
         ),
         pytest.param(
             _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG,
+            False,
             True,
             id="batching-with-task-cancellation",
+        ),
+        # Core fails the task on a cancel for a terminated child
+        pytest.param(
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG,
+            True,
+            False,
+            id="batching-with-task-cancellation-child-terminated",
         ),
     ],
 )
 async def test_workflow_cancel_and_child_start_in_same_activation(
-    client: Client, flag: _WorkflowLogicFlag | None, child_cancel_requested: bool
+    client: Client,
+    env: WorkflowEnvironment,
+    flag: _WorkflowLogicFlag | None,
+    terminate_child: bool,
+    child_cancel_requested: bool,
 ):
-    task_queue = str(uuid.uuid4())
-    runner = CustomWorkflowRunner()
-
-    def parent_worker() -> Worker:
-        worker = new_worker(
-            client,
-            CancelAtChildStartWorkflow,
-            task_queue=task_queue,
-            workflow_runner=runner,
-            # The Java test server does not reliably reschedule an abandoned
-            # sticky task after its timeout, so keep events sent after this
-            # worker stops on the normal queue.
-            max_cached_workflows=0,
+    if env.supports_time_skipping_v1:
+        pytest.skip(
+            "Java test server does not deliver the start and the cancellation in one activation"
         )
-        if flag is not None:
-            worker._set_default_workflow_logic_flag(flag, enabled=True)
-        return worker
-
-    handle = await client.start_workflow(
-        CancelAtChildStartWorkflow.run,
-        # No worker polls the child's queue, so the child keeps running.
-        str(uuid.uuid4()),
-        id=f"workflow-{uuid.uuid4()}",
-        task_queue=task_queue,
-    )
-    async with parent_worker():
+    runner = CustomWorkflowRunner()
+    worker = new_worker(client, CancelAtChildStartWorkflow, workflow_runner=runner)
+    if flag is not None:
+        worker._set_default_workflow_logic_flag(flag, enabled=True)
+    async with worker:
+        handle = await client.start_workflow(
+            CancelAtChildStartWorkflow.run,
+            # No worker polls the child's queue, so the child keeps running.
+            str(uuid.uuid4()),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            # Core does not report a failure after the first attempt, so the
+            # server retries only after this timeout.
+            task_timeout=timedelta(seconds=1),
+        )
         await assert_task_fail_eventually(
             handle, message_contains="Intentional task failure"
         )
-    await handle.cancel()
-
-    async with parent_worker():
+        if terminate_child:
+            await client.get_workflow_handle(f"{handle.id}-child").terminate()
+            await assert_event_subsequence(
+                handle, [EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_TERMINATED]
+            )
+        await handle.cancel()
         with pytest.raises(WorkflowFailureError) as err:
             await handle.result()
         assert isinstance(err.value.cause, CancelledError)
@@ -2071,10 +2083,11 @@ async def test_workflow_cancel_and_child_start_in_same_activation(
             flag in completion.successful.used_internal_flags
             for _, completion in runner._pairs
         )
+    expected_jobs = {"resolve_child_workflow_execution_start", "cancel_workflow"}
+    if terminate_child:
+        expected_jobs.add("resolve_child_workflow_execution")
     assert any(
-        {"resolve_child_workflow_execution_start", "cancel_workflow"}.issubset(
-            {job.WhichOneof("variant") for job in activation.jobs}
-        )
+        expected_jobs.issubset({job.WhichOneof("variant") for job in activation.jobs})
         for activation, _ in runner._pairs
     )
     history = await handle.fetch_history()
