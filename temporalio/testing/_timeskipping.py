@@ -336,8 +336,6 @@ class TimeSkipper:
     ) -> None:
         """Replace a schedule's time-skipping configuration.
 
-        Sent as a ``PatchSchedule``.
-
         Args:
             handle: Target schedule.
             config: Configuration to apply. `None` clears it; the server reads
