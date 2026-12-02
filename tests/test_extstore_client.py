@@ -343,6 +343,54 @@ async def test_start_workflow_encodes_header_reference_when_headers_use_codec() 
     await _assert_encoded_reference(client.data_converter, req.header.fields["large"])
 
 
+async def test_start_workflow_encodes_header_reference_without_header_codec() -> None:
+    service = _FakeWorkflowService(
+        {
+            "start_workflow_execution": temporalio.api.workflowservice.v1.StartWorkflowExecutionResponse(
+                run_id="run"
+            )
+        }
+    )
+    data_converter = _data_converter()
+    client = _client(service, data_converter, interceptors=[_LargeHeaderInterceptor()])
+
+    await client.start_workflow("Workflow", id="wf", task_queue="tq")
+
+    header = service.requests["start_workflow_execution"].header.fields["large"]
+    await _assert_encoded_reference(data_converter, header)
+    [reference] = await data_converter._decode_reference_payload_sequence([header])
+    [stored] = await data_converter._external_retrieve_payload_sequence([reference])
+    assert stored.metadata["encoding"] != CODEC_ENCODING
+    assert temporalio.converter.default().payload_converter.from_payloads([stored]) == [
+        LARGE
+    ]
+
+
+async def test_create_schedule_encodes_header_reference_without_header_codec() -> None:
+    service = _FakeWorkflowService(
+        {"create_schedule": temporalio.api.workflowservice.v1.CreateScheduleResponse()}
+    )
+    driver = InMemoryTestDriver()
+    data_converter = DataConverter(
+        payload_codec=RecordingPayloadCodec(CODEC_ENCODING.decode()),
+        external_storage=ExternalStorage(drivers=[driver], payload_size_threshold=50),
+    )
+    client = _client(service, data_converter)
+    action = ScheduleActionStartWorkflow("Workflow", id="wf", task_queue="tq")
+    [header] = temporalio.converter.default().payload_converter.to_payloads([LARGE])
+    action.headers = {"large": header}
+
+    await client.create_schedule(
+        "schedule", Schedule(action=action, spec=ScheduleSpec())
+    )
+
+    sent = service.requests["create_schedule"].schedule.action.start_workflow
+    await _assert_encoded_reference(data_converter, sent.header.fields["large"])
+    assert driver._store_contexts == [
+        StorageDriverStoreContext(namespace="test-namespace")
+    ]
+
+
 async def test_workflow_result_decodes_reference() -> None:
     data_converter = _data_converter()
     result = await _encoded_reference(data_converter, "workflow-result" * 20)
