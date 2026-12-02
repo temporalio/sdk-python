@@ -1,4 +1,5 @@
 import uuid
+from datetime import timedelta
 
 import nexusrpc.handler
 import pytest
@@ -12,11 +13,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from tests.helpers import assert_event_subsequence, new_worker
 from tests.helpers.nexus import make_nexus_endpoint_name
-from tests.worker.test_workflow import (
-    CompleteChildOnSignalWorkflow,
-    CustomWorkflowRunner,
-    WaitForCancelWorkflow,
-)
+from tests.worker.test_workflow import CustomWorkflowRunner, WaitForCancelWorkflow
 
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
@@ -32,6 +29,21 @@ class WaitForCancelService:
         return await ctx.start_workflow(WaitForCancelWorkflow.run, id=workflow_id)
 
 
+@workflow.defn
+class CompleteOnSignalOperationWorkflow:
+    def __init__(self) -> None:
+        self._finish = False
+
+    @workflow.run
+    async def run(self) -> str:
+        await workflow.wait_condition(lambda: self._finish)
+        return "operation complete"
+
+    @workflow.signal
+    def finish(self) -> None:
+        self._finish = True
+
+
 @nexusrpc.handler.service_handler
 class CompleteOnSignalService:
     @nexus.workflow_run_operation
@@ -39,11 +51,11 @@ class CompleteOnSignalService:
         self, ctx: nexus.WorkflowRunOperationContext, workflow_id: str
     ) -> nexus.WorkflowHandle[str]:
         return await ctx.start_workflow(
-            CompleteChildOnSignalWorkflow.run, id=workflow_id
+            CompleteOnSignalOperationWorkflow.run, id=workflow_id
         )
 
 
-def caller_worker(
+def _caller_worker(
     client: Client,
     workflow_class: type,
     task_queue: str,
@@ -112,7 +124,7 @@ async def test_workflow_cancel_and_operation_start_in_same_activation(
         id=f"workflow-{uuid.uuid4()}",
         task_queue=caller_task_queue,
     )
-    async with caller_worker(
+    async with _caller_worker(
         env.client, CancelAtOperationStartWorkflow, caller_task_queue, runner, flag
     ):
         await assert_event_subsequence(
@@ -131,7 +143,7 @@ async def test_workflow_cancel_and_operation_start_in_same_activation(
             handle, [EventType.EVENT_TYPE_NEXUS_OPERATION_STARTED]
         )
         await handle.cancel()
-        async with caller_worker(
+        async with _caller_worker(
             env.client, CancelAtOperationStartWorkflow, caller_task_queue, runner, flag
         ):
             with pytest.raises(WorkflowFailureError) as err:
@@ -161,7 +173,7 @@ async def test_workflow_cancel_and_operation_start_in_same_activation(
 
 
 @workflow.defn
-class CancelAtOperationResultWorkflow:
+class CancelAtOperationCompletionWorkflow:
     @workflow.run
     async def run(self, endpoint: str) -> str:
         nexus_client = workflow.create_nexus_client(
@@ -175,25 +187,21 @@ class CancelAtOperationResultWorkflow:
 
 
 @pytest.mark.parametrize(
-    ("flag", "result_cancelled"),
+    "flag",
     [
-        pytest.param(None, False, id="no-flag"),
+        pytest.param(None, id="no-flag"),
         pytest.param(
             _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH,
-            True,
             id="original-single-batch",
         ),
         pytest.param(
             _WorkflowLogicFlag.APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS,
-            True,
             id="batching-with-task-cancellation",
         ),
     ],
 )
-async def test_workflow_cancel_and_operation_result_in_same_activation(
-    env: WorkflowEnvironment,
-    flag: _WorkflowLogicFlag | None,
-    result_cancelled: bool,
+async def test_workflow_cancel_and_operation_completion_in_same_activation(
+    env: WorkflowEnvironment, flag: _WorkflowLogicFlag | None
 ) -> None:
     if env.supports_time_skipping_v1:
         pytest.skip("Nexus tests don't work with time-skipping server")
@@ -206,19 +214,19 @@ async def test_workflow_cancel_and_operation_result_in_same_activation(
 
     async with new_worker(
         env.client,
-        CompleteChildOnSignalWorkflow,
+        CompleteOnSignalOperationWorkflow,
         task_queue=handler_task_queue,
         nexus_service_handlers=[CompleteOnSignalService()],
     ):
         handle = await env.client.start_workflow(
-            CancelAtOperationResultWorkflow.run,
+            CancelAtOperationCompletionWorkflow.run,
             endpoint,
             id=f"workflow-{uuid.uuid4()}",
             task_queue=caller_task_queue,
         )
-        async with caller_worker(
+        async with _caller_worker(
             env.client,
-            CancelAtOperationResultWorkflow,
+            CancelAtOperationCompletionWorkflow,
             caller_task_queue,
             runner,
             flag,
@@ -235,25 +243,29 @@ async def test_workflow_cancel_and_operation_result_in_same_activation(
         # The operation completes while no caller worker runs, so the result
         # and the cancellation reach the caller in one activation.
         await env.client.get_workflow_handle(f"{handle.id}-operation").signal(
-            CompleteChildOnSignalWorkflow.finish
+            CompleteOnSignalOperationWorkflow.finish
         )
+        # A server callback delivers the completion to the caller.
         await assert_event_subsequence(
-            handle, [EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED]
+            handle,
+            [EventType.EVENT_TYPE_NEXUS_OPERATION_COMPLETED],
+            timeout=timedelta(seconds=10),
         )
         await handle.cancel()
-        async with caller_worker(
+        async with _caller_worker(
             env.client,
-            CancelAtOperationResultWorkflow,
+            CancelAtOperationCompletionWorkflow,
             caller_task_queue,
             runner,
             flag,
         ):
-            if result_cancelled:
+            if flag is None:
+                # Legacy cancellation handling lets the completed operation win.
+                assert await handle.result() == "operation complete"
+            else:
                 with pytest.raises(WorkflowFailureError) as err:
                     await handle.result()
                 assert isinstance(err.value.cause, CancelledError)
-            else:
-                assert await handle.result() == "child complete"
 
     if flag is not None:
         assert any(
@@ -266,6 +278,6 @@ async def test_workflow_cancel_and_operation_result_in_same_activation(
         )
         for activation, _ in runner._pairs
     )
-    await Replayer(workflows=[CancelAtOperationResultWorkflow]).replay_workflow(
+    await Replayer(workflows=[CancelAtOperationCompletionWorkflow]).replay_workflow(
         await handle.fetch_history()
     )
