@@ -1212,7 +1212,7 @@ class ScheduleInfo:
     """When the schedule was last updated."""
 
     time_skipping_info: temporalio.common.TimeSkippingInfo | None = None
-    """Time skipping state for this schedule, or `None` if time skipping has
+    """Time-skipping state for this schedule, or `None` if time skipping has
     never been enabled on it.
 
     .. warning::
