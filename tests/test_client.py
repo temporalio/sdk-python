@@ -109,8 +109,10 @@ from tests.helpers.worker import (
     KSSleepAction,
     KSWorkflowParams,
 )
+from tests.history import replay_factories as history
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_start_id_reuse(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
 ):
@@ -157,6 +159,7 @@ async def test_start_id_reuse(
     assert "some result 3" == await handle.result()
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_start_with_signal(client: Client, worker: ExternalWorker):
     handle = await client.start_workflow(
         "kitchen_sink",
@@ -169,6 +172,7 @@ async def test_start_with_signal(client: Client, worker: ExternalWorker):
     assert "some signal arg" == await handle.result()
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_start_delay(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
 ):
@@ -192,6 +196,7 @@ async def test_start_delay(
     )
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_signal_with_start_delay(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
 ):
@@ -216,6 +221,7 @@ async def test_signal_with_start_delay(
     )
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_result_follow_continue_as_new(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
 ):
@@ -245,6 +251,7 @@ async def test_result_follow_continue_as_new(
     assert err.value.new_execution_run_id == final_run_id
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_workflow_failed(client: Client, worker: ExternalWorker):
     handle = await client.start_workflow(
         "kitchen_sink",
@@ -267,6 +274,7 @@ async def test_workflow_failed(client: Client, worker: ExternalWorker):
     assert list(err.value.cause.details)[0] == {"foo": "bar", "baz": 123.45}
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_cancel(client: Client, worker: ExternalWorker):
     handle = await client.start_workflow(
         "kitchen_sink",
@@ -280,6 +288,7 @@ async def test_cancel(client: Client, worker: ExternalWorker):
     assert isinstance(err.value.cause, temporalio.exceptions.CancelledError)
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_terminate(client: Client, worker: ExternalWorker):
     handle = await client.start_workflow(
         "kitchen_sink",
@@ -335,6 +344,7 @@ async def test_cancel_not_found(client: Client):
     assert err.value.status == RPCStatusCode.NOT_FOUND
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_describe(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
 ):
@@ -379,6 +389,7 @@ def test_workflow_execution_from_paused_info():
     assert execution.status == WorkflowExecutionStatus.PAUSED
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_query(client: Client, worker: ExternalWorker):
     handle = await client.start_workflow(
         "kitchen_sink",
@@ -395,6 +406,7 @@ async def test_query(client: Client, worker: ExternalWorker):
         await handle.query("does not exist")
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_query_rejected(client: Client, worker: ExternalWorker):
     # Make a queryable workflow that waits on a signal
     handle = await client.start_workflow(
@@ -427,6 +439,7 @@ async def test_query_rejected(client: Client, worker: ExternalWorker):
     assert err.value.status == WorkflowExecutionStatus.COMPLETED
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_signal(client: Client, worker: ExternalWorker):
     handle = await client.start_workflow(
         "kitchen_sink",
@@ -441,6 +454,7 @@ async def test_signal(client: Client, worker: ExternalWorker):
     assert "some signal arg" == await handle.result()
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_retry_policy(client: Client, worker: ExternalWorker):
     # Make the workflow retry 3 times w/ no real backoff
     handle = await client.start_workflow(
@@ -459,6 +473,7 @@ async def test_retry_policy(client: Client, worker: ExternalWorker):
     assert str(err.value.cause) == "attempt 3"
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_single_client_config_change(client: Client, worker: ExternalWorker):
     # Make sure normal query works on completed workflow
     handle = await client.start_workflow(
@@ -527,6 +542,7 @@ class TracingClientOutboundInterceptor(OutboundInterceptor):
         return await super().start_workflow_update(input)
 
 
+@pytest.mark.export_history(replay_factory=history.kitchen_sink)
 async def test_interceptor(client: Client, worker: ExternalWorker):
     # Create new client from existing client but with a tracing interceptor
     interceptor = TracingClientInterceptor()
@@ -648,6 +664,7 @@ class ListableWorkflow:
         return f"Hello, {name}!"
 
 
+@pytest.mark.export_history(replay_factory=history.client_visibility)
 async def test_list_workflows_and_fetch_history(
     client: Client, env: WorkflowEnvironment
 ):
@@ -709,6 +726,7 @@ class CountableWorkflow:
         await workflow.wait_condition(lambda: not wait_forever)
 
 
+@pytest.mark.export_history(replay_factory=history.client_visibility)
 async def test_count_workflows(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
         pytest.skip("Java test server doesn't support newer workflow listing")

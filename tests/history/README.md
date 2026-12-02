@@ -38,15 +38,26 @@ poe test --export-histories=/path/to/corpus
 TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
 ```
 
-The basic opt-ins in `tests/worker/test_workflow.py` and
-`tests/worker/test_replayer.py` cover execution, inputs, signals, timers,
-activities, children, cancellation, timeouts, continue-as-new, and completed,
-open, and failed workflow histories. To collect just these tests:
+Explicit opt-ins cover workflow and activity behavior, client operations,
+Event Groups, update-with-start, and the replayer's completed, open, and failed
+executions. `replay_factories.py` declares shared registrations and separate
+configurations for codecs, payload/failure converters, and custom runners.
+To collect these tests:
 
 ```sh
-poe test tests/worker/test_workflow.py tests/worker/test_replayer.py \
+poe test tests/worker/test_workflow.py tests/worker/test_activity.py \
+  tests/worker/test_event_groups.py tests/worker/test_update_with_start.py \
+  tests/worker/test_replayer.py tests/test_client.py \
   -m export_history --export-histories=/path/to/corpus
 ```
+
+Opt-ins exclude tests that create no executions, deliberately cause
+nondeterminism or deadlocks, rely on mutable process-global workflow state,
+or switch between incompatible implementations/configurations for one
+workflow type. Such tests need a reproducible factory before their histories
+can join the corpus. Activities themselves are not executed during replay,
+so activity tests can share their workflow fixture's replay factory even when
+they register different activity implementations or executors.
 
 Commit the test markers, factories, and workflow implementations before collecting.
 Collection requires `tests/`, `scripts/`, `conftest.py`, `pyproject.toml`, and
