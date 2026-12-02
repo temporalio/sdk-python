@@ -1445,7 +1445,12 @@ def _type_hints_from_func(  # type:ignore[reportUnusedFunction]
 
 
 class HeaderCodecBehavior(IntEnum):
-    """Different ways to handle header encoding"""
+    """Different ways to handle header encoding.
+
+    This only controls the payload codec applied to header values. External
+    storage always applies to headers, and the reference that replaces a stored
+    header is encoded and decoded like any other reference.
+    """
 
     NO_CODEC = 1
     """Don't encode or decode any headers automatically"""

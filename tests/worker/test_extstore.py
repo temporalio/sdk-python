@@ -18,6 +18,7 @@ import temporalio.bridge.proto.workflow_completion
 import temporalio.bridge.worker
 import temporalio.client
 import temporalio.converter
+import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.api.common.v1 import Payload
 from temporalio.client import (
@@ -1670,3 +1671,144 @@ async def test_extstore_continue_as_new_result_stored_under_current_run(
     assert isinstance(result_ctx.target, StorageDriverWorkflowInfo)
     assert result_ctx.target.run_id is not None
     assert result_ctx.target.run_id == last_run_id
+
+
+LARGE_HEADER = "h" * 1024
+
+
+@activity.defn
+async def header_echo_activity(data: str) -> str:
+    return data
+
+
+@workflow.defn
+class HeaderEchoWorkflow:
+    @workflow.run
+    async def run(self, header: str = "") -> list[str]:
+        activity_header = await workflow.execute_activity(
+            header_echo_activity,
+            "replaced by the header",
+            start_to_close_timeout=timedelta(seconds=10),
+        )
+        return [header, activity_header]
+
+
+class LargeHeaderClientInterceptor(temporalio.client.Interceptor):
+    def intercept_client(
+        self, next: temporalio.client.OutboundInterceptor
+    ) -> temporalio.client.OutboundInterceptor:
+        return LargeHeaderClientOutboundInterceptor(next)
+
+
+class LargeHeaderClientOutboundInterceptor(temporalio.client.OutboundInterceptor):
+    async def start_workflow(
+        self, input: temporalio.client.StartWorkflowInput
+    ) -> WorkflowHandle:
+        input.headers = {
+            "large": temporalio.converter.default().payload_converter.to_payload(
+                LARGE_HEADER
+            )
+        }
+        return await super().start_workflow(input)
+
+
+class HeaderAsArgWorkerInterceptor(temporalio.worker.Interceptor):
+    """Replaces workflow and activity args with the received header, and sends a
+    large header with each scheduled activity."""
+
+    def intercept_activity(
+        self, next: temporalio.worker.ActivityInboundInterceptor
+    ) -> temporalio.worker.ActivityInboundInterceptor:
+        return HeaderAsArgActivityInboundInterceptor(super().intercept_activity(next))
+
+    def workflow_interceptor_class(
+        self, input: temporalio.worker.WorkflowInterceptorClassInput
+    ) -> type[temporalio.worker.WorkflowInboundInterceptor] | None:
+        return HeaderAsArgWorkflowInboundInterceptor
+
+
+class HeaderAsArgActivityInboundInterceptor(
+    temporalio.worker.ActivityInboundInterceptor
+):
+    async def execute_activity(
+        self, input: temporalio.worker.ExecuteActivityInput
+    ) -> object:
+        input.args = [
+            temporalio.converter.default().payload_converter.from_payload(
+                input.headers["large"]
+            )
+        ]
+        return await super().execute_activity(input)
+
+
+class HeaderAsArgWorkflowInboundInterceptor(
+    temporalio.worker.WorkflowInboundInterceptor
+):
+    def init(self, outbound: temporalio.worker.WorkflowOutboundInterceptor) -> None:
+        super().init(LargeHeaderWorkflowOutboundInterceptor(outbound))
+
+    async def execute_workflow(
+        self, input: temporalio.worker.ExecuteWorkflowInput
+    ) -> object:
+        input.args = [workflow.payload_converter().from_payload(input.headers["large"])]
+        return await super().execute_workflow(input)
+
+
+class LargeHeaderWorkflowOutboundInterceptor(
+    temporalio.worker.WorkflowOutboundInterceptor
+):
+    def start_activity(
+        self, input: temporalio.worker.StartActivityInput
+    ) -> workflow.ActivityHandle:
+        input.headers = {"large": workflow.payload_converter().to_payload(LARGE_HEADER)}
+        return super().start_activity(input)
+
+
+@pytest.mark.usefixtures("encode_storage_references")
+async def test_extstore_headers_stored_without_header_codec(
+    env: WorkflowEnvironment,
+) -> None:
+    driver = InMemoryTestDriver()
+    client = await env.connect_client(
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            payload_codec=RecordingPayloadCodec("binary/test-encoded"),
+            external_storage=ExternalStorage(
+                drivers=[driver], payload_size_threshold=512
+            ),
+        ),
+        interceptors=[LargeHeaderClientInterceptor()],
+    )
+
+    async with new_worker(
+        client,
+        HeaderEchoWorkflow,
+        activities=[header_echo_activity],
+        interceptors=[HeaderAsArgWorkerInterceptor()],
+    ) as worker:
+        handle = await client.start_workflow(
+            "HeaderEchoWorkflow",
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            result_type=list[str],
+        )
+        assert await handle.result() == [LARGE_HEADER, LARGE_HEADER]
+
+    history = await handle.fetch_history()
+    started = history.events[0].workflow_execution_started_event_attributes
+    scheduled = next(
+        e.activity_task_scheduled_event_attributes
+        for e in history.events
+        if e.HasField("activity_task_scheduled_event_attributes")
+    )
+    for header in [started.header.fields["large"], scheduled.header.fields["large"]]:
+        assert header.external_payloads
+        assert header.metadata["encoding"] == b"binary/test-encoded"
+        assert header.metadata["__temporal_external_storage_reference"] == b"true"
+        [reference] = await client.data_converter._decode_reference_payload_sequence(
+            [header]
+        )
+        [stored] = await client.data_converter._external_retrieve_payload_sequence(
+            [reference]
+        )
+        assert stored.metadata["encoding"] != b"binary/test-encoded"

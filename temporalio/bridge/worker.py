@@ -317,14 +317,12 @@ async def decode_activation(
     """
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
-        skip_headers=not decode_headers,
     ).visit(_Visitor(data_converter._decode_reference_payload_sequence), activation)
 
     metrics = temporalio.converter._extstore.StorageOperationMetrics()
     with metrics.track():
         await CommandAwarePayloadVisitor(
             skip_search_attributes=True,
-            skip_headers=not decode_headers,
             concurrency_limit=storage_concurrency_limit,
         ).visit(
             _Visitor(data_converter._external_retrieve_payload_sequence), activation
@@ -366,7 +364,6 @@ async def encode_completion(
         with metrics.track():
             await CommandAwarePayloadVisitor(
                 skip_search_attributes=True,
-                skip_headers=not encode_headers,
                 concurrency_limit=storage_concurrency_limit,
             ).visit(
                 _Visitor(data_converter._external_store_payload_sequence),
@@ -375,7 +372,6 @@ async def encode_completion(
 
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
-        skip_headers=not encode_headers,
     ).visit(
         _Visitor(data_converter._encode_reference_payload_sequence),
         completion,
