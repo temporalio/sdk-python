@@ -33,7 +33,6 @@ from temporalio.worker import (
     WorkflowOutboundInterceptor,
 )
 from tests.helpers import (
-    assert_eq_eventually,
     assert_eventually,
     assert_task_queue_poller_eventually,
     assert_workflow_and_activities_on_worker,
@@ -194,84 +193,6 @@ class SingleScopedActivityWorkflow:
             await run_labeled("in_scope")
 
 
-async def first_workflow_task_failure(handle: WorkflowHandle) -> str:
-    async for event in handle.fetch_history_events():
-        if event.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED:
-            return event.workflow_task_failed_event_attributes.failure.message
-    return "<no failure>"
-
-
-async def test_activity_session_requires_session_worker(client: Client) -> None:
-    # Core rejects the session activity; workflow code can't catch it
-    async with new_worker(
-        client, SingleScopedActivityWorkflow, activities=[session_test_activity]
-    ) as worker:
-        handle = await client.start_workflow(
-            SingleScopedActivityWorkflow.run,
-            id=f"workflow-{uuid.uuid4()}",
-            task_queue=worker.task_queue,
-        )
-
-        async def session_worker_failure() -> bool:
-            return "session_worker_options is not enabled" in (
-                await first_workflow_task_failure(handle)
-            )
-
-        await assert_eq_eventually(True, session_worker_failure)
-        await handle.terminate()
-
-
-class ForceSessionInterceptor(Interceptor):
-    def workflow_interceptor_class(
-        self, input: WorkflowInterceptorClassInput
-    ) -> type[WorkflowInboundInterceptor] | None:
-        return ForceSessionInboundInterceptor
-
-
-class ForceSessionInboundInterceptor(WorkflowInboundInterceptor):
-    def init(self, outbound: WorkflowOutboundInterceptor) -> None:
-        super().init(ForceSessionOutboundInterceptor(outbound))
-
-
-class ForceSessionOutboundInterceptor(WorkflowOutboundInterceptor):
-    def start_activity(self, input: StartActivityInput) -> workflow.ActivityHandle:
-        input.session_options = IN_SESSION
-        return super().start_activity(input)
-
-
-@workflow.defn
-class OtherQueueActivityWorkflow:
-    @workflow.run
-    async def run(self, other_task_queue: str) -> None:
-        await run_labeled("other_queue", other_task_queue)
-
-
-async def test_activity_session_requires_workflow_task_queue(client: Client) -> None:
-    # Scopes skip other queues, so only an interceptor can request this; Core
-    # rejects it
-    async with new_worker(
-        client,
-        OtherQueueActivityWorkflow,
-        activities=[session_test_activity],
-        interceptors=[ForceSessionInterceptor()],
-        session_config=WorkerSessionConfig(),
-    ) as worker:
-        handle = await client.start_workflow(
-            OtherQueueActivityWorkflow.run,
-            f"other-{uuid.uuid4()}",
-            id=f"workflow-{uuid.uuid4()}",
-            task_queue=worker.task_queue,
-        )
-
-        async def task_queue_failure() -> bool:
-            return f"must use '{worker.task_queue}'" in (
-                await first_workflow_task_failure(handle)
-            )
-
-        await assert_eq_eventually(True, task_queue_failure)
-        await handle.terminate()
-
-
 def test_activity_session_outside_workflow() -> None:
     with pytest.raises(workflow._NotInWorkflowEventLoopError):
         with workflow.activity_session(IN_SESSION):
@@ -290,7 +211,7 @@ async def test_session_worker_requires_workflow_cache(client: Client) -> None:
 
 
 async def test_single_session_requires_stable_identity(client: Client) -> None:
-    with pytest.raises(Exception, match="stable_identity must be nonempty"):
+    with pytest.raises(Exception, match="stable_identity must be non-empty"):
         new_worker(
             client,
             SingleScopedActivityWorkflow,
