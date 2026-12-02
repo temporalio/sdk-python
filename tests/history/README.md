@@ -38,6 +38,16 @@ poe test --export-histories=/path/to/corpus
 TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
 ```
 
+The basic opt-ins in `tests/worker/test_workflow.py` and
+`tests/worker/test_replayer.py` cover execution, inputs, signals, timers,
+activities, children, cancellation, timeouts, continue-as-new, and completed,
+open, and failed workflow histories. To collect just these tests:
+
+```sh
+poe test tests/worker/test_workflow.py tests/worker/test_replayer.py \
+  -m export_history --export-histories=/path/to/corpus
+```
+
 Commit the test markers, factories, and workflow implementations before collecting.
 Collection requires `tests/`, `scripts/`, `conftest.py`, `pyproject.toml`, and
 `uv.lock` to match `HEAD`, including staged changes and nonignored new files.

@@ -168,6 +168,11 @@ class HelloWorkflow:
         return f"Hello, {name}!"
 
 
+def make_hello_replayer() -> Replayer:
+    return Replayer(workflows=[HelloWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_hello_replayer)
 async def test_workflow_hello(client: Client):
     async with new_worker(client, HelloWorkflow) as worker:
         result = await client.execute_workflow(
@@ -210,6 +215,11 @@ class MultiParamWorkflow:
         )
 
 
+def make_multi_param_replayer() -> Replayer:
+    return Replayer(workflows=[MultiParamWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_multi_param_replayer)
 async def test_workflow_multi_param(client: Client):
     # This test is mostly just here to confirm MyPy type checks the multi-param
     # overload approach properly
@@ -409,6 +419,11 @@ class SignalAndQueryWorkflow:
         return f"query_custom: {arg}"
 
 
+def make_signal_and_query_replayer() -> Replayer:
+    return Replayer(workflows=[SignalAndQueryWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_signal_and_query_replayer)
 async def test_workflow_signal_and_query(client: Client):
     async with new_worker(client, SignalAndQueryWorkflow) as worker:
         handle = await client.start_workflow(
@@ -835,6 +850,11 @@ class AsyncUtilWorkflow:
         return self._status
 
 
+def make_async_util_replayer() -> Replayer:
+    return Replayer(workflows=[AsyncUtilWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_async_util_replayer)
 async def test_workflow_async_utils(client: Client):
     async with new_worker(client, AsyncUtilWorkflow) as worker:
         # Start workflow and wait until status is waiting for event 1
@@ -908,6 +928,11 @@ class SimpleActivityWorkflow:
         )
 
 
+def make_simple_activity_replayer() -> Replayer:
+    return Replayer(workflows=[SimpleActivityWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_activity_replayer)
 async def test_workflow_simple_activity(client: Client):
     async with new_worker(
         client, SimpleActivityWorkflow, activities=[say_hello]
@@ -930,6 +955,11 @@ class SimpleLocalActivityWorkflow:
         )
 
 
+def make_simple_local_activity_replayer() -> Replayer:
+    return Replayer(workflows=[SimpleLocalActivityWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_local_activity_replayer)
 async def test_workflow_simple_local_activity(client: Client):
     async with new_worker(
         client, SimpleLocalActivityWorkflow, activities=[say_hello]
@@ -1321,6 +1351,11 @@ class SimpleChildWorkflow:
         return await workflow.execute_child_workflow(HelloWorkflow.run, name)
 
 
+def make_simple_child_replayer() -> Replayer:
+    return Replayer(workflows=[SimpleChildWorkflow, HelloWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_child_replayer)
 async def test_workflow_simple_child(client: Client):
     async with new_worker(client, SimpleChildWorkflow, HelloWorkflow) as worker:
         result = await client.execute_workflow(
@@ -1355,6 +1390,11 @@ class WaitForCancelWorkflow:
         await workflow.wait_condition(lambda: False)
 
 
+def make_simple_cancel_replayer() -> Replayer:
+    return Replayer(workflows=[LongSleepWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_cancel_replayer)
 async def test_workflow_simple_cancel(client: Client):
     async with new_worker(client, LongSleepWorkflow) as worker:
         handle = await client.start_workflow(
@@ -2071,6 +2111,11 @@ class SignalChildWorkflow:
         return await handle
 
 
+def make_signal_child_replayer() -> Replayer:
+    return Replayer(workflows=[SignalChildWorkflow, ReturnSignalWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_signal_child_replayer)
 async def test_workflow_signal_child(client: Client):
     async with new_worker(client, SignalChildWorkflow, ReturnSignalWorkflow) as worker:
         result = await client.execute_workflow(
@@ -2477,6 +2522,11 @@ class ActivityTimeoutWorkflow:
         )
 
 
+def make_activity_timeout_replayer() -> Replayer:
+    return Replayer(workflows=[ActivityTimeoutWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_activity_timeout_replayer)
 async def test_workflow_activity_timeout(client: Client):
     async with new_worker(
         client, ActivityTimeoutWorkflow, activities=[wait_cancel]
@@ -2656,6 +2706,11 @@ class ContinueAsNewWorkflow:
         )
 
 
+def make_continue_as_new_replayer() -> Replayer:
+    return Replayer(workflows=[ContinueAsNewWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_continue_as_new_replayer)
 async def test_workflow_continue_as_new(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping_v1:
