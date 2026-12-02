@@ -1618,6 +1618,11 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 await cb._to_proto(data_converter) for cb in input.completion_callbacks
             ],
         )
+        # Under the USE_EXISTING conflict policy, attach callbacks to an
+        # already-running operation instead of dropping them.
+        if req.completion_callbacks:
+            req.on_conflict_options.attach_request_id = True
+            req.on_conflict_options.attach_completion_callbacks = True
 
         if input.schedule_to_close_timeout is not None:
             req.schedule_to_close_timeout.FromTimedelta(input.schedule_to_close_timeout)
