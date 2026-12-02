@@ -40,8 +40,9 @@ TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
 
 Explicit opt-ins cover workflow and activity behavior, client operations,
 Event Groups, update-with-start, and the replayer's completed, open, and failed
-executions. `replay_factories.py` declares shared registrations and separate
-configurations for codecs, payload/failure converters, and custom runners.
+executions. `replay_factories.default` shares the default configuration across
+test modules. Factories for codecs, payload/failure converters, custom runners,
+and dynamic workflow dispatch live in the test module that uses them.
 To collect these tests:
 
 ```sh
@@ -153,8 +154,16 @@ sources from those Git commits into temporary directories, then starts a fresh
 interpreter per commit. It imports the candidate SDK first, loads the committed
 factories and workflow code, and replays histories independently. A parent's
 replay does not replay its children.
+Within each commit, cases sharing a factory use one factory invocation and one
+SDK replay iterator. This amortizes worker creation and sandbox registration
+across histories; workflow instances remain distinct. Factory-provided codecs,
+interceptors, plugins, and runners therefore have the same shared lifetime as
+when using the SDK's multi-history replay API.
 Loading/configuration failures are reported separately from replay failures;
 either produces a nonzero exit status. No Temporal server is required.
+Nondeterminism is reported per case and does not stop the remaining histories.
+If a replay stream itself fails, its unreported cases fail explicitly, and other
+factory groups are still checked.
 
 The default repository is the SDK checkout containing the runner. Git objects
 are read locally; fetch any missing commits before replay. Replay reads committed

@@ -1,607 +1,187 @@
-"""Explicit replay configurations for the SDK's integration tests.
+"""Replay configurations shared across test modules."""
 
-Imports are deferred because test modules refer to these factories in markers.
-Registrations are grouped only where the replay configuration is shared.
-"""
-
-import temporalio.converter
 import temporalio.worker
 
 
-def workflow_observation() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.InfoWorkflow,
-            w.HistoryInfoWorkflow,
-            w.SignalAndQueryHandlersWorkflow,
-            w.SignalAndQueryErrorsWorkflow,
-            w.SignalAndQueryOldDynamicStyleWorkflow,
-            w.SignalAndQueryHandlersOldDynamicStyleWorkflow,
-            w.BadSignalParamWorkflow,
-            w.TaskSchedulingWorkflow,
-            w.QueriesDoingBadThingsWorkflow,
-        ]
-    )
-
-
-def workflow_cancellation() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.CancelActivityWorkflow,
-            w.CancelReasonWorkflow,
-            w.ChildCancelReasonWorkflow,
-            w.ExternalCancelReasonWorkflow,
-            w.CancelReasonReporter,
-            w.TrapCancelWorkflow,
-            w.LongSleepWorkflow,
-        ]
-    )
-
-
-def workflow_children() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.UncaughtCancelWorkflow,
-            w.CancelChildWorkflow,
-            w.WaitForCancelWorkflow,
-            w.CancelDuringChildStartWorkflow,
-            w.LongSleepWorkflow,
-            w.ChildAlreadyStartedWorkflow,
-        ]
-    )
-
-
-def workflow_external() -> temporalio.worker.Replayer:
+def default() -> temporalio.worker.Replayer:
+    # Test decorators import this module, so defer imports until their workflow
+    # classes have been defined rather than creating a circular import.
+    from tests import test_client
     from tests.helpers.cache_eviction import WaitForeverWorkflow
-    from tests.worker import test_workflow as w
+    from tests.helpers.worker import KitchenSinkWorkflow
+    from tests.worker import (
+        test_activity,
+        test_event_groups,
+        test_replayer,
+        test_update_with_start,
+        test_worker,
+        test_workflow,
+        test_workflow_flags,
+    )
 
     return temporalio.worker.Replayer(
         workflows=[
-            w.CancelExternalWorkflow,
-            w.CancelExternalStopWaitingWorkflow,
-            w.CancelExternalThenCleanUpWorkflow,
-            w.TrapCancelWorkflow,
             WaitForeverWorkflow,
-            w.SignalExternalWorkflow,
-            w.ReturnSignalWorkflow,
-        ]
-    )
-
-
-def workflow_concurrency() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.MultiCancelWorkflow,
-            w.WaitForCancelWorkflow,
-            w.CancelUnsentWorkflow,
-            w.LongSleepWorkflow,
-            w.UncancelShieldActivityWorkflow,
-            w.UncancelShieldChildWorkflow,
-            w.UncancelShieldSignalExternalWorkflow,
-            w.ReturnSignalWorkflow,
-            w._CancelInFlightActivityWorkflow,
-        ]
-    )
-
-
-def workflow_data() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.DataClassTypedWorkflow,
-            w.TypedConfigWorkflow,
-            w.FailUntilAttemptWorkflow,
-            w.OptionalParamWorkflow,
-            w.ManualResultTypeWorkflow,
-            w.WorkflowAnnotatedWithSelf,
-        ]
-    )
-
-
-def workflow_metadata() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.SearchAttributeWorkflow,
-            w.NoSearchAttributesWorkflow,
-            w.MemoWorkflow,
-            w.WorkflowUsingPriorities,
-            w.HelloWorkflow,
-            w.ExposeRootWorkflow,
-            w.ExposeRootChildWorkflow,
-        ]
-    )
-
-
-def workflow_activities() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.LocalActivityBackoffWorkflow,
-            w.LocalActivityBackoffCancelWorkflow,
-            w.ActivityCallableClassWorkflow,
-            w.ActivityMethodWorkflow,
-            w.ActivitiesWithRetryDelayWorkflow,
-            w.RaiseErrorWorkflow,
-            w.QuickActivityWorkflow,
-            w.UseInWorkflow,
-        ]
-    )
-
-
-def workflow_timeouts() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.WaitConditionTimeoutWorkflow,
-            w.HelloWorkflowWithQuery,
-            w.TypedHandleWorkflow,
-            w.TimeoutSupportWorkflow,
-            w.CancelWorkflowSleepTaskWorkflow,
-            w.TimeoutErrorWorkflow,
-            w.QueryAffectConditionWorkflow,
-        ]
-    )
-
-
-def workflow_timers() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.WorkflowSleepWorkflow,
-            w.ConcurrentSleepsWorkflow,
-            w.WaitConditionThenSleepWorkflow,
-            w.AsCompletedWorkflow,
-            w.WaitWorkflow,
-            w.InWorkflowUtilWorkflow,
-            w.LoopIsRunningWorkflow,
-        ]
-    )
-
-
-def workflow_updates() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.UpdateHandlersWorkflow,
-            w.ConditionEvaluationWorkflow,
-            w.AsyncUpdateValidatorDynamicWorkflow,
-            w.UpdateRespectsFirstExecutionRunIdWorkflow,
-            w.ImmediatelyCompleteUpdateAndWorkflow,
-            w.UpdateSeparateHandleWorkflow,
-            w.UpdateTimeoutOrCancelWorkflow,
-        ]
-    )
-
-
-def workflow_update_completion() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.CurrentUpdateWorkflow,
-            w.UnfinishedHandlersWarningsWorkflow,
-            w.IDConflictWorkflow,
-            w.IDConflictContinueAsNewWorkflow,
-            w.UpdateCompletionIsHonoredWhenAfterWorkflowReturn1Workflow,
-            w.UpdateCompletionIsHonoredWhenAfterWorkflowReturnWorkflow2,
-            w.TimerStartedAfterWorkflowCompletionWorkflow,
-            w.WorkflowRunSeesWorkflowInitWorkflow,
-        ]
-    )
-
-
-def workflow_patching() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.PatchMemoizedWorkflowPatched,
-            w.PatchActivationWorkflow,
-            w.PatchActivationDeprecateWorkflow,
-            w.PatchActivationRolloutWorkflow,
-            w.UUIDWorkflow,
-            w.UUID7Workflow,
-        ]
-    )
-
-
-def workflow_failures() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.FailOnBadPydanticInputWorkflow,
-            w.FailOnBadInputWorkflow,
-        ]
-    )
-
-
-def workflow_ordering() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.SignalsActivitiesTimersUpdatesTracingWorkflow,
-            w.ActivityAndSignalsWhileWorkflowDown,
-        ]
-    )
-
-
-def workflow_dynamic() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(workflows=[w.DynamicWorkflow])
-
-
-def workflow_runtime_metadata() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.CustomMetricsWorkflow,
-            w.UserMetadataWorkflow,
-            w.PreviousRunFailureWorkflow,
-            w.RandomSeedTestWorkflow,
-        ]
-    )
-
-
-def workflow_custom_runner() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[w.HelloWorkflow], workflow_runner=w.CustomWorkflowRunner()
-    )
-
-
-def workflow_codecs() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.SignalAndQueryWorkflow,
-            w.SignalAndQueryErrorsWorkflow,
-            w.SimpleActivityWorkflow,
-            w.UpdateHandlersWorkflow,
-        ],
-        data_converter=temporalio.converter.DataConverter(
-            payload_codec=w.SimpleCodec()
-        ),
-    )
-
-
-def workflow_passthrough() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[w.SimpleActivityWorkflow, w.MemoDecodingWorkflow],
-        data_converter=temporalio.converter.DataConverter(
-            payload_codec=w.PassThroughCodec()
-        ),
-    )
-
-
-def workflow_failure_converter() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[w.CustomErrorWorkflow],
-        data_converter=temporalio.converter.DataConverter(
-            failure_converter_class=w.CustomFailureConverter
-        ),
-    )
-
-
-def workflow_conversion_errors() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.ExceptionRaisingConverterWorkflow,
-            w.ActivityOutboundConversionFailureWorkflow,
-        ],
-        data_converter=temporalio.converter.DataConverter(
-            payload_converter_class=w.ExceptionRaisingPayloadConverter
-        ),
-    )
-
-
-def workflow_encryption() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.SearchAttributeCodecParentWorkflow,
-            w.SearchAttributeCodecChildWorkflow,
-            w.WorkflowWithFailingActivityAndCodec,
-        ],
-        data_converter=temporalio.converter.DataConverter(
-            payload_codec=w.FakeEncryptionCodec()
-        ),
-    )
-
-
-def event_group_labels() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            e.UserProvidedIdsWorkflow,
-            e.LabelPayloadWorkflow,
-            e.AggregationWorkflow,
-            e.EmptyIdAndLabelWorkflow,
-        ]
-    )
-
-
-def event_group_scopes() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            e.ScopeBaselineWorkflow,
-            e.NoopChildWorkflow,
-            e.NestedScopesWorkflow,
-            e.ReenteredScopeWorkflow,
-            e.ConcurrentScopesWorkflow,
-            e.DetachedTaskScopeWorkflow,
-            e.OutsiderTaskScopeWorkflow,
-            e.ThrowingScopeWorkflow,
-        ]
-    )
-
-
-def event_group_converter() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[e.LabelPayloadWorkflow],
-        data_converter=temporalio.converter.DataConverter(
-            payload_converter_class=e._CustomPayloadConverter
-        ),
-    )
-
-
-def event_group_codec() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[e.LabelPayloadWorkflow],
-        data_converter=temporalio.converter.DataConverter(
-            payload_codec=e._WrappingPayloadCodec()
-        ),
-    )
-
-
-def event_group_handlers() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            e.StaticSignalHandlerWorkflow,
-            e.RuntimeSignalHandlerWorkflow,
-            e.BufferedSignalWorkflow,
-            e.CatchAllSignalWorkflow,
-            e.StaticUpdateHandlerWorkflow,
-            e.RuntimeUpdateHandlerWorkflow,
-            e.CatchAllUpdateWorkflow,
-        ]
-    )
-
-
-def event_group_activities() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            e.TimerCommandsWorkflow,
-            e.AsyncioTimerCommandsWorkflow,
-            e.ActivityCommandsWorkflow,
-            e.LocalActivityCommandsWorkflow,
-        ]
-    )
-
-
-def event_group_workflows() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            e.ChildWorkflowCommandsWorkflow,
-            e.NoopChildWorkflow,
-            e.SleepChildWorkflow,
-            e.ExternalWorkflowCommandsWorkflow,
-            e.ChildWorkflowSignalCommandsWorkflow,
-            e.WaitForSignalChildWorkflow,
-            e.ContinueAsNewCommandsWorkflow,
-        ]
-    )
-
-
-def event_group_metadata() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(workflows=[e.MetadataCommandsWorkflow])
-
-
-def event_group_nexus() -> temporalio.worker.Replayer:
-    from tests.worker import test_event_groups as e
-
-    return temporalio.worker.Replayer(workflows=[e.NexusCommandsWorkflow])
-
-
-def update_with_start() -> temporalio.worker.Replayer:
-    from tests.worker import test_update_with_start as u
-
-    return temporalio.worker.Replayer(workflows=[u.WorkflowForUpdateWithStartTest])
-
-
-def update_start_payloads() -> temporalio.worker.Replayer:
-    from tests.worker import test_update_with_start as u
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            u.WorkflowCanReturnDataClass,
-            u.NoParamWorkflow,
-            u.OneParamWorkflow,
-            u.TwoParamWorkflow,
-        ]
-    )
-
-
-def update_attachment() -> temporalio.worker.Replayer:
-    from tests.worker import test_update_with_start as u
-
-    return temporalio.worker.Replayer(workflows=[u.WorkflowWithUpdate])
-
-
-def update_interceptor() -> temporalio.worker.Replayer:
-    from tests.worker import test_update_with_start as u
-
-    return temporalio.worker.Replayer(workflows=[u.UpdateWithStartInterceptorWorkflow])
-
-
-def kitchen_sink() -> temporalio.worker.Replayer:
-    from tests.helpers.worker import KitchenSinkWorkflow
-
-    return temporalio.worker.Replayer(workflows=[KitchenSinkWorkflow])
-
-
-def activity_workflows() -> temporalio.worker.Replayer:
-    from tests.helpers.worker import KitchenSinkWorkflow
-    from tests.worker import test_activity as a
-
-    return temporalio.worker.Replayer(
-        workflows=[
             KitchenSinkWorkflow,
-            a.CancelOnWorkerShutdownWorkflow,
-            a.LocalActivityWithoutScheduleToCloseWorkflow,
-            a.LocalActivityWithNoRemoteActivitiesWorkflow,
-        ]
-    )
-
-
-def client_visibility() -> temporalio.worker.Replayer:
-    from tests import test_client as c
-
-    return temporalio.worker.Replayer(
-        workflows=[c.ListableWorkflow, c.CountableWorkflow]
-    )
-
-
-def workflow_locks() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.CoroutinesUseLockOrSemaphoreWorkflow,
-            w.HandlerCoroutinesUseLockOrSemaphoreWorkflow,
-        ]
-    )
-
-
-def workflow_signal_completion() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.FirstCompletionCommandIsHonoredWorkflow,
-            w.FirstCompletionCommandIsHonoredSignalWaitWorkflow,
-        ]
-    )
-
-
-def datetime_sandboxed() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow_flags as f
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            f.DatetimeArgumentWorkflow,
-            f.DatetimeListWorkflow,
-            f.DatetimeDataclassWorkflow,
-        ],
-        workflow_failure_exception_types=[Exception],
-    )
-
-
-def datetime_passthrough() -> temporalio.worker.Replayer:
-    import temporalio.worker.workflow_sandbox
-    from tests.worker import test_workflow_flags as f
-
-    restrictions = temporalio.worker.workflow_sandbox.SandboxRestrictions.default.with_passthrough_modules(
-        f.__name__
-    )
-    return temporalio.worker.Replayer(
-        workflows=[
-            f.DatetimeArgumentWorkflow,
-            f.DatetimeListWorkflow,
-            f.DatetimeDataclassWorkflow,
-        ],
-        workflow_runner=temporalio.worker.workflow_sandbox.SandboxedWorkflowRunner(
-            restrictions
-        ),
-        workflow_failure_exception_types=[Exception],
-    )
-
-
-def datetime_unsandboxed() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow_flags as f
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            f.DatetimeArgumentWorkflow,
-            f.DatetimeListWorkflow,
-            f.DatetimeDataclassWorkflow,
-        ],
-        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
-        workflow_failure_exception_types=[Exception],
-    )
-
-
-def datetime_signals() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow_flags as f
-
-    return temporalio.worker.Replayer(workflows=[f.DatetimeSignalWorkflow])
-
-
-def datetime_memo() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow_flags as f
-
-    return temporalio.worker.Replayer(
-        workflows=[f.DatetimeMemoWorkflow], workflow_failure_exception_types=[Exception]
-    )
-
-
-def datetime_queries() -> temporalio.worker.Replayer:
-    from tests.worker import test_workflow_flags as f
-
-    return temporalio.worker.Replayer(workflows=[f.DatetimeQueryWorkflow])
-
-
-def worker_lifecycle() -> temporalio.worker.Replayer:
-    from tests.worker import test_worker as w
-
-    return temporalio.worker.Replayer(
-        workflows=[
-            w.WaitOnSignalWorkflow,
-            w.SimpleWorkflow,
-            w.CustomSlotSupplierWorkflow,
-            w.HeartbeatingFanOutWorkflow,
-            w.TestClientUpdateWorkflow,
+            test_client.ListableWorkflow,
+            test_client.CountableWorkflow,
+            test_activity.CancelOnWorkerShutdownWorkflow,
+            test_activity.LocalActivityWithoutScheduleToCloseWorkflow,
+            test_activity.LocalActivityWithNoRemoteActivitiesWorkflow,
+            test_event_groups.UserProvidedIdsWorkflow,
+            test_event_groups.LabelPayloadWorkflow,
+            test_event_groups.AggregationWorkflow,
+            test_event_groups.EmptyIdAndLabelWorkflow,
+            test_event_groups.ScopeBaselineWorkflow,
+            test_event_groups.NoopChildWorkflow,
+            test_event_groups.NestedScopesWorkflow,
+            test_event_groups.ReenteredScopeWorkflow,
+            test_event_groups.ConcurrentScopesWorkflow,
+            test_event_groups.DetachedTaskScopeWorkflow,
+            test_event_groups.OutsiderTaskScopeWorkflow,
+            test_event_groups.ThrowingScopeWorkflow,
+            test_event_groups.StaticSignalHandlerWorkflow,
+            test_event_groups.RuntimeSignalHandlerWorkflow,
+            test_event_groups.BufferedSignalWorkflow,
+            test_event_groups.CatchAllSignalWorkflow,
+            test_event_groups.StaticUpdateHandlerWorkflow,
+            test_event_groups.RuntimeUpdateHandlerWorkflow,
+            test_event_groups.CatchAllUpdateWorkflow,
+            test_event_groups.TimerCommandsWorkflow,
+            test_event_groups.AsyncioTimerCommandsWorkflow,
+            test_event_groups.ActivityCommandsWorkflow,
+            test_event_groups.LocalActivityCommandsWorkflow,
+            test_event_groups.ChildWorkflowCommandsWorkflow,
+            test_event_groups.SleepChildWorkflow,
+            test_event_groups.ExternalWorkflowCommandsWorkflow,
+            test_event_groups.ChildWorkflowSignalCommandsWorkflow,
+            test_event_groups.WaitForSignalChildWorkflow,
+            test_event_groups.ContinueAsNewCommandsWorkflow,
+            test_event_groups.MetadataCommandsWorkflow,
+            test_event_groups.NexusCommandsWorkflow,
+            test_replayer.SayHelloWorkflow,
+            test_update_with_start.WorkflowForUpdateWithStartTest,
+            test_update_with_start.WorkflowCanReturnDataClass,
+            test_update_with_start.NoParamWorkflow,
+            test_update_with_start.OneParamWorkflow,
+            test_update_with_start.TwoParamWorkflow,
+            test_update_with_start.WorkflowWithUpdate,
+            test_update_with_start.UpdateWithStartInterceptorWorkflow,
+            test_worker.WaitOnSignalWorkflow,
+            test_worker.SimpleWorkflow,
+            test_worker.CustomSlotSupplierWorkflow,
+            test_worker.HeartbeatingFanOutWorkflow,
+            test_worker.TestClientUpdateWorkflow,
+            test_workflow.InfoWorkflow,
+            test_workflow.HistoryInfoWorkflow,
+            test_workflow.SignalAndQueryHandlersWorkflow,
+            test_workflow.SignalAndQueryErrorsWorkflow,
+            test_workflow.SignalAndQueryOldDynamicStyleWorkflow,
+            test_workflow.SignalAndQueryHandlersOldDynamicStyleWorkflow,
+            test_workflow.BadSignalParamWorkflow,
+            test_workflow.TaskSchedulingWorkflow,
+            test_workflow.QueriesDoingBadThingsWorkflow,
+            test_workflow.CancelActivityWorkflow,
+            test_workflow.CancelReasonWorkflow,
+            test_workflow.ChildCancelReasonWorkflow,
+            test_workflow.ExternalCancelReasonWorkflow,
+            test_workflow.CancelReasonReporter,
+            test_workflow.TrapCancelWorkflow,
+            test_workflow.LongSleepWorkflow,
+            test_workflow.UncaughtCancelWorkflow,
+            test_workflow.CancelChildWorkflow,
+            test_workflow.WaitForCancelWorkflow,
+            test_workflow.CancelDuringChildStartWorkflow,
+            test_workflow.ChildAlreadyStartedWorkflow,
+            test_workflow.CancelExternalWorkflow,
+            test_workflow.CancelExternalStopWaitingWorkflow,
+            test_workflow.CancelExternalThenCleanUpWorkflow,
+            test_workflow.SignalExternalWorkflow,
+            test_workflow.ReturnSignalWorkflow,
+            test_workflow.MultiCancelWorkflow,
+            test_workflow.CancelUnsentWorkflow,
+            test_workflow.UncancelShieldActivityWorkflow,
+            test_workflow.UncancelShieldChildWorkflow,
+            test_workflow.UncancelShieldSignalExternalWorkflow,
+            test_workflow._CancelInFlightActivityWorkflow,
+            test_workflow.DataClassTypedWorkflow,
+            test_workflow.TypedConfigWorkflow,
+            test_workflow.FailUntilAttemptWorkflow,
+            test_workflow.OptionalParamWorkflow,
+            test_workflow.ManualResultTypeWorkflow,
+            test_workflow.WorkflowAnnotatedWithSelf,
+            test_workflow.SearchAttributeWorkflow,
+            test_workflow.NoSearchAttributesWorkflow,
+            test_workflow.MemoWorkflow,
+            test_workflow.WorkflowUsingPriorities,
+            test_workflow.HelloWorkflow,
+            test_workflow.ExposeRootWorkflow,
+            test_workflow.ExposeRootChildWorkflow,
+            test_workflow.LocalActivityBackoffWorkflow,
+            test_workflow.LocalActivityBackoffCancelWorkflow,
+            test_workflow.ActivityCallableClassWorkflow,
+            test_workflow.ActivityMethodWorkflow,
+            test_workflow.ActivitiesWithRetryDelayWorkflow,
+            test_workflow.RaiseErrorWorkflow,
+            test_workflow.QuickActivityWorkflow,
+            test_workflow.UseInWorkflow,
+            test_workflow.WaitConditionTimeoutWorkflow,
+            test_workflow.HelloWorkflowWithQuery,
+            test_workflow.TypedHandleWorkflow,
+            test_workflow.TimeoutSupportWorkflow,
+            test_workflow.CancelWorkflowSleepTaskWorkflow,
+            test_workflow.TimeoutErrorWorkflow,
+            test_workflow.QueryAffectConditionWorkflow,
+            test_workflow.WorkflowSleepWorkflow,
+            test_workflow.ConcurrentSleepsWorkflow,
+            test_workflow.WaitConditionThenSleepWorkflow,
+            test_workflow.AsCompletedWorkflow,
+            test_workflow.WaitWorkflow,
+            test_workflow.InWorkflowUtilWorkflow,
+            test_workflow.LoopIsRunningWorkflow,
+            test_workflow.UpdateHandlersWorkflow,
+            test_workflow.ConditionEvaluationWorkflow,
+            test_workflow.AsyncUpdateValidatorDynamicWorkflow,
+            test_workflow.UpdateRespectsFirstExecutionRunIdWorkflow,
+            test_workflow.ImmediatelyCompleteUpdateAndWorkflow,
+            test_workflow.UpdateSeparateHandleWorkflow,
+            test_workflow.UpdateTimeoutOrCancelWorkflow,
+            test_workflow.CurrentUpdateWorkflow,
+            test_workflow.UnfinishedHandlersWarningsWorkflow,
+            test_workflow.IDConflictWorkflow,
+            test_workflow.IDConflictContinueAsNewWorkflow,
+            test_workflow.UpdateCompletionIsHonoredWhenAfterWorkflowReturn1Workflow,
+            test_workflow.UpdateCompletionIsHonoredWhenAfterWorkflowReturnWorkflow2,
+            test_workflow.TimerStartedAfterWorkflowCompletionWorkflow,
+            test_workflow.WorkflowRunSeesWorkflowInitWorkflow,
+            test_workflow.PatchMemoizedWorkflowPatched,
+            test_workflow.PatchActivationWorkflow,
+            test_workflow.PatchActivationDeprecateWorkflow,
+            test_workflow.PatchActivationRolloutWorkflow,
+            test_workflow.UUIDWorkflow,
+            test_workflow.UUID7Workflow,
+            test_workflow.FailOnBadPydanticInputWorkflow,
+            test_workflow.FailOnBadInputWorkflow,
+            test_workflow.SignalsActivitiesTimersUpdatesTracingWorkflow,
+            test_workflow.ActivityAndSignalsWhileWorkflowDown,
+            test_workflow.CustomMetricsWorkflow,
+            test_workflow.UserMetadataWorkflow,
+            test_workflow.PreviousRunFailureWorkflow,
+            test_workflow.RandomSeedTestWorkflow,
+            test_workflow.CoroutinesUseLockOrSemaphoreWorkflow,
+            test_workflow.HandlerCoroutinesUseLockOrSemaphoreWorkflow,
+            test_workflow.FirstCompletionCommandIsHonoredWorkflow,
+            test_workflow.FirstCompletionCommandIsHonoredSignalWaitWorkflow,
+            test_workflow.MultiParamWorkflow,
+            test_workflow.SignalAndQueryWorkflow,
+            test_workflow.AsyncUtilWorkflow,
+            test_workflow.SimpleActivityWorkflow,
+            test_workflow.SimpleLocalActivityWorkflow,
+            test_workflow.SimpleChildWorkflow,
+            test_workflow.SignalChildWorkflow,
+            test_workflow.ActivityTimeoutWorkflow,
+            test_workflow.ContinueAsNewWorkflow,
+            test_workflow_flags.DatetimeSignalWorkflow,
+            test_workflow_flags.DatetimeQueryWorkflow,
         ]
     )

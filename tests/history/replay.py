@@ -17,8 +17,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from collections import defaultdict
-from collections.abc import Iterable
+from collections import defaultdict, deque
+from collections.abc import AsyncIterator, Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -37,10 +38,55 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
 
     sys.path.insert(0, str(source))
     failures = 0
+    groups: dict[str, list[tuple[Path, dict[str, Any]]]] = defaultdict(list)
     for path in manifests:
-        manifest = json.loads(path.read_text())
         try:
-            module, name = manifest["replay_factory"].split(":", 1)
+            manifest = json.loads(path.read_text())
+            groups[manifest["replay_factory"]].append((path, manifest))
+        except Exception as err:  # noqa: BLE001 - report each invalid case
+            print(f"FAIL load {path}: {err}", flush=True)
+            failures += 1
+
+    def read_histories(
+        cases: list[tuple[Path, dict[str, Any]]],
+        unreported: set[Path],
+    ) -> Iterator[tuple[Path, temporalio.client.WorkflowHistory]]:
+        nonlocal failures
+        for path, manifest in cases:
+            try:
+                history = temporalio.client.WorkflowHistory.from_json(
+                    manifest["workflow_id"],
+                    (path.parent / manifest["history"]).read_text(),
+                )
+            except Exception as err:  # noqa: BLE001 - continue with valid histories
+                print(f"FAIL replay {path}: {err}", flush=True)
+                failures += 1
+                unreported.remove(path)
+                continue
+            if not has_replayable_workflow_task(history.events):
+                print(f"SKIP {path}: no completed workflow tasks", flush=True)
+                unreported.remove(path)
+                continue
+            yield path, history
+
+    async def history_iterator(
+        cases: Iterable[tuple[Path, temporalio.client.WorkflowHistory]],
+        pending: dict[tuple[str, str], deque[Path]],
+    ) -> AsyncIterator[temporalio.client.WorkflowHistory]:
+        for path, history in cases:
+            # Prefix/reset cases can share execution IDs. Keep their file
+            # identities in input order rather than overwriting a run-ID map.
+            pending[(history.workflow_id, history.run_id)].append(path)
+            yield history
+
+    for reference, cases in groups.items():
+        unreported = {path for path, _ in cases}
+        histories = read_histories(cases, unreported)
+        first = next(histories, None)
+        if first is None:
+            continue
+        try:
+            module, name = reference.split(":", 1)
             factory: Any = importlib.import_module(module)
             for part in name.split("."):
                 factory = getattr(factory, part)
@@ -48,23 +94,45 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
             if not isinstance(replayer, temporalio.worker.Replayer):
                 raise TypeError("Replay factory must return a Replayer")
         except Exception as err:  # noqa: BLE001 - factories can raise arbitrary errors
-            print(f"FAIL load {path}: {err}", flush=True)
-            failures += 1
+            for path, _ in chain((first,), histories):
+                print(f"FAIL load {path}: {err}", flush=True)
+                failures += 1
             continue
+
+        pending: dict[tuple[str, str], deque[Path]] = defaultdict(deque)
         try:
-            history = temporalio.client.WorkflowHistory.from_json(
-                manifest["workflow_id"],
-                (path.parent / manifest["history"]).read_text(),
-            )
-            if not has_replayable_workflow_task(history.events):
-                print(f"SKIP {path}: no completed workflow tasks", flush=True)
-                continue
-            await replayer.replay_workflow(history)
-        except Exception as err:  # noqa: BLE001 - continue validating the other cases
-            print(f"FAIL replay {path}: {err}", flush=True)
-            failures += 1
-        else:
-            print(f"PASS {path}", flush=True)
+            # One session amortizes worker and sandbox registration across all
+            # histories using this exact committed replay configuration.
+            async with replayer.workflow_replay_iterator(
+                history_iterator(chain((first,), histories), pending)
+            ) as results:
+                async for result in results:
+                    key = (result.history.workflow_id, result.history.run_id)
+                    paths = pending.get(key)
+                    if not paths:
+                        raise RuntimeError(
+                            f"Replay returned an unknown execution: {key}"
+                        )
+                    path = paths.popleft()
+                    if not paths:
+                        del pending[key]
+                    unreported.remove(path)
+                    if result.replay_failure:
+                        print(
+                            f"FAIL replay {path}: {result.replay_failure}", flush=True
+                        )
+                        failures += 1
+                    else:
+                        print(f"PASS {path}", flush=True)
+            if unreported:
+                raise RuntimeError("Replay stream ended before reporting every history")
+        except Exception as err:  # noqa: BLE001 - continue with other configurations
+            if not unreported:
+                print(f"FAIL session {reference}: {err}", flush=True)
+                failures += 1
+            for path in sorted(unreported):
+                print(f"FAIL replay {path}: replay stream aborted: {err}", flush=True)
+                failures += 1
     return int(failures > 0)
 
 

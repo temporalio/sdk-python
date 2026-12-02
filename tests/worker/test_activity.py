@@ -62,7 +62,7 @@ from tests.history import replay_factories as history
 default_max_concurrent_activities = 50
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_hello(
     client: Client,
     worker: ExternalWorker,
@@ -101,7 +101,7 @@ async def test_activity_without_decorator(
     assert "Activity say_hello missing attributes" in str(err.value)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_custom_name(
     client: Client,
     worker: ExternalWorker,
@@ -122,7 +122,7 @@ async def test_activity_custom_name(
     assert result.result == "Name: my custom activity name!"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_client_available_in_async_activities(
     client: Client,
     worker: ExternalWorker,
@@ -147,7 +147,7 @@ async def test_client_available_in_async_activities(
     assert captured_client is client
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_client_not_available_in_sync_activities(
     client: Client,
     worker: ExternalWorker,
@@ -177,7 +177,7 @@ async def test_client_not_available_in_sync_activities(
     assert saw_error
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_info(
     client: Client,
     worker: ExternalWorker,
@@ -234,7 +234,7 @@ async def test_activity_info(
     assert info.retry_policy == kitchen_sink_retry_policy()
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread(
     client: Client,
     worker: ExternalWorker,
@@ -266,7 +266,7 @@ def picklable_activity() -> str:
     return f"activity name: {activity.info().activity_type}"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process(
     client: Client,
     worker: ExternalWorker,
@@ -310,7 +310,7 @@ async def test_sync_activity_process_non_picklable(
     assert "must be picklable when using a process executor" in str(err.value)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_failure(
     client: Client,
     worker: ExternalWorker,
@@ -335,7 +335,7 @@ def picklable_activity_failure():
     raise RuntimeError("oh no!")
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_failure(
     client: Client,
     worker: ExternalWorker,
@@ -353,7 +353,7 @@ async def test_sync_activity_process_failure(
     assert str(assert_activity_application_error(err.value)) == "RuntimeError: oh no!"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_bad_params(
     client: Client,
     worker: ExternalWorker,
@@ -385,7 +385,7 @@ async def test_activity_kwonly_params():
     assert str(err.value).endswith("cannot have keyword-only arguments")
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_cancel_catch(
     client: Client,
     worker: ExternalWorker,
@@ -420,7 +420,7 @@ async def test_activity_cancel_catch(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_cancel_throw(
     client: Client,
     worker: ExternalWorker,
@@ -446,7 +446,7 @@ async def test_activity_cancel_throw(
     assert isinstance(err.value.cause.cause, CancelledError)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread_cancel_caught(
     client: Client,
     worker: ExternalWorker,
@@ -478,7 +478,7 @@ async def test_sync_activity_thread_cancel_caught(
     assert result.result == "Cancelled"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread_cancel_uncaught(
     client: Client,
     worker: ExternalWorker,
@@ -508,7 +508,7 @@ async def test_sync_activity_thread_cancel_uncaught(
     assert isinstance(err.value.cause.cause, CancelledError)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread_cancel_exception_disabled(
     client: Client,
     worker: ExternalWorker,
@@ -541,7 +541,7 @@ async def test_sync_activity_thread_cancel_exception_disabled(
     assert result.result == "Cancelled"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread_cancel_exception_shielded(
     client: Client,
     worker: ExternalWorker,
@@ -609,7 +609,7 @@ class CancelOnWorkerShutdownWorkflow:
 
 # This test used to fail because we were sending a cancelled error and the
 # server doesn't allow that
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread_cancel_on_worker_shutdown(client: Client):
     task_queue = f"tq-{uuid.uuid4()}"
 
@@ -656,7 +656,7 @@ def picklable_activity_wait_cancel() -> str:
     return "Cancelled"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_cancel(
     client: Client,
     worker: ExternalWorker,
@@ -684,7 +684,7 @@ def picklable_activity_raise_cancel() -> str:
     raise CancelledError("Cancelled")
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_cancel_uncaught(
     client: Client,
     worker: ExternalWorker,
@@ -706,7 +706,7 @@ async def test_sync_activity_process_cancel_uncaught(
     assert isinstance(err.value.cause.cause, CancelledError)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_does_not_exist(client: Client, worker: ExternalWorker):
     @activity.defn
     async def say_hello(name: str) -> str:
@@ -732,7 +732,7 @@ async def test_activity_does_not_exist(client: Client, worker: ExternalWorker):
     assert "is not registered" in str(assert_activity_application_error(err.value))
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_max_concurrent_activities(
     client: Client,
     worker: ExternalWorker,
@@ -779,7 +779,7 @@ class SomeClass2:
     bar: SomeClass1 | None = None
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_type_hints(
     client: Client,
     worker: ExternalWorker,
@@ -808,7 +808,7 @@ async def test_activity_type_hints(
     assert activity_param1 == SomeClass2(foo="str1", bar=SomeClass1(foo=123))  # type: ignore[reportUnboundVariable] # noqa
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_heartbeat_details(
     client: Client,
     worker: ExternalWorker,
@@ -843,7 +843,7 @@ class NotSerializableValue:
     pass
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_heartbeat_details_converter_fail(
     client: Client,
     worker: ExternalWorker,
@@ -870,7 +870,7 @@ async def test_activity_heartbeat_details_converter_fail(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_heartbeat_details_timeout(
     client: Client,
     worker: ExternalWorker,
@@ -929,7 +929,7 @@ class _GatedFirstHeartbeatCodec(PayloadCodec):
         return list(payloads)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_heartbeat_details_keep_order_with_slow_codec(
     client: Client,
     worker: ExternalWorker,
@@ -982,7 +982,7 @@ def picklable_heartbeat_details_activity() -> str:
     return ", ".join(some_list)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_thread_heartbeat_details(
     client: Client,
     worker: ExternalWorker,
@@ -1006,7 +1006,7 @@ async def test_sync_activity_thread_heartbeat_details(
     assert result.result == "attempt: 1, attempt: 2"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_heartbeat_details(
     client: Client,
     worker: ExternalWorker,
@@ -1034,7 +1034,7 @@ def picklable_activity_non_pickable_heartbeat_details() -> str:
     return "Should not get here"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_non_picklable_heartbeat_details(
     client: Client,
     worker: ExternalWorker,
@@ -1059,7 +1059,7 @@ async def test_sync_activity_process_non_picklable_heartbeat_details(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_error_non_retryable(
     client: Client,
     worker: ExternalWorker,
@@ -1085,7 +1085,7 @@ async def test_activity_error_non_retryable(
     assert list(app_err.details) == ["detail1", 123]
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_error_non_retryable_type(
     client: Client,
     worker: ExternalWorker,
@@ -1112,7 +1112,7 @@ async def test_activity_error_non_retryable_type(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_logging(
     client: Client,
     worker: ExternalWorker,
@@ -1143,7 +1143,7 @@ async def test_activity_logging(
     assert records[-1].__dict__["temporal_activity"]["activity_type"] == "say_hello"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_worker_shutdown(
     client: Client,
     worker: ExternalWorker,
@@ -1187,7 +1187,7 @@ async def test_activity_worker_shutdown(
     assert "Properly cancelled" == await handle.result()
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_worker_shutdown_graceful(
     client: Client, worker: ExternalWorker
 ):
@@ -1249,7 +1249,7 @@ class _BlockingEncodeCodec(PayloadCodec):
         return list(payloads)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_cancel_during_result_encode_still_completes(
     client: Client, worker: ExternalWorker, caplog: pytest.LogCaptureFixture
 ):
@@ -1317,7 +1317,7 @@ def picklable_wait_on_event() -> str:
     return "Worker graceful shutdown"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_worker_shutdown_graceful(
     client: Client,
     worker: ExternalWorker,
@@ -1377,7 +1377,7 @@ def kill_my_process() -> str:
     return "does not get here"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_process_executor_crash(
     client: Client,
     worker: ExternalWorker,
@@ -1457,7 +1457,7 @@ class AsyncActivityWrapper:
 
 
 @pytest.mark.parametrize("use_task_token", [True, False])
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_async_success(
     client: Client,
     worker: ExternalWorker,
@@ -1494,7 +1494,7 @@ async def test_activity_async_success(
 
 
 @pytest.mark.parametrize("use_task_token", [True, False])
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_async_heartbeat_and_fail(
     client: Client,
     worker: ExternalWorker,
@@ -1540,7 +1540,7 @@ async def test_activity_async_heartbeat_and_fail(
 
 
 @pytest.mark.parametrize("use_task_token", [True, False])
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_async_heartbeat_reset(
     client: Client,
     worker: ExternalWorker,
@@ -1582,7 +1582,7 @@ async def test_activity_async_heartbeat_reset(
 
 
 @pytest.mark.parametrize("use_task_token", [True, False])
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_async_cancel(
     client: Client,
     worker: ExternalWorker,
@@ -1630,7 +1630,7 @@ class ContextVarActivityInboundInterceptor(ActivityInboundInterceptor):
         return await super().execute_activity(input)
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_contextvars(
     client: Client,
     worker: ExternalWorker,
@@ -1701,7 +1701,7 @@ class PostReturnCancelActivityInbound(ActivityInboundInterceptor):
         return result
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_cancel_after_return_does_not_kill_thread_pool_worker(
     client: Client,
     worker: ExternalWorker,
@@ -1820,7 +1820,7 @@ class LocalActivityWithoutScheduleToCloseWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_local_without_schedule_to_close(client: Client):
     task_queue = f"tq-{uuid.uuid4()}"
     async with Worker(
@@ -1856,7 +1856,7 @@ def sync_dyn_activity(args: Sequence[RawValue]) -> DynActivityValue:
     )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_dynamic(
     client: Client,
     worker: ExternalWorker,
@@ -1879,7 +1879,7 @@ async def test_activity_dynamic(
     assert result.result == DynActivityValue("some-activity-name - val1 - val2")
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_dynamic_thread(
     client: Client,
     worker: ExternalWorker,
@@ -1902,7 +1902,7 @@ async def test_sync_activity_dynamic_thread(
         assert result.result == DynActivityValue("some-activity-name - val1 - val2")
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_sync_activity_dynamic_process(
     client: Client,
     worker: ExternalWorker,
@@ -2050,7 +2050,7 @@ class CustomLogHandler(logging.Handler):
         return None
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_failure_trace_identifier(
     client: Client,
     worker: ExternalWorker,
@@ -2076,7 +2076,7 @@ async def test_activity_failure_trace_identifier(
         assert handler._trace_identifiers == 1
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_heartbeat_context(
     client: Client,
     worker: ExternalWorker,
@@ -2112,7 +2112,7 @@ async def test_activity_heartbeat_context(
     assert result.result == "details: Some detail"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_reset_catch(
     client: Client,
     worker: ExternalWorker,
@@ -2185,7 +2185,7 @@ async def test_activity_reset_catch(
     assert result.result == "Got cancelled error, reset? True"
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_activity_reset_history(
     client: Client,
     worker: ExternalWorker,
@@ -2242,7 +2242,7 @@ class LocalActivityWithNoRemoteActivitiesWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.activity_workflows)
+@pytest.mark.export_history(replay_factory=history.default)
 async def test_local_activities_with_no_remote_activities_option(client: Client):
     task_queue = f"tq-{uuid.uuid4()}"
 
