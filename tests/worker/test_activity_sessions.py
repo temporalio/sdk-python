@@ -647,16 +647,6 @@ async def test_session_workflow_histories_replay(
         for event in scheduled
     )
 
-    # Replays with the session config it ran with
-    await Replayer(
-        workflows=[SessionReplayWorkflow], session_config=session_config
-    ).replay_workflow(history)
-    # Without session config, only workflows without session activities replay
-    result = await Replayer(workflows=[SessionReplayWorkflow]).replay_workflow(
-        history, raise_on_replay_failure=False
-    )
-    if session_activities:
-        assert result.replay_failure is not None
-        assert "session_worker_options is not enabled" in str(result.replay_failure)
-    else:
-        assert result.replay_failure is None
+    # The server enforces session placement, so session workflows replay on any
+    # worker
+    await Replayer(workflows=[SessionReplayWorkflow]).replay_workflow(history)

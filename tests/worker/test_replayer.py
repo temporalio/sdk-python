@@ -20,10 +20,8 @@ from temporalio.worker import (
     ExecuteWorkflowInput,
     Interceptor,
     Replayer,
-    SingleSessionAdmission,
     StartActivityInput,
     Worker,
-    WorkerSessionConfig,
     WorkflowInboundInterceptor,
     WorkflowInterceptorClassInput,
     WorkflowOutboundInterceptor,
@@ -691,19 +689,9 @@ class PlainActivityWorkflow:
         )
 
 
-REPLAY_SESSION_CONFIGS = {
-    "no_session": None,
-    "shared": WorkerSessionConfig(),
-    "single_session": WorkerSessionConfig(
-        admission=SingleSessionAdmission(stable_identity="replay-session")
-    ),
-}
-
-
 @pytest.mark.parametrize("session_activities", [False, True])
-@pytest.mark.parametrize("replay_config", list(REPLAY_SESSION_CONFIGS))
 async def test_replayer_session_workflows(
-    client: Client, session_activities: bool, replay_config: str
+    client: Client, session_activities: bool
 ) -> None:
     workflow_cls = (
         SessionActivityWorkflow if session_activities else PlainActivityWorkflow
@@ -722,19 +710,12 @@ async def test_replayer_session_workflows(
         await handle.result()
     history = await handle.fetch_history()
 
-    result = await Replayer(
-        workflows=[workflow_cls], session_config=REPLAY_SESSION_CONFIGS[replay_config]
-    ).replay_workflow(history, raise_on_replay_failure=False)
-    if session_activities and replay_config == "no_session":
-        # The workflow code requests a session, so replay needs a session worker
-        assert result.replay_failure is not None
-        assert "session_worker_options is not enabled" in str(result.replay_failure)
-    else:
-        assert result.replay_failure is None
+    # The server enforces session placement, so session workflows replay on any
+    # worker
+    await Replayer(workflows=[workflow_cls]).replay_workflow(history)
 
 
-@pytest.mark.parametrize("replay_config", list(REPLAY_SESSION_CONFIGS))
-async def test_replayer_recorded_session_history(replay_config: str) -> None:
+async def test_replayer_recorded_session_history() -> None:
     # Recorded from SessionActivityWorkflow on a session-capable server
     with Path(__file__).with_name("test_replayer_session_history.json").open() as f:
         history = WorkflowHistory.from_json("fake", f.read())
@@ -746,12 +727,6 @@ async def test_replayer_recorded_session_history(replay_config: str) -> None:
     assert len(scheduled) == 1
     assert scheduled[0].session_options.HasField("workflow_session")
 
-    result = await Replayer(
-        workflows=[SessionActivityWorkflow],
-        session_config=REPLAY_SESSION_CONFIGS[replay_config],
-    ).replay_workflow(history, raise_on_replay_failure=False)
-    if replay_config == "no_session":
-        assert result.replay_failure is not None
-        assert "session_worker_options is not enabled" in str(result.replay_failure)
-    else:
-        assert result.replay_failure is None
+    # The server enforces session placement, so session workflows replay on any
+    # worker
+    await Replayer(workflows=[SessionActivityWorkflow]).replay_workflow(history)
