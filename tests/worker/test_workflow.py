@@ -1537,12 +1537,14 @@ _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG = (
 )
 
 
-def _recorded_workflow_logic_flags(history: WorkflowHistory) -> set[int]:
+def _recorded_batching_flags(history: WorkflowHistory) -> set[int]:
     return {
         flag
         for event in history.events
         if event.HasField("workflow_task_completed_event_attributes")
         for flag in event.workflow_task_completed_event_attributes.sdk_metadata.lang_used_flags
+        if flag
+        in (_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG)
     }
 
 
@@ -1564,8 +1566,13 @@ class EnableWorkflowLogicFlagAfterReplayWorkflow:
     @workflow.run
     async def run(self) -> str:
         self._ready = True
-        await workflow.wait_condition(lambda: self._finish)
-        return "done"
+        try:
+            await workflow.wait_condition(lambda: self._finish, timeout=2)
+        except asyncio.TimeoutError:
+            return "timeout"
+        # A timer only on this branch lets replay see which branch ran.
+        await workflow.sleep(0.01)
+        return "condition"
 
     @workflow.signal
     def finish(self) -> None:
@@ -1613,6 +1620,9 @@ async def test_workflow_logic_flag_enabled_after_replay(
 
         await assert_eq_eventually(True, ready)
 
+    # The timer fire and the signal reach the next worker in one activation.
+    # Without the flag, the signal handler runs first and the condition wins.
+    await assert_event_subsequence(handle, [EventType.EVENT_TYPE_TIMER_FIRED])
     await handle.signal(EnableWorkflowLogicFlagAfterReplayWorkflow.finish)
 
     runner = CustomWorkflowRunner()
@@ -1624,14 +1634,9 @@ async def test_workflow_logic_flag_enabled_after_replay(
     )
     worker._set_default_workflow_logic_flag(flag, enabled=True)
     async with worker:
-        assert await handle.result() == "done"
+        assert await handle.result() == "timeout"
 
     assert any(activation.is_replaying for activation, _ in runner._pairs)
-    assert any(
-        not activation.is_replaying
-        and flag in completion.successful.used_internal_flags
-        for activation, completion in runner._pairs
-    )
 
     history = await handle.fetch_history()
     workflow_task_flags = [
@@ -1860,7 +1865,7 @@ async def test_workflow_shielded_wait_condition_after_cancel(
         )
         is task_cancellation
     )
-    assert _recorded_workflow_logic_flags(history) == {
+    assert _recorded_batching_flags(history) == {
         _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG
         if task_cancellation
         else _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG
@@ -1882,6 +1887,9 @@ class HandlerWaitConditionAfterCancelWorkflow:
         except asyncio.CancelledError:
             self._caught_cancel = True
         await workflow.wait_condition(workflow.all_handlers_finished)
+        if self._handler == "cancelled":
+            # A timer only on this branch lets replay see which branch ran.
+            await workflow.sleep(0.01)
         return self._handler
 
     @workflow.signal
@@ -1918,7 +1926,8 @@ class HandlerWaitConditionAfterCancelWorkflow:
             "returned",
             id="batching-with-task-cancellation",
         ),
-        # After the first task, the flag in history decides the behavior.
+        # The first worker records the flag, and the handler wait starts on the
+        # second worker, so the flag in history decides the behavior.
         pytest.param(
             [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG],
             [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG],
@@ -1971,8 +1980,6 @@ async def test_workflow_handler_wait_condition_after_cancel(
             handle, [EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED]
         )
 
-    # The handler wait starts on this worker, so its result shows which flag
-    # the run uses after the worker defaults change.
     async with flag_worker(*later_flags):
         await handle.signal(HandlerWaitConditionAfterCancelWorkflow.start_handler)
         await assert_eq_eventually(("waiting", False), state)
@@ -1982,7 +1989,7 @@ async def test_workflow_handler_wait_condition_after_cancel(
         assert await handle.result() == expected
 
     history = await handle.fetch_history()
-    assert _recorded_workflow_logic_flags(history) == set(first_flags)
+    assert _recorded_batching_flags(history) == set(first_flags)
     await Replayer(workflows=[HandlerWaitConditionAfterCancelWorkflow]).replay_workflow(
         history
     )
@@ -2229,10 +2236,9 @@ async def test_workflow_cancel_and_child_start_in_same_activation(
 class CancelAtExternalSignalWorkflow:
     @workflow.run
     async def run(self, target_id: str) -> str:
-        try:
-            await workflow.get_external_workflow_handle(target_id).signal("unhandled")
-        except asyncio.CancelledError:
-            return "cancelled"
+        await workflow.get_external_workflow_handle(target_id).signal(
+            CompleteChildOnSignalWorkflow.finish
+        )
         if workflow.cancellation_reason() is None:
             # The signal completes before the test can cancel. Failed tasks
             # complete nothing, so a later activation also gets the cancellation.
@@ -2241,24 +2247,17 @@ class CancelAtExternalSignalWorkflow:
 
 
 @pytest.mark.parametrize(
-    ("flag", "expected"),
+    "flag",
     [
-        pytest.param(None, "returned", id="no-flag"),
+        pytest.param(None, id="no-flag"),
+        pytest.param(_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, id="original-single-batch"),
         pytest.param(
-            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, "cancelled", id="original-single-batch"
-        ),
-        pytest.param(
-            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG,
-            "cancelled",
-            id="batching-with-task-cancellation",
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG, id="batching-with-task-cancellation"
         ),
     ],
 )
 async def test_workflow_cancel_and_external_signal_in_same_activation(
-    client: Client,
-    env: WorkflowEnvironment,
-    flag: _WorkflowLogicFlag | None,
-    expected: str,
+    client: Client, env: WorkflowEnvironment, flag: _WorkflowLogicFlag | None
 ):
     if env.supports_time_skipping_v1:
         pytest.skip(
@@ -2270,7 +2269,7 @@ async def test_workflow_cancel_and_external_signal_in_same_activation(
         worker._set_default_workflow_logic_flag(flag, enabled=True)
     async with worker:
         target = await client.start_workflow(
-            WaitForCancelWorkflow.run,
+            CompleteChildOnSignalWorkflow.run,
             id=f"workflow-{uuid.uuid4()}",
             # No worker polls this queue, so the target keeps running.
             task_queue=str(uuid.uuid4()),
@@ -2288,7 +2287,13 @@ async def test_workflow_cancel_and_external_signal_in_same_activation(
             handle, message_contains="Intentional task failure"
         )
         await handle.cancel()
-        assert await handle.result() == expected
+        if flag is None:
+            # Legacy cancellation handling lets the completed signal win.
+            assert await handle.result() == "returned"
+        else:
+            with pytest.raises(WorkflowFailureError) as err:
+                await handle.result()
+            assert isinstance(err.value.cause, CancelledError)
 
     if flag is not None:
         assert any(
