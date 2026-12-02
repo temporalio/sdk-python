@@ -2266,6 +2266,11 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         def apply_child_cancel_error(
             err: asyncio.CancelledError,
         ) -> None:
+            if self._preserve_task_cancellation and handle._result_fut.done():
+                # Core fails the task on a cancel for a terminated child, and a
+                # child with a result needs no cancel. Without flag 4, keep the
+                # old commands.
+                return
             cancel_command = self._add_command()
             # Send a cancel request to the child, forwarding the msg passed to
             # Task.cancel(msg) (if any) as the cancellation reason.
@@ -2442,15 +2447,16 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 return await _shield_await(fut)
             except asyncio.CancelledError as err:
                 if fut.done():
+                    if (
+                        self._preserve_task_cancellation
+                        and reraise_on_workflow_cancellation
+                    ):
+                        # A start that raises gives the caller no handle, so
+                        # the caller cannot cancel the operation itself.
+                        apply_cancel(err)
                     # Retrying the shield after both futures become ready would
                     # return the result and erase the task cancellation.
-                    if self._preserve_task_cancellation:
-                        if reraise_on_workflow_cancellation:
-                            # A start that raises gives the caller no handle,
-                            # so the caller cannot cancel the operation itself.
-                            apply_cancel(err)
-                        raise
-                    if self._legacy_single_batch:
+                    if self._legacy_single_batch or self._preserve_task_cancellation:
                         raise
                     if completed_cancellation_flag is not None and (
                         not self._is_replaying
