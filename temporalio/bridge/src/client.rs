@@ -18,8 +18,11 @@ use tokio_rustls::rustls::client::danger::{
 use tokio_rustls::rustls::client::WebPkiServerVerifier;
 use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
-use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use tokio_rustls::rustls::{self, DigitallySignedStruct, RootCertStore, SignatureScheme};
+use tokio_rustls::rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use tokio_rustls::rustls::sign::CertifiedKey;
+use tokio_rustls::rustls::{
+    self, DigitallySignedStruct, InconsistentKeys, RootCertStore, SignatureScheme,
+};
 use tracing::warn;
 use url::Url;
 
@@ -58,7 +61,7 @@ struct ClientTlsConfig {
     domain: Option<String>,
     client_cert: Option<Vec<u8>>,
     client_private_key: Option<Vec<u8>>,
-    verification_server_name: Option<String>,
+    verification_server_names: Option<Vec<String>>,
 }
 
 #[derive(FromPyObject)]
@@ -110,13 +113,14 @@ pub fn connect_client<'a>(
     runtime_ref: &runtime::RuntimeRef,
     config: ClientConfig,
 ) -> PyResult<Bound<'a, PyAny>> {
+    runtime_ref.runtime.assert_same_process("create client")?;
     let metrics_meter = runtime_ref
         .runtime
         .core
+        .read()?
         .telemetry()
         .get_temporal_metric_meter();
     let opts = config.into_connection_options(metrics_meter)?;
-    runtime_ref.runtime.assert_same_process("create client")?;
     let runtime = runtime_ref.runtime.clone();
     runtime_ref.runtime.future_into_py(py, async move {
         Ok(ClientRef {
@@ -316,9 +320,9 @@ impl TryFrom<ClientTlsConfig> for temporalio_client::TlsOptions {
 
     fn try_from(conf: ClientTlsConfig) -> PyResult<Self> {
         let mut server_root_ca_cert = conf.server_root_ca_cert;
-        let server_cert_verifier = match conf.verification_server_name {
+        let server_cert_verifier = match conf.verification_server_names {
             None => None,
-            Some(name) => {
+            Some(names) => {
                 // The CA bundle is consumed by the verifier's own root store; a
                 // custom verifier cannot be combined with roots on the connection.
                 let ca_cert = server_root_ca_cert.take().ok_or_else(|| {
@@ -326,7 +330,7 @@ impl TryFrom<ClientTlsConfig> for temporalio_client::TlsOptions {
                         "Must have server root CA cert when verification server name is set",
                     )
                 })?;
-                Some(fixed_server_name_verifier(&name, &ca_cert)?)
+                Some(fixed_server_name_verifier(&names, &ca_cert)?)
             }
         };
         let client_tls_options = match (conf.client_cert, conf.client_private_key) {
@@ -353,11 +357,11 @@ impl TryFrom<ClientTlsConfig> for temporalio_client::TlsOptions {
 }
 
 /// Builds a standard WebPKI verifier over the given root CA bundle that
-/// checks the certificate against `verification_server_name` rather than the
-/// connection's server name, leaving SNI/`:authority` to follow the
+/// checks the certificate against the verification server names rather than
+/// the connection's server name, leaving SNI/`:authority` to follow the
 /// connected host (or `domain` when set).
 fn fixed_server_name_verifier(
-    verification_server_name: &str,
+    verification_server_names: &[String],
     ca_cert_pem: &[u8],
 ) -> PyResult<Arc<dyn ServerCertVerifier>> {
     let certs = CertificateDer::pem_slice_iter(ca_cert_pem)
@@ -367,15 +371,41 @@ fn fixed_server_name_verifier(
         })?;
     // Root loading and provider selection mirror tonic's default (no custom
     // verifier) client path: unparsable certificates in the bundle are
-    // skipped, and the provider is the process default if one is installed,
-    // else the build's compiled-in provider. Under a `fips` build lib.rs
-    // installs aws-lc-rs (FIPS) as the process default, so `get_default()`
-    // returns it and this fallback is not taken; the fallback is still made
-    // `cfg`-conditional because the `ring` module is absent in a FIPS build
-    // (`tokio-rustls/ring` off) and would otherwise fail to compile.
+    // skipped, and the provider is chosen as described on crypto_provider.
     let mut roots = RootCertStore::empty();
     roots.add_parsable_certificates(certs);
-    let provider = CryptoProvider::get_default().cloned().unwrap_or_else(|| {
+    let inner = WebPkiServerVerifier::builder_with_provider(roots.into(), crypto_provider())
+        .build()
+        .map_err(|err| {
+            PyValueError::new_err(format!("Failed building certificate verifier: {err}"))
+        })?;
+    if verification_server_names.is_empty() {
+        return Err(PyValueError::new_err(
+            "Verification server names must not be empty",
+        ));
+    }
+    let server_names = verification_server_names
+        .iter()
+        .map(|name| {
+            ServerName::try_from(name.to_owned()).map_err(|err| {
+                PyValueError::new_err(format!("Invalid verification server name: {err}"))
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(Arc::new(FixedServerNameVerifier {
+        inner,
+        server_names,
+    }))
+}
+
+/// The process default rustls provider if one is installed, else the build's
+/// compiled-in provider. Under a `fips` build lib.rs installs aws-lc-rs (FIPS)
+/// as the process default, so `get_default()` returns it and this fallback is
+/// not taken; the fallback is still made `cfg`-conditional because the `ring`
+/// module is absent in a FIPS build (`tokio-rustls/ring` off) and would
+/// otherwise fail to compile.
+fn crypto_provider() -> Arc<CryptoProvider> {
+    CryptoProvider::get_default().cloned().unwrap_or_else(|| {
         #[cfg(feature = "fips")]
         {
             Arc::new(rustls::crypto::aws_lc_rs::default_provider())
@@ -384,23 +414,36 @@ fn fixed_server_name_verifier(
         {
             Arc::new(rustls::crypto::ring::default_provider())
         }
-    });
-    let inner = WebPkiServerVerifier::builder_with_provider(roots.into(), provider)
-        .build()
-        .map_err(|err| {
-            PyValueError::new_err(format!("Failed building certificate verifier: {err}"))
-        })?;
-    let server_name = ServerName::try_from(verification_server_name.to_owned())
-        .map_err(|err| PyValueError::new_err(format!("Invalid verification server name: {err}")))?;
-    Ok(Arc::new(FixedServerNameVerifier { inner, server_name }))
+    })
+}
+
+/// Returns whether a PEM private key matches the first certificate in a PEM
+/// cert chain, checked with rustls's `CertifiedKey::from_der`, which it also
+/// uses to load a client cert and key for a connection. Raises ValueError if
+/// the cert or key can't be loaded. The underlying errors aren't included,
+/// since parse errors can quote parts of the key.
+#[pyfunction]
+pub fn tls_client_key_matches_cert(cert_pem: &[u8], key_pem: &[u8]) -> PyResult<bool> {
+    let cert = CertificateDer::pem_slice_iter(cert_pem)
+        .next()
+        .and_then(Result::ok)
+        .ok_or_else(|| PyValueError::new_err("invalid cert PEM"))?;
+    let key = PrivateKeyDer::from_pem_slice(key_pem)
+        .map_err(|_| PyValueError::new_err("invalid key PEM"))?;
+    match CertifiedKey::from_der(vec![cert], key, &crypto_provider()) {
+        Ok(_) => Ok(true),
+        Err(rustls::Error::InconsistentKeys(InconsistentKeys::KeyMismatch)) => Ok(false),
+        Err(_) => Err(PyValueError::new_err("unsupported or invalid cert or key")),
+    }
 }
 
 /// Delegates to the standard WebPKI verifier, but verifies the certificate
-/// against a fixed server name instead of the connection's server name.
+/// against fixed server names instead of the connection's server name. The
+/// certificate is accepted if it is valid for any one of the names.
 #[derive(Debug)]
 struct FixedServerNameVerifier {
     inner: Arc<WebPkiServerVerifier>,
-    server_name: ServerName<'static>,
+    server_names: Vec<ServerName<'static>>,
 }
 
 impl ServerCertVerifier for FixedServerNameVerifier {
@@ -412,13 +455,24 @@ impl ServerCertVerifier for FixedServerNameVerifier {
         ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        self.inner.verify_server_cert(
-            end_entity,
-            intermediates,
-            &self.server_name,
-            ocsp_response,
-            now,
-        )
+        let mut first_err = None;
+        for server_name in &self.server_names {
+            match self.inner.verify_server_cert(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                now,
+            ) {
+                Ok(verified) => return Ok(verified),
+                Err(err) => {
+                    first_err.get_or_insert(err);
+                }
+            }
+        }
+        Err(first_err.unwrap_or_else(|| {
+            rustls::Error::General("no verification server names configured".to_owned())
+        }))
     }
 
     fn verify_tls12_signature(

@@ -19,7 +19,6 @@ from google.protobuf.internal.containers import MessageMap
 import temporalio.api.common.v1
 import temporalio.api.history.v1
 import temporalio.api.sdk.v1
-import temporalio.common
 import temporalio.converter
 from temporalio.converter import (
     DataConverter,
@@ -34,13 +33,15 @@ async def _apply_headers(  # pyright: ignore[reportUnusedFunction]
 ) -> None:
     if source is None:
         return
-    if encode_headers:
-        for key, payload in source.items():
-            dest[key].CopyFrom(
-                await data_converter._transform_outbound_payload(payload)
+    for key, payload in source.items():
+        if encode_headers:
+            [payload] = await data_converter._encode_payload_sequence([payload])
+        if data_converter.external_storage:
+            payload = await data_converter.external_storage._store_payload(payload)
+            [payload] = await data_converter._encode_reference_payload_sequence(
+                [payload]
             )
-    else:
-        temporalio.common._apply_headers(source, dest)
+        dest[key].CopyFrom(payload)
 
 
 def _history_from_json(  # pyright: ignore[reportUnusedFunction]

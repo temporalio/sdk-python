@@ -10,7 +10,7 @@ import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 from typing import (
     Any,
@@ -1444,8 +1444,182 @@ def _type_hints_from_func(  # type:ignore[reportUnusedFunction]
     return args, ret
 
 
+@dataclass(frozen=True)
+class FastForwardConfig:
+    """One-shot fast-forward within a :py:class:`TimeSkippingConfig`.
+
+    .. warning::
+       This API is experimental and unstable.
+    """
+
+    id: str
+    """Identifies this fast-forward. A workflow's is matched by
+    ``PollWorkflowExecutionTimeSkipping``; a schedule has no polling RPC, so its
+    ID is matched against ``TimeSkippingInfo.fast_forward_info.id``."""
+
+    duration: timedelta
+    """Advance the execution's virtual time by this amount. The fast-forward
+    is one-shot: time skipping auto-disables once this duration has been
+    completed."""
+
+    def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
+        proto = temporalio.api.common.v1.FastForwardConfig(id=self.id)
+        proto.duration.FromTimedelta(self.duration)
+        return proto
+
+
+@dataclass(frozen=True)
+class TimeSkippingConfig:
+    """Time skipping configuration for a workflow or a schedule.
+
+    .. warning::
+       This API is experimental and unstable.
+    """
+
+    enabled: bool = True
+    """Whether time skipping is enabled."""
+
+    fast_forward_config: FastForwardConfig | None = None
+    """One-shot fast-forward. For a workflow, `None` means skip unbounded until
+    completion (when :py:attr:`enabled` is true) or no skipping at all (when it
+    is false). A schedule has no end to skip to, so the server requires one
+    whenever a schedule enables skipping."""
+
+    disable_propagation: bool = False
+    """If true, executions started by this one — a parent's child workflows, or
+    a schedule's actions — do not inherit the :py:attr:`enabled` flag. Virtual
+    start time inherits regardless."""
+
+    max_session_skip_count: int = 0
+    """Max skips permitted within one time-skipping session (from when
+    skipping is enabled until it is disabled). Once reached, the server
+    auto-disables time skipping. Use ``0`` for server default."""
+
+    def __post_init__(self) -> None:
+        """Validates that a fast-forward isn't configured with skipping off."""
+        if not self.enabled and self.fast_forward_config is not None:
+            raise ValueError("fast_forward_config cannot be set when enabled is False")
+
+    def _to_proto(self) -> temporalio.api.common.v1.TimeSkippingConfig:
+        proto = temporalio.api.common.v1.TimeSkippingConfig(
+            enabled=self.enabled,
+            disable_propagation=self.disable_propagation,
+            max_session_skip_count=self.max_session_skip_count,
+        )
+        if self.fast_forward_config is not None:
+            proto.fast_forward_config.CopyFrom(self.fast_forward_config._to_proto())
+        return proto
+
+    @staticmethod
+    def _from_proto(
+        proto: temporalio.api.common.v1.TimeSkippingConfig,
+    ) -> TimeSkippingConfig:
+        # Built without __init__ on purpose. An effective config read back from
+        # the server reports the state it is in, not a state a caller may ask
+        # for: once a fast-forward completes the server turns `enabled` off and
+        # leaves the fast-forward in place, which __post_init__ rejects.
+        config = TimeSkippingConfig.__new__(TimeSkippingConfig)
+        object.__setattr__(config, "enabled", proto.enabled)
+        object.__setattr__(
+            config,
+            "fast_forward_config",
+            FastForwardConfig(
+                id=proto.fast_forward_config.id,
+                duration=proto.fast_forward_config.duration.ToTimedelta(),
+            )
+            if proto.HasField("fast_forward_config")
+            else None,
+        )
+        object.__setattr__(config, "disable_propagation", proto.disable_propagation)
+        object.__setattr__(
+            config, "max_session_skip_count", proto.max_session_skip_count
+        )
+        return config
+
+
+@dataclass(frozen=True)
+class TimeSkippingFastForwardInfo:
+    """The server's view of one fast-forward.
+
+    .. warning::
+       This API is experimental and unstable.
+    """
+
+    id: str
+    """The fast-forward's client-supplied identifier."""
+
+    duration: timedelta
+    """The client-supplied amount of virtual time to advance by."""
+
+    target_time: datetime
+    """The virtual time at which the fast-forward completes."""
+
+    has_completed: bool
+    """Whether :py:attr:`target_time` has been reached."""
+
+    @staticmethod
+    def _from_proto(
+        proto: temporalio.api.common.v1.TimeSkippingFastForwardInfo,
+    ) -> TimeSkippingFastForwardInfo:
+        return TimeSkippingFastForwardInfo(
+            id=proto.fast_forward_id,
+            duration=proto.fast_forward_duration.ToTimedelta(),
+            target_time=proto.target_time.ToDatetime().replace(tzinfo=timezone.utc),
+            has_completed=proto.has_completed,
+        )
+
+
+@dataclass(frozen=True)
+class TimeSkippingInfo:
+    """The server's view of time skipping on a workflow or a schedule.
+
+    .. warning::
+       This API is experimental and unstable.
+    """
+
+    current_time: datetime
+    """Current virtual time. An execution that has not skipped any time yet
+    reports wall-clock time here."""
+
+    effective_config: TimeSkippingConfig | None
+    """The configuration actually in force, which can differ from the one last
+    set."""
+
+    fast_forward_info: TimeSkippingFastForwardInfo | None
+    """The current fast-forward, if any. The server leaves it in place after
+    completion; use :py:attr:`TimeSkippingFastForwardInfo.has_completed`
+    to check for completion."""
+
+    current_session_skip_count: int
+    """Skips accumulated in the current session, bounded by
+    :py:attr:`TimeSkippingConfig.max_session_skip_count`. Resets whenever that
+    limit changes."""
+
+    @staticmethod
+    def _from_proto(
+        proto: temporalio.api.common.v1.TimeSkippingInfo,
+    ) -> TimeSkippingInfo:
+        return TimeSkippingInfo(
+            current_time=proto.current_time.ToDatetime().replace(tzinfo=timezone.utc),
+            effective_config=TimeSkippingConfig._from_proto(proto.effective_config)
+            if proto.HasField("effective_config")
+            else None,
+            fast_forward_info=TimeSkippingFastForwardInfo._from_proto(
+                proto.fast_forward_info
+            )
+            if proto.HasField("fast_forward_info")
+            else None,
+            current_session_skip_count=proto.current_session_skip_count,
+        )
+
+
 class HeaderCodecBehavior(IntEnum):
-    """Different ways to handle header encoding"""
+    """Different ways to handle header encoding.
+
+    This only controls the payload codec applied to header values. External
+    storage always applies to headers, and the reference that replaces a stored
+    header is encoded and decoded like any other reference.
+    """
 
     NO_CODEC = 1
     """Don't encode or decode any headers automatically"""

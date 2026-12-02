@@ -14,7 +14,6 @@ import temporalio.converter
 
 from . import notifications
 from ._operation_context import (
-    TemporalStartOperationContext,
     WorkflowRunOperationContext,
 )
 from ._temporal_client import TemporalNexusClient, TemporalOperationResult
@@ -257,13 +256,15 @@ def create_completion_callback(
     operation: Callable[
         [
             Any,
-            TemporalStartOperationContext,
             TemporalNexusClient,
             notifications.OnCompleteRequest[
                 temporalio.common.RawValue, HandlerSourceContextT
             ],
         ],
-        Awaitable[TemporalOperationResult[notifications.OnCompleteResponse]],
+        Awaitable[
+            notifications.OnCompleteResponse
+            | TemporalOperationResult[notifications.OnCompleteResponse]
+        ],
     ],
     task_queue: str,
     source_context: HandlerSourceContextT,
@@ -276,11 +277,13 @@ def create_completion_callback(
     operation: Callable[
         [
             Any,
-            TemporalStartOperationContext,
             TemporalNexusClient,
             notifications.OnCompleteRequest[HandlerOutputT, HandlerSourceContextT],
         ],
-        Awaitable[TemporalOperationResult[notifications.OnCompleteResponse]],
+        Awaitable[
+            notifications.OnCompleteResponse
+            | TemporalOperationResult[notifications.OnCompleteResponse]
+        ],
     ],
     task_queue: str,
     source_context: HandlerSourceContextT,
