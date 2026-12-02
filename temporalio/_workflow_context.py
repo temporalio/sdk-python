@@ -38,6 +38,10 @@ class _WorkflowLogicFlag(IntEnum):
     # cancellation, send a cancel request to it. Flag 2 sends none.
     # Added on 2026-11-30.
     # Not enabled by default.
+    # TODO: When a release enables this flag by default, name in its changelog
+    # the minimum SDK version that can replay histories with this flag. An older
+    # SDK can replay them with different results and no nondeterminism error.
+    # Then remove this reminder.
     APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS = 4
 
 
