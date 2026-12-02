@@ -510,15 +510,21 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._is_replaying = act.is_replaying
         self._current_thread_id = threading.get_ident()
         self._current_internal_flags = act.available_internal_flags
-        self._single_batch_flag = self._workflow_logic_flag_enabled(
-            _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
-        )
         # Histories that use the original single-batch flag must keep its
         # workflow-wide cancellation check, so do not check the newer flag.
         self._apply_jobs_first_flag = (
-            not self._single_batch_flag
+            _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
+            not in self._current_internal_flags
             and self._workflow_logic_flag_enabled(
                 _WorkflowLogicFlag.APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS
+            )
+        )
+        # Check the original flag last, so a run that uses the newer flag never
+        # records it.
+        self._single_batch_flag = (
+            not self._apply_jobs_first_flag
+            and self._workflow_logic_flag_enabled(
+                _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
             )
         )
         # Both flags apply all jobs before running tasks. They differ only in

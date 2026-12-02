@@ -1808,25 +1808,30 @@ class ShieldedWaitConditionWorkflow:
 
 @pytest.mark.parametrize("timeout", [False, True])
 @pytest.mark.parametrize(
-    ("original_single_batch", "cleanup_completes"),
+    ("flags", "cleanup_completes"),
     [
-        pytest.param(False, True, id="task-cancellation"),
-        pytest.param(True, False, id="original-behavior-preserved"),
+        pytest.param(
+            [_APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG], True, id="task-cancellation"
+        ),
+        pytest.param(
+            [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG], False, id="original-single-batch"
+        ),
+        pytest.param(
+            [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG],
+            True,
+            id="both-flags",
+        ),
     ],
 )
 async def test_workflow_shielded_wait_condition_after_cancel(
     client: Client,
     timeout: bool,
-    original_single_batch: bool,
+    flags: list[_WorkflowLogicFlag],
     cleanup_completes: bool,
 ) -> None:
     worker = new_worker(client, ShieldedWaitConditionWorkflow)
-    worker._set_default_workflow_logic_flag(
-        _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, enabled=original_single_batch
-    )
-    worker._set_default_workflow_logic_flag(
-        _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG, enabled=True
-    )
+    for flag in flags:
+        worker._set_default_workflow_logic_flag(flag, enabled=True)
     async with worker:
         handle = await client.start_workflow(
             ShieldedWaitConditionWorkflow.run,
@@ -1863,6 +1868,123 @@ async def test_workflow_shielded_wait_condition_after_cancel(
         is cleanup_completes
     )
     await Replayer(workflows=[ShieldedWaitConditionWorkflow]).replay_workflow(history)
+
+
+@workflow.defn
+class HandlerWaitConditionAfterCancelWorkflow:
+    def __init__(self) -> None:
+        self._release = False
+        self._handler = "not-started"
+        self._caught_cancel = False
+
+    @workflow.run
+    async def run(self) -> str:
+        try:
+            await workflow.wait_condition(lambda: False)
+        except asyncio.CancelledError:
+            self._caught_cancel = True
+        await workflow.wait_condition(workflow.all_handlers_finished)
+        return f"handler-{self._handler}"
+
+    @workflow.signal
+    async def start_handler(self) -> None:
+        self._handler = "waiting"
+        try:
+            await workflow.wait_condition(lambda: self._release)
+        except asyncio.CancelledError:
+            self._handler = "CancelledError"
+            return
+        self._handler = "returned"
+
+    @workflow.signal
+    def release(self) -> None:
+        self._release = True
+
+    @workflow.query
+    def state(self) -> tuple[str, bool]:
+        return self._handler, self._caught_cancel
+
+
+@pytest.mark.parametrize(
+    ("first_flag", "later_flags", "expected"),
+    [
+        pytest.param(
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG,
+            [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG],
+            "handler-returned",
+            id="task-cancellation-then-original",
+        ),
+        pytest.param(
+            _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG,
+            [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG],
+            "handler-returned",
+            id="task-cancellation-then-both",
+        ),
+        pytest.param(
+            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG,
+            [_APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG],
+            "handler-CancelledError",
+            id="original-then-task-cancellation",
+        ),
+        pytest.param(
+            _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG,
+            [_SINGLE_BATCH_WORKFLOW_LOGIC_FLAG, _APPLY_JOBS_FIRST_WORKFLOW_LOGIC_FLAG],
+            "handler-CancelledError",
+            id="original-then-both",
+        ),
+    ],
+)
+async def test_workflow_logic_flag_kept_after_worker_flags_change(
+    client: Client,
+    first_flag: _WorkflowLogicFlag,
+    later_flags: list[_WorkflowLogicFlag],
+    expected: str,
+) -> None:
+    task_queue = str(uuid.uuid4())
+    handle = await client.start_workflow(
+        HandlerWaitConditionAfterCancelWorkflow.run,
+        id=f"workflow-{uuid.uuid4()}",
+        task_queue=task_queue,
+    )
+    await handle.signal(HandlerWaitConditionAfterCancelWorkflow.start_handler)
+
+    async def state() -> tuple[str, bool]:
+        return await handle.query(HandlerWaitConditionAfterCancelWorkflow.state)
+
+    def flag_worker(flags: list[_WorkflowLogicFlag]) -> Worker:
+        worker = new_worker(
+            client,
+            HandlerWaitConditionAfterCancelWorkflow,
+            task_queue=task_queue,
+            # The Java test server does not reliably reschedule an abandoned
+            # sticky task after its timeout, so keep events sent after this
+            # worker stops on the normal queue.
+            max_cached_workflows=0,
+        )
+        for flag in flags:
+            worker._set_default_workflow_logic_flag(flag, enabled=True)
+        return worker
+
+    async with flag_worker([first_flag]):
+        await assert_eq_eventually(("waiting", False), state)
+
+    async with flag_worker(later_flags):
+        await handle.cancel()
+        await assert_eq_eventually(("waiting", True), state)
+        await handle.signal(HandlerWaitConditionAfterCancelWorkflow.release)
+        assert await handle.result() == expected
+
+    # The flag that the first task recorded decides the behavior of the run.
+    history = await handle.fetch_history()
+    assert {
+        flag
+        for event in history.events
+        if event.HasField("workflow_task_completed_event_attributes")
+        for flag in event.workflow_task_completed_event_attributes.sdk_metadata.lang_used_flags
+    } == {first_flag}
+    await Replayer(workflows=[HandlerWaitConditionAfterCancelWorkflow]).replay_workflow(
+        history
+    )
 
 
 @workflow.defn
