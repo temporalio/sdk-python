@@ -344,7 +344,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
         if input.versioning_override is not None:
             req.versioning_override.CopyFrom(input.versioning_override._to_proto())
         if input.time_skipping_config is not None:
-            req.time_skipping_config.CopyFrom(input.time_skipping_config)
+            req.time_skipping_config.CopyFrom(input.time_skipping_config._to_proto())
 
     async def cancel_workflow(self, input: CancelWorkflowInput) -> None:
         await self._client.workflow_service.request_cancel_workflow_execution(
@@ -1340,7 +1340,11 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
             )
 
         initial_patch: temporalio.api.schedule.v1.SchedulePatch | None = None
-        if input.trigger_immediately or input.backfill:
+        if (
+            input.trigger_immediately
+            or input.backfill
+            or input.time_skipping_config is not None
+        ):
             initial_patch = temporalio.api.schedule.v1.SchedulePatch(
                 trigger_immediately=temporalio.api.schedule.v1.TriggerImmediatelyRequest(
                     overlap_policy=temporalio.api.enums.v1.ScheduleOverlapPolicy.ValueType(
@@ -1351,6 +1355,9 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 else None,
                 backfill_request=[b._to_proto() for b in input.backfill]
                 if input.backfill
+                else None,
+                time_skipping_config=input.time_skipping_config._to_proto()
+                if input.time_skipping_config is not None
                 else None,
             )
         try:
