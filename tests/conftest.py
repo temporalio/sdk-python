@@ -23,6 +23,8 @@ from tests.helpers.worker import ExternalPythonWorker, ExternalWorker
 
 from . import DEV_SERVER_DOWNLOAD_VERSION
 
+pytest_plugins = ["tests.history.plugin"]
+
 # If there is an integration test environment variable set, we must remove the
 # first path from the sys.path so we can import the wheel instead
 if os.getenv("TEMPORAL_INTEGRATION_TEST"):
