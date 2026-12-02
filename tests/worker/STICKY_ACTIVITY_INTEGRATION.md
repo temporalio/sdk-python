@@ -6,10 +6,12 @@ required. They use the usual `new_worker` helper and default sandboxed workflow 
 
 ## Prerequisites and command
 
-Run an isolated development server built from the `shivam/agentcore-single-session`
-branch of [temporalio/temporal](https://github.com/temporalio/temporal), with
-`system.enableStickyActivityExecution` enabled for the test namespace.
-The stock downloaded dev server and time-skipping server are not substitutes.
+Run an isolated development server built from [temporalio/temporal](https://github.com/temporalio/temporal)
+`main` (session support landed in temporalio/temporal#13381), with
+`frontend.enableMultiSessionWorkers` and `frontend.enableSingleSessionWorkers`
+enabled for the test namespace. Both are off by default, and the server rejects
+session workers' polls without them. The stock downloaded dev server and
+time-skipping server are not substitutes.
 Server startup/database configuration belongs to that checkout; these tests do not
 change dynamic configuration or start the custom server.
 
@@ -47,7 +49,7 @@ execution is disabled.
 | --- | --- |
 | `test_session_activity_and_retry_stay_on_workflow_worker` | One workflow starts ten session activities concurrently. Each fails once; history records all ten starting on attempt two on the workflow worker and completing. Membership is persisted. |
 | `test_session_activity_backlog_waits_for_worker_capacity` | Four session activities wait on a release event with only two available slots. The server retains pending backlog. After release, history records all four starting on the workflow worker on attempt one and completing. |
-| `test_session_workflow_histories_replay` | Workflows with and without session activities run on shared and single-session workers, including one whose single-session worker is replaced by a new worker with the same stable identity between activities. History records `workflow_session` exactly when activities used a session scope. Each history replays with the session config it ran with; without session config, only histories without session activities replay. |
+| `test_session_workflow_histories_replay` | Workflows with and without session activities run on shared and single-session workers, including one whose single-session worker is replaced by a new worker with the same stable identity between activities. History records `workflow_session` exactly when activities used a session scope. Every history replays on a plain `Replayer`, since the server, not the worker, enforces session placement. |
 
 Slots are reserved before polling. An idle normal long poll can occupy a slot;
 configured capacity is an upper bound, not a promise that every slot executes a
