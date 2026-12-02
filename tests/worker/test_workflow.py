@@ -2980,6 +2980,79 @@ async def test_workflow_no_initial_search_attributes(client: Client, env_type: s
 
 
 @workflow.defn
+class UpsertSearchAttributesEncodeFailureWorkflow:
+    @workflow.run
+    async def run(self, typed: bool) -> dict[str, Any]:
+        # The datetime is naive, so encoding it fails after the keyword
+        naive_datetime = datetime(2001, 2, 3, 4, 5, 6)
+        try:
+            if typed:
+                workflow.upsert_search_attributes(
+                    [
+                        SearchAttributeWorkflow.keyword_attribute.value_set("keyword1"),
+                        SearchAttributeWorkflow.datetime_attribute.value_set(
+                            naive_datetime
+                        ),
+                    ]
+                )
+            else:
+                workflow.upsert_search_attributes(
+                    {
+                        SearchAttributeWorkflow.keyword_attribute.name: ["keyword1"],
+                        SearchAttributeWorkflow.datetime_attribute.name: [
+                            naive_datetime
+                        ],
+                    }
+                )
+            error = None
+        except ValueError as err:
+            error = str(err)
+        return {
+            "error": error,
+            "untyped": search_attributes_to_serializable(
+                workflow.info().search_attributes
+            ),
+            "typed": search_attributes_to_serializable(
+                workflow.info().typed_search_attributes
+            ),
+        }
+
+
+@pytest.mark.parametrize("typed", [True, False])
+@pytest.mark.requires_local_server
+async def test_workflow_upsert_search_attributes_encode_failure(
+    client: Client, env_type: str, typed: bool
+):
+    if env_type != "local":
+        pytest.skip("Only testing search attributes on local which disables cache")
+    await ensure_search_attributes_present(
+        client,
+        SearchAttributeWorkflow.keyword_attribute,
+        SearchAttributeWorkflow.datetime_attribute,
+    )
+    async with new_worker(
+        client, UpsertSearchAttributesEncodeFailureWorkflow
+    ) as worker:
+        handle = await client.start_workflow(
+            UpsertSearchAttributesEncodeFailureWorkflow.run,
+            typed,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        # A failed upsert must not partially update info or send a command
+        assert {
+            "error": "Timezone must be present on all search attribute dates",
+            "untyped": {},
+            "typed": {},
+        } == await handle.result()
+        history = await handle.fetch_history()
+        assert not any(
+            event.HasField("upsert_workflow_search_attributes_event_attributes")
+            for event in history.events
+        )
+
+
+@workflow.defn
 class LoggingWorkflow:
     def __init__(self) -> None:
         self._last_signal = "<none>"
