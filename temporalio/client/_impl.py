@@ -344,7 +344,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
         if input.versioning_override is not None:
             req.versioning_override.CopyFrom(input.versioning_override._to_proto())
         if input.time_skipping_config is not None:
-            req.time_skipping_config.CopyFrom(input.time_skipping_config)
+            req.time_skipping_config.CopyFrom(input.time_skipping_config._to_proto())
 
     async def cancel_workflow(self, input: CancelWorkflowInput) -> None:
         await self._client.workflow_service.request_cancel_workflow_execution(
