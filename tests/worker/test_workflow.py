@@ -159,21 +159,51 @@ from tests.helpers.external_stack_trace import (
 )
 from tests.helpers.metrics import PromMetricMatcher
 from tests.helpers.time_skipping import skip_if_time_skipping_v1_unsupported
-from tests.history import replay_factories as history
 
 
-def make_dynamic_replayer() -> temporalio.worker.Replayer:
-    # Named registrations would take precedence over this catch-all workflow.
-    return temporalio.worker.Replayer(workflows=[DynamicWorkflow])
-
-
-def make_custom_runner_replayer() -> temporalio.worker.Replayer:
+def make_workflow_activities_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
-        workflows=[HelloWorkflow], workflow_runner=CustomWorkflowRunner()
+        workflows=[
+            LocalActivityBackoffWorkflow,
+            LocalActivityBackoffCancelWorkflow,
+            ActivityCallableClassWorkflow,
+            ActivityMethodWorkflow,
+            ActivitiesWithRetryDelayWorkflow,
+            RaiseErrorWorkflow,
+            QuickActivityWorkflow,
+            UseInWorkflow,
+        ]
     )
 
 
-def make_codec_replayer() -> temporalio.worker.Replayer:
+def make_workflow_cancellation_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            CancelActivityWorkflow,
+            CancelReasonWorkflow,
+            ChildCancelReasonWorkflow,
+            ExternalCancelReasonWorkflow,
+            CancelReasonReporter,
+            TrapCancelWorkflow,
+            LongSleepWorkflow,
+        ]
+    )
+
+
+def make_workflow_children_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            UncaughtCancelWorkflow,
+            CancelChildWorkflow,
+            WaitForCancelWorkflow,
+            CancelDuringChildStartWorkflow,
+            LongSleepWorkflow,
+            ChildAlreadyStartedWorkflow,
+        ]
+    )
+
+
+def make_workflow_codecs_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[
             SignalAndQueryWorkflow,
@@ -185,25 +215,23 @@ def make_codec_replayer() -> temporalio.worker.Replayer:
     )
 
 
-def make_passthrough_replayer() -> temporalio.worker.Replayer:
+def make_workflow_concurrency_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
-        workflows=[SimpleActivityWorkflow, MemoDecodingWorkflow],
-        data_converter=temporalio.converter.DataConverter(
-            payload_codec=PassThroughCodec()
-        ),
+        workflows=[
+            MultiCancelWorkflow,
+            WaitForCancelWorkflow,
+            CancelUnsentWorkflow,
+            LongSleepWorkflow,
+            UncancelShieldActivityWorkflow,
+            UncancelShieldChildWorkflow,
+            UncancelShieldSignalExternalWorkflow,
+            ReturnSignalWorkflow,
+            _CancelInFlightActivityWorkflow,
+        ]
     )
 
 
-def make_failure_converter_replayer() -> temporalio.worker.Replayer:
-    return temporalio.worker.Replayer(
-        workflows=[CustomErrorWorkflow],
-        data_converter=temporalio.converter.DataConverter(
-            failure_converter_class=CustomFailureConverter
-        ),
-    )
-
-
-def make_conversion_errors_replayer() -> temporalio.worker.Replayer:
+def make_workflow_conversion_errors_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[
             ExceptionRaisingConverterWorkflow,
@@ -215,7 +243,30 @@ def make_conversion_errors_replayer() -> temporalio.worker.Replayer:
     )
 
 
-def make_encryption_replayer() -> temporalio.worker.Replayer:
+def make_workflow_custom_runner_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[HelloWorkflow], workflow_runner=CustomWorkflowRunner()
+    )
+
+
+def make_workflow_data_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            DataClassTypedWorkflow,
+            TypedConfigWorkflow,
+            FailUntilAttemptWorkflow,
+            OptionalParamWorkflow,
+            ManualResultTypeWorkflow,
+            WorkflowAnnotatedWithSelf,
+        ]
+    )
+
+
+def make_workflow_dynamic_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DynamicWorkflow])
+
+
+def make_workflow_encryption_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[
             SearchAttributeCodecParentWorkflow,
@@ -228,6 +279,185 @@ def make_encryption_replayer() -> temporalio.worker.Replayer:
     )
 
 
+def make_workflow_external_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            CancelExternalWorkflow,
+            CancelExternalStopWaitingWorkflow,
+            CancelExternalThenCleanUpWorkflow,
+            TrapCancelWorkflow,
+            WaitForeverWorkflow,
+            SignalExternalWorkflow,
+            ReturnSignalWorkflow,
+        ]
+    )
+
+
+def make_workflow_failure_converter_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CustomErrorWorkflow],
+        data_converter=temporalio.converter.DataConverter(
+            failure_converter_class=CustomFailureConverter
+        ),
+    )
+
+
+def make_workflow_failures_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            FailOnBadPydanticInputWorkflow,
+            FailOnBadInputWorkflow,
+        ]
+    )
+
+
+def make_workflow_locks_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            CoroutinesUseLockOrSemaphoreWorkflow,
+            HandlerCoroutinesUseLockOrSemaphoreWorkflow,
+        ]
+    )
+
+
+def make_workflow_metadata_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            SearchAttributeWorkflow,
+            NoSearchAttributesWorkflow,
+            MemoWorkflow,
+            WorkflowUsingPriorities,
+            HelloWorkflow,
+            ExposeRootWorkflow,
+            ExposeRootChildWorkflow,
+        ]
+    )
+
+
+def make_workflow_observation_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            InfoWorkflow,
+            HistoryInfoWorkflow,
+            SignalAndQueryHandlersWorkflow,
+            SignalAndQueryErrorsWorkflow,
+            SignalAndQueryOldDynamicStyleWorkflow,
+            SignalAndQueryHandlersOldDynamicStyleWorkflow,
+            BadSignalParamWorkflow,
+            TaskSchedulingWorkflow,
+            QueriesDoingBadThingsWorkflow,
+        ]
+    )
+
+
+def make_workflow_ordering_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            SignalsActivitiesTimersUpdatesTracingWorkflow,
+            ActivityAndSignalsWhileWorkflowDown,
+        ]
+    )
+
+
+def make_workflow_passthrough_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SimpleActivityWorkflow, MemoDecodingWorkflow],
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=PassThroughCodec()
+        ),
+    )
+
+
+def make_workflow_patching_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            PatchMemoizedWorkflowPatched,
+            PatchActivationWorkflow,
+            PatchActivationDeprecateWorkflow,
+            PatchActivationRolloutWorkflow,
+            UUIDWorkflow,
+            UUID7Workflow,
+        ]
+    )
+
+
+def make_workflow_runtime_metadata_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            CustomMetricsWorkflow,
+            UserMetadataWorkflow,
+            PreviousRunFailureWorkflow,
+            RandomSeedTestWorkflow,
+        ]
+    )
+
+
+def make_workflow_signal_completion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            FirstCompletionCommandIsHonoredWorkflow,
+            FirstCompletionCommandIsHonoredSignalWaitWorkflow,
+        ]
+    )
+
+
+def make_workflow_timeouts_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            WaitConditionTimeoutWorkflow,
+            HelloWorkflowWithQuery,
+            TypedHandleWorkflow,
+            TimeoutSupportWorkflow,
+            CancelWorkflowSleepTaskWorkflow,
+            TimeoutErrorWorkflow,
+            QueryAffectConditionWorkflow,
+        ]
+    )
+
+
+def make_workflow_timers_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            WorkflowSleepWorkflow,
+            ConcurrentSleepsWorkflow,
+            WaitConditionThenSleepWorkflow,
+            AsCompletedWorkflow,
+            WaitWorkflow,
+            InWorkflowUtilWorkflow,
+            LoopIsRunningWorkflow,
+        ]
+    )
+
+
+def make_workflow_update_completion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            CurrentUpdateWorkflow,
+            UnfinishedHandlersWarningsWorkflow,
+            IDConflictWorkflow,
+            IDConflictContinueAsNewWorkflow,
+            UpdateCompletionIsHonoredWhenAfterWorkflowReturn1Workflow,
+            UpdateCompletionIsHonoredWhenAfterWorkflowReturnWorkflow2,
+            TimerStartedAfterWorkflowCompletionWorkflow,
+            WorkflowRunSeesWorkflowInitWorkflow,
+        ]
+    )
+
+
+def make_workflow_updates_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            UpdateHandlersWorkflow,
+            ConditionEvaluationWorkflow,
+            AsyncUpdateValidatorDynamicWorkflow,
+            UpdateRespectsFirstExecutionRunIdWorkflow,
+            ImmediatelyCompleteUpdateAndWorkflow,
+            UpdateSeparateHandleWorkflow,
+            UpdateTimeoutOrCancelWorkflow,
+        ]
+    )
+
+
 @workflow.defn
 class HelloWorkflow:
     @workflow.run
@@ -235,7 +465,11 @@ class HelloWorkflow:
         return f"Hello, {name}!"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_hello_replayer() -> Replayer:
+    return Replayer(workflows=[HelloWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_hello_replayer)
 async def test_workflow_hello(client: Client):
     async with new_worker(client, HelloWorkflow) as worker:
         result = await client.execute_workflow(
@@ -247,7 +481,7 @@ async def test_workflow_hello(client: Client):
         assert result == "Hello, Temporal!"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_hello_replayer)
 async def test_workflow_hello_eager(client: Client):
     async with new_worker(client, HelloWorkflow) as worker:
         handle = await client.start_workflow(
@@ -279,7 +513,11 @@ class MultiParamWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_multi_param_replayer() -> Replayer:
+    return Replayer(workflows=[MultiParamWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_multi_param_replayer)
 async def test_workflow_multi_param(client: Client):
     # This test is mostly just here to confirm MyPy type checks the multi-param
     # overload approach properly
@@ -304,7 +542,7 @@ class InfoWorkflow:
         return json.loads(json.dumps(ret, default=str))
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_info(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping_v1:
@@ -388,7 +626,7 @@ class HistoryInfoWorkflow:
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_history_info(
     client: Client, env: WorkflowEnvironment, continue_as_new_suggest_history_count: int
 ):
@@ -481,7 +719,11 @@ class SignalAndQueryWorkflow:
         return f"query_custom: {arg}"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_signal_and_query_replayer() -> Replayer:
+    return Replayer(workflows=[SignalAndQueryWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_signal_and_query_replayer)
 async def test_workflow_signal_and_query(client: Client):
     async with new_worker(client, SignalAndQueryWorkflow) as worker:
         handle = await client.start_workflow(
@@ -567,7 +809,7 @@ class SignalAndQueryHandlersWorkflow:
         workflow.set_dynamic_query_handler(new_handler)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_signal_and_query_handlers(client: Client):
     async with new_worker(client, SignalAndQueryHandlersWorkflow) as worker:
         handle = await client.start_workflow(
@@ -637,7 +879,7 @@ class SignalAndQueryErrorsWorkflow:
         raise NotImplementedError
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_signal_and_query_errors(client: Client):
     async with new_worker(client, SignalAndQueryErrorsWorkflow) as worker:
         handle = await client.start_workflow(
@@ -688,7 +930,7 @@ class SignalAndQueryOldDynamicStyleWorkflow:
         return f"query_dynamic {name}: {args[0]}"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_signal_and_query_old_dynamic_style(client: Client):
     async with new_worker(client, SignalAndQueryOldDynamicStyleWorkflow) as worker:
         handle = await client.start_workflow(
@@ -736,7 +978,7 @@ class SignalAndQueryHandlersOldDynamicStyleWorkflow:
         workflow.set_dynamic_query_handler(new_handler)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_signal_qnd_query_handlers_old_dynamic_style(client: Client):
     async with new_worker(
         client, SignalAndQueryHandlersOldDynamicStyleWorkflow
@@ -791,7 +1033,7 @@ class BadSignalParamWorkflow:
         self._signals.append(param)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_bad_signal_param(client: Client):
     with LogCapturer().logs_captured(
         temporalio.worker._workflow_instance.logger
@@ -856,7 +1098,7 @@ class TaskSchedulingWorkflow:
             coro.close()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_task_scheduling(client: Client):
     async with new_worker(client, TaskSchedulingWorkflow) as worker:
         await client.execute_workflow(
@@ -914,7 +1156,11 @@ class AsyncUtilWorkflow:
         return self._status
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_async_util_replayer() -> Replayer:
+    return Replayer(workflows=[AsyncUtilWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_async_util_replayer)
 async def test_workflow_async_utils(client: Client):
     async with new_worker(client, AsyncUtilWorkflow) as worker:
         # Start workflow and wait until status is waiting for event 1
@@ -988,7 +1234,11 @@ class SimpleActivityWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_simple_activity_replayer() -> Replayer:
+    return Replayer(workflows=[SimpleActivityWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_activity_replayer)
 async def test_workflow_simple_activity(client: Client):
     async with new_worker(
         client, SimpleActivityWorkflow, activities=[say_hello]
@@ -1011,7 +1261,11 @@ class SimpleLocalActivityWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_simple_local_activity_replayer() -> Replayer:
+    return Replayer(workflows=[SimpleLocalActivityWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_local_activity_replayer)
 async def test_workflow_simple_local_activity(client: Client):
     async with new_worker(
         client, SimpleLocalActivityWorkflow, activities=[say_hello]
@@ -1105,7 +1359,7 @@ class CancelActivityWorkflow:
 
 
 @pytest.mark.parametrize("local", [True, False])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_cancellation_replayer)
 async def test_workflow_cancel_activity(client: Client, local: bool):
     # Core completes the task holding a local activity at 80% of this timeout, and
     # the cancel reaches the activity on the second such cycle (~8s), so the assert
@@ -1404,7 +1658,11 @@ class SimpleChildWorkflow:
         return await workflow.execute_child_workflow(HelloWorkflow.run, name)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_simple_child_replayer() -> Replayer:
+    return Replayer(workflows=[SimpleChildWorkflow, HelloWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_child_replayer)
 async def test_workflow_simple_child(client: Client):
     async with new_worker(client, SimpleChildWorkflow, HelloWorkflow) as worker:
         result = await client.execute_workflow(
@@ -1439,7 +1697,11 @@ class WaitForCancelWorkflow:
         await workflow.wait_condition(lambda: False)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_simple_cancel_replayer() -> Replayer:
+    return Replayer(workflows=[LongSleepWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_simple_cancel_replayer)
 async def test_workflow_simple_cancel(client: Client):
     async with new_worker(client, LongSleepWorkflow) as worker:
         handle = await client.start_workflow(
@@ -1500,7 +1762,7 @@ class CancelReasonWorkflow:
 
 
 @pytest.mark.parametrize("reason", ["user-supplied reason", ""])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_cancellation_replayer)
 async def test_workflow_cancellation_reason(client: Client, reason: str):
     async with new_worker(client, CancelReasonWorkflow) as worker:
         handle = await client.start_workflow(
@@ -1559,7 +1821,7 @@ class ChildCancelReasonWorkflow:
         return await child
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_cancellation_replayer)
 async def test_workflow_child_cancel_reason(client: Client):
     async with new_worker(
         client, ChildCancelReasonWorkflow, CancelReasonReporter
@@ -1582,7 +1844,7 @@ class ExternalCancelReasonWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_cancellation_replayer)
 async def test_workflow_external_cancel_reason(client: Client):
     async with new_worker(
         client, ExternalCancelReasonWorkflow, CancelReasonReporter
@@ -1714,7 +1976,7 @@ async def test_workflow_logic_flag_enabled_after_replay(client: Client) -> None:
 
 
 @pytest.mark.parametrize("single_batch", [False, True])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_cancellation_replayer)
 async def test_workflow_cancel_before_run(client: Client, single_batch: bool):
     # Start the workflow _and_ send cancel before even starting the workflow
     task_queue = str(uuid.uuid4())
@@ -1998,7 +2260,7 @@ class UncaughtCancelWorkflow:
 
 
 @pytest.mark.parametrize("activity", [True, False])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_children_replayer)
 async def test_workflow_uncaught_cancel(client: Client, activity: bool):
     async with new_worker(
         client, UncaughtCancelWorkflow, activities=[wait_forever]
@@ -2054,7 +2316,7 @@ class CancelChildWorkflow:
 
 
 @pytest.mark.parametrize("use_execute", [True, False])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_children_replayer)
 async def test_workflow_cancel_child_started(client: Client, use_execute: bool):
     async with new_worker(client, CancelChildWorkflow, WaitForCancelWorkflow) as worker:
         # Start workflow
@@ -2104,7 +2366,7 @@ class CancelDuringChildStartWorkflow:
         await workflow.sleep(1000)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_children_replayer)
 async def test_workflow_cancel_child_unstarted(client: Client):
     # Regression test for https://github.com/temporalio/sdk-python/issues/1445
     #
@@ -2163,7 +2425,11 @@ class SignalChildWorkflow:
         return await handle
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_signal_child_replayer() -> Replayer:
+    return Replayer(workflows=[SignalChildWorkflow, ReturnSignalWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_signal_child_replayer)
 async def test_workflow_signal_child(client: Client):
     async with new_worker(client, SignalChildWorkflow, ReturnSignalWorkflow) as worker:
         result = await client.execute_workflow(
@@ -2182,7 +2448,7 @@ class CancelExternalWorkflow:
         await workflow.get_external_workflow_handle(external_workflow_id).cancel()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_external_replayer)
 async def test_workflow_cancel_external(client: Client):
     async with new_worker(
         client, CancelExternalWorkflow, WaitForeverWorkflow
@@ -2262,7 +2528,7 @@ async def wait_for_external_cancel_resolution(handle: WorkflowHandle) -> None:
     await assert_eventually(resolved)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_external_replayer)
 async def test_workflow_cancel_external_stop_waiting(client: Client):
     async with new_worker(
         client, CancelExternalStopWaitingWorkflow, TrapCancelWorkflow
@@ -2287,7 +2553,7 @@ async def test_workflow_cancel_external_stop_waiting(client: Client):
         assert "cancelled" == await target.result()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_external_replayer)
 async def test_workflow_cancel_external_stop_waiting_target_missing(
     client: Client, env: WorkflowEnvironment
 ):
@@ -2309,7 +2575,7 @@ async def test_workflow_cancel_external_stop_waiting_target_missing(
         assert EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED not in event_types
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_external_replayer)
 async def test_workflow_cancel_external_workflow_cancelled(client: Client):
     task_queue = str(uuid.uuid4())
     target = await client.start_workflow(
@@ -2360,7 +2626,7 @@ class SignalExternalWorkflow:
         await handle.signal(ReturnSignalWorkflow.my_signal, args.signal_value)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_external_replayer)
 async def test_workflow_signal_external(client: Client):
     async with new_worker(
         client, SignalExternalWorkflow, ReturnSignalWorkflow
@@ -2435,7 +2701,7 @@ class MultiCancelWorkflow:
         return events
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_concurrency_replayer)
 async def test_workflow_cancel_multi(client: Client):
     async with new_worker(
         client, MultiCancelWorkflow, WaitForCancelWorkflow, activities=[wait_cancel]
@@ -2530,7 +2796,7 @@ class CancelUnsentWorkflow:
             pass
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_concurrency_replayer)
 async def test_workflow_cancel_unsent(client: Client):
     workflow_id = f"workflow-{uuid.uuid4()}"
     async with new_worker(
@@ -2577,7 +2843,11 @@ class ActivityTimeoutWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_activity_timeout_replayer() -> Replayer:
+    return Replayer(workflows=[ActivityTimeoutWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_activity_timeout_replayer)
 async def test_workflow_activity_timeout(client: Client):
     async with new_worker(
         client, ActivityTimeoutWorkflow, activities=[wait_cancel]
@@ -2613,7 +2883,7 @@ class SimpleCodec(PayloadCodec):
         return list(wrapper.payloads)
 
 
-@pytest.mark.export_history(replay_factory=make_codec_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_codecs_replayer)
 async def test_workflow_with_codec(client: Client):
     # Make client with this codec and run a couple of existing tests
     config = client.config()
@@ -2633,7 +2903,7 @@ class PassThroughCodec(PayloadCodec):
         return list(payloads)
 
 
-@pytest.mark.export_history(replay_factory=make_passthrough_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_passthrough_replayer)
 async def test_workflow_with_passthrough_codec(client: Client):
     # Make client with this codec and run the activity test. This used to fail
     # because there was a bug where the codec couldn't reuse the passed-in
@@ -2651,7 +2921,7 @@ class MemoDecodingWorkflow:
         return workflow.memo_value(memo_key)
 
 
-@pytest.mark.export_history(replay_factory=make_passthrough_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_passthrough_replayer)
 async def test_workflow_memo_decoding_with_passthrough_codec(client: Client):
     # This used to fail because activation decoding accidentally cleared the memo
     # payload metadata (containing the encoding) due to memory sharing between the
@@ -2712,7 +2982,7 @@ class CustomWorkflowInstance(WorkflowInstance):
         return self._unsandboxed.get_info()
 
 
-@pytest.mark.export_history(replay_factory=make_custom_runner_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_custom_runner_replayer)
 async def test_workflow_with_custom_runner(client: Client):
     runner = CustomWorkflowRunner()
     async with new_worker(client, HelloWorkflow, workflow_runner=runner) as worker:
@@ -2761,7 +3031,11 @@ class ContinueAsNewWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+def make_continue_as_new_replayer() -> Replayer:
+    return Replayer(workflows=[ContinueAsNewWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_continue_as_new_replayer)
 async def test_workflow_continue_as_new(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping_v1:
@@ -2882,7 +3156,7 @@ class SearchAttributeWorkflow:
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_metadata_replayer)
 async def test_workflow_search_attributes(client: Client, env_type: str):
     if env_type != "local":
         pytest.skip("Only testing search attributes on local which disables cache")
@@ -3069,7 +3343,7 @@ class NoSearchAttributesWorkflow:
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_metadata_replayer)
 async def test_workflow_no_initial_search_attributes(client: Client, env_type: str):
     if env_type != "local":
         pytest.skip("Only testing search attributes on local which disables cache")
@@ -3548,7 +3822,7 @@ class DataClassTypedWorkflow(DataClassTypedWorkflowAbstract):
         self._should_complete.set()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_workflow_dataclass_typed(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping_v1:
@@ -3577,7 +3851,7 @@ async def test_workflow_dataclass_typed(client: Client, env: WorkflowEnvironment
         (await handle.result()).assert_expected()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_workflow_separate_protocol(client: Client):
     # This test is to confirm that protocols can be used as "interfaces" for
     # when the workflow impl is absent
@@ -3600,7 +3874,7 @@ async def test_workflow_separate_protocol(client: Client):
         (await handle.result()).assert_expected()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_workflow_separate_abstract(client: Client):
     # This test is to confirm that abstract classes can be used as "interfaces"
     # for when the workflow impl is absent
@@ -3623,7 +3897,7 @@ async def test_workflow_separate_abstract(client: Client):
         (await handle.result()).assert_expected()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_simple_cancel_replayer)
 async def test_workflow_already_started(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping_v1:
@@ -3659,7 +3933,7 @@ class ChildAlreadyStartedWorkflow:
             raise ApplicationError("Already started")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_children_replayer)
 async def test_workflow_child_already_started(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping_v1:
@@ -3714,7 +3988,7 @@ class TypedConfigWorkflow:
         assert result == "attempt: 2"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_workflow_typed_config(client: Client):
     async with new_worker(
         client,
@@ -3770,7 +4044,7 @@ class LocalActivityBackoffWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_workflow_local_activity_backoff(client: Client):
     workflow_id = f"workflow-{uuid.uuid4()}"
     async with new_worker(
@@ -3834,7 +4108,7 @@ class LocalActivityBackoffCancelWorkflow:
 
 
 @pytest.mark.parametrize("cancel_from_workflow", [False, True])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_workflow_local_activity_cancel_during_backoff(
     client: Client, cancel_from_workflow: bool
 ):
@@ -4105,7 +4379,7 @@ class PatchMemoizedWorkflowPatched(PatchMemoizedWorkflowUnpatched):
         return await super().run()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_patch_memoized(client: Client):
     # Start a worker with the workflow unpatched and wait until halfway through.
     # Need to disable workflow cache since we restart the worker and don't want
@@ -4253,7 +4527,7 @@ def recording_patch_activation_callback(
     return callback
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_patch_activation_callback(client: Client):
     workflow_id = f"workflow-{uuid.uuid4()}"
     calls: list[temporalio.worker.PatchActivationInput] = []
@@ -4275,7 +4549,7 @@ async def test_workflow_patch_activation_callback(client: Client):
     assert calls[0].patch_id == "my-patch"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_patch_activation_callback_can_decline(client: Client):
     calls: list[temporalio.worker.PatchActivationInput] = []
     async with new_worker(
@@ -4295,7 +4569,7 @@ async def test_workflow_patch_activation_callback_can_decline(client: Client):
     assert await patch_marker_count(handle) == 0
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_patch_activation_default_activates(client: Client):
     async with new_worker(client, PatchActivationWorkflow) as worker:
         handle = await client.start_workflow(
@@ -4309,7 +4583,7 @@ async def test_workflow_patch_activation_default_activates(client: Client):
     assert await patch_marker_count(handle) == 1
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_patch_activation_callback_not_recalled_on_replay(
     client: Client,
 ):
@@ -4331,7 +4605,7 @@ async def test_workflow_patch_activation_callback_not_recalled_on_replay(
     assert len(calls) == 1
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_patch_activation_callback_bypassed_for_deprecate(
     client: Client,
 ):
@@ -4431,7 +4705,7 @@ async def test_workflow_patch_activation_callback_is_read_only(client: Client):
             await assert_task_fail_eventually(handle, message_contains=message)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_declined_patch_rolls_out_to_old_worker(client: Client):
     task_queue = f"tq-{uuid.uuid4()}"
     calls: list[temporalio.worker.PatchActivationInput] = []
@@ -4460,7 +4734,7 @@ async def test_workflow_declined_patch_rolls_out_to_old_worker(client: Client):
         assert await handle.result() == "old"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_activated_patch_ignores_declining_worker(client: Client):
     task_queue = f"tq-{uuid.uuid4()}"
     activated_calls: list[temporalio.worker.PatchActivationInput] = []
@@ -4511,7 +4785,7 @@ class UUIDWorkflow:
         return self._result
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_uuid(client: Client):
     task_queue = str(uuid.uuid4())
     async with new_worker(
@@ -4567,7 +4841,7 @@ class UUID7Workflow:
         return self._time_ms
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_patching_replayer)
 async def test_workflow_uuid7(client: Client):
     task_queue = str(uuid.uuid4())
     async with new_worker(
@@ -4635,7 +4909,7 @@ class ActivityCallableClassWorkflow:
         return result
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_workflow_activity_callable_class(client: Client):
     activity_instance = CallableClassActivity("in worker")
     async with new_worker(
@@ -4686,7 +4960,7 @@ class ActivityMethodWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_workflow_activity_method(client: Client):
     activity_instance = MethodActivity("in worker")
     async with new_worker(
@@ -4737,7 +5011,7 @@ class WaitConditionTimeoutWorkflow:
         return self._waiting
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_wait_condition_timeout(client: Client):
     async with new_worker(
         client,
@@ -4770,7 +5044,7 @@ class HelloWorkflowWithQuery:
         return "some value"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_query_rpc_timeout(client: Client):
     # Run workflow under worker and confirm query works
     async with new_worker(
@@ -4812,7 +5086,7 @@ class TypedHandleWorkflow:
         return TypedHandleResponse(field1="foo")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_typed_handle(client: Client):
     async with new_worker(client, TypedHandleWorkflow) as worker:
         # Run the workflow then get a typed handle for it and confirm response
@@ -4917,7 +5191,7 @@ class MemoWorkflow:
             )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_metadata_replayer)
 async def test_workflow_memo(client: Client):
     async with new_worker(client, MemoWorkflow) as worker:
         # Run workflow
@@ -4978,7 +5252,7 @@ class QueryAffectConditionWorkflow:
 
 
 @pytest.mark.parametrize("single_batch", [False, True])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_query_does_not_run_condition(
     client: Client, single_batch: bool
 ):
@@ -5124,7 +5398,7 @@ class CancelWorkflowSleepTaskWorkflow:
         self.timer_task.cancel()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_sleep_task_cancellation(
     client: Client,
 ):
@@ -5195,7 +5469,7 @@ class CustomFailureConverter(DefaultFailureConverterWithEncodedAttributes):
         return err
 
 
-@pytest.mark.export_history(replay_factory=make_failure_converter_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_failure_converter_replayer)
 async def test_workflow_custom_failure_converter(client: Client):
     # Clone the client but change the data converter to use our failure
     # converter
@@ -5264,7 +5538,7 @@ class OptionalParamWorkflow:
         return some_param
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_workflow_optional_param(client: Client):
     async with new_worker(client, OptionalParamWorkflow) as worker:
         # Don't send a parameter and confirm it is defaulted
@@ -5325,7 +5599,7 @@ class ExceptionRaisingConverterWorkflow:
         return some_param
 
 
-@pytest.mark.export_history(replay_factory=make_conversion_errors_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_conversion_errors_replayer)
 async def test_exception_raising_converter_param(client: Client):
     # Clone the client but change the data converter to use our converter
     config = client.config()
@@ -5359,7 +5633,7 @@ class ActivityOutboundConversionFailureWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=make_conversion_errors_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_conversion_errors_replayer)
 async def test_workflow_activity_outbound_conversion_failure(client: Client):
     # This test used to fail because we created commands _before_ we attempted
     # to convert the arguments thereby causing half-built commands to get sent
@@ -5428,7 +5702,7 @@ class ManualResultTypeWorkflow:
         return ManualResultType(some_string="from-query")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_manual_result_type(client: Client):
     async with new_worker(
         client, ManualResultTypeWorkflow, activities=[manual_result_type_activity]
@@ -5571,7 +5845,7 @@ class DynamicWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=make_dynamic_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_dynamic_replayer)
 async def test_workflow_dynamic(client: Client):
     async with new_worker(client, DynamicWorkflow) as worker:
         result = await client.execute_workflow(
@@ -5618,7 +5892,7 @@ class QueriesDoingBadThingsWorkflow:
         return "should never get here"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_observation_replayer)
 async def test_workflow_queries_doing_bad_things(client: Client):
     async with new_worker(client, QueriesDoingBadThingsWorkflow) as worker:
         handle = await client.start_workflow(
@@ -5659,7 +5933,7 @@ class WorkflowAnnotatedWithSelf:
         return some_arg.some_str
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_data_replayer)
 async def test_workflow_annotated_with_self(client: Client):
     async with new_worker(client, WorkflowAnnotatedWithSelf) as worker:
         assert "foo" == await client.execute_workflow(
@@ -5696,7 +5970,7 @@ class CustomMetricsWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_runtime_metadata_replayer)
 async def test_workflow_custom_metrics(client: Client, env: WorkflowEnvironment):
     # Run worker with default runtime which is noop meter just to confirm it
     # doesn't fail
@@ -5809,7 +6083,7 @@ async def test_workflow_custom_metrics(client: Client, env: WorkflowEnvironment)
         await assert_eventually(assert_workflow_completed_metric)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_runtime_metadata_replayer)
 async def test_workflow_buffered_metrics(client: Client, env: WorkflowEnvironment):
     # Create runtime with metric buffer
     buffer = MetricBuffer(10000)
@@ -5986,7 +6260,7 @@ async def test_workflow_buffered_metrics_worker_heartbeat(env: WorkflowEnvironme
         await assert_eventually(assert_worker_heartbeat)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_hello_replayer)
 async def test_workflow_metrics_other_types(env: WorkflowEnvironment):
     async def do_stuff(buffer: MetricBuffer) -> float:
         runtime = Runtime(telemetry=TelemetryConfig(metrics=buffer))
@@ -6157,7 +6431,7 @@ class UpdateHandlersWorkflow:
         return "recovered after task failure"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_handlers_happy(client: Client):
     async with new_worker(
         client, UpdateHandlersWorkflow, activities=[say_hello]
@@ -6200,7 +6474,7 @@ async def test_workflow_update_handlers_happy(client: Client):
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_handlers_unhappy(client: Client):
     async with new_worker(client, UpdateHandlersWorkflow) as worker:
         handle = await client.start_workflow(
@@ -6302,7 +6576,7 @@ class ConditionEvaluationWorkflow:
             raise ApplicationError("Rejected")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_rejected_does_not_evaluate_conditions(client: Client):
     async with new_worker(client, ConditionEvaluationWorkflow) as worker:
         handle = await client.start_workflow(
@@ -6388,7 +6662,7 @@ class AsyncUpdateValidatorDynamicWorkflow:
         return results
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_async_validator_dynamic_rejected(client: Client):
     async with new_worker(client, AsyncUpdateValidatorDynamicWorkflow) as worker:
         result = await client.execute_workflow(
@@ -6443,7 +6717,7 @@ class UpdateRespectsFirstExecutionRunIdWorkflow:
         self.update_received = True
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_respects_first_execution_run_id(
     client: Client, env: WorkflowEnvironment
 ):
@@ -6500,7 +6774,7 @@ class ImmediatelyCompleteUpdateAndWorkflow:
         return self._got_update
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_before_worker_start(client: Client):
     # In order to confirm that all started workflows get updates before the
     # workflow completes, this test will start a workflow and start an update.
@@ -6569,7 +6843,7 @@ class UpdateSeparateHandleWorkflow:
         self._complete_update = True
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_separate_handle(client: Client):
     async with new_worker(client, UpdateSeparateHandleWorkflow) as worker:
         # Start the workflow
@@ -6612,7 +6886,7 @@ class UpdateTimeoutOrCancelWorkflow:
         await asyncio.sleep(sleep)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_updates_replayer)
 async def test_workflow_update_timeout_or_cancel(client: Client):
     # Confirm start timeout via short timeout on update w/ no worker running
     handle = await client.start_workflow(
@@ -6745,7 +7019,7 @@ class TimeoutSupportWorkflow:
 @pytest.mark.parametrize(
     "approach", ["timeout", "timeout_at", "wait_for", "call_later", "call_at"]
 )
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_timeout_support(client: Client, approach: str):
     async with new_worker(
         client, TimeoutSupportWorkflow, activities=[wait_cancel]
@@ -7112,7 +7386,7 @@ class FailOnBadPydanticInputWorkflow:
         pass
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_failures_replayer)
 async def test_workflow_fail_on_bad_pydantic_input(client: Client):
     async with new_worker(client, FailOnBadPydanticInputWorkflow) as worker:
         with pytest.raises(WorkflowFailureError) as err:
@@ -7133,7 +7407,7 @@ class FailOnBadInputWorkflow:
         pass
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_failures_replayer)
 async def test_workflow_fail_on_bad_input(client: Client):
     async with new_worker(client, FailOnBadInputWorkflow) as worker:
         with pytest.raises(WorkflowFailureError) as err:
@@ -7279,7 +7553,7 @@ class AsCompletedWorkflow:
         return [await task for task in workflow.as_completed(tasks)]
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_workflow_as_completed_utility(client: Client):
     # Disable cache to force replay
     async with new_worker(
@@ -7322,7 +7596,7 @@ class WaitWorkflow:
         ]
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_workflow_wait_utility(client: Client):
     # Disable cache to force replay
     async with new_worker(
@@ -7386,7 +7660,7 @@ class CurrentUpdateWorkflow:
         return info.id
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_workflow_current_update(client: Client):
     async with new_worker(client, CurrentUpdateWorkflow) as worker:
         handle = await client.start_workflow(
@@ -7868,7 +8142,7 @@ class IDConflictContinueAsNewWorkflow:
         pass
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_workflow_id_conflict(client: Client):
     async with new_worker(client, IDConflictWorkflow) as worker:
         # Start a workflow
@@ -7928,7 +8202,7 @@ async def test_workflow_id_conflict(client: Client):
 
 
 @pytest.mark.parametrize("signal_with_start", [False, True])
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_workflow_id_conflict_use_existing_first_execution_run_id(
     client: Client, env: WorkflowEnvironment, signal_with_start: bool
 ):
@@ -7988,7 +8262,7 @@ class UpdateCompletionIsHonoredWhenAfterWorkflowReturn1Workflow:
         return "update-result"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_update_completion_is_honored_when_after_workflow_return_1(
     client: Client,
 ):
@@ -8040,7 +8314,7 @@ class UpdateCompletionIsHonoredWhenAfterWorkflowReturnWorkflow2:
         return await self.update_result
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_update_completion_is_honored_when_after_workflow_return_2(
     client: Client,
 ):
@@ -8112,14 +8386,14 @@ class FirstCompletionCommandIsHonoredSignalWaitWorkflow(
         return await super().run()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_signal_completion_replayer)
 async def test_first_of_two_signal_completion_commands_is_honored(client: Client):
     await _do_first_completion_command_is_honored_test(
         client, main_workflow_returns_before_signal_completions=False
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_signal_completion_replayer)
 async def test_workflow_return_is_honored_when_it_precedes_signal_completion_command(
     client: Client,
 ):
@@ -8186,7 +8460,7 @@ class TimerStartedAfterWorkflowCompletionWorkflow:
         await asyncio.sleep(7777777)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_timer_started_after_workflow_completion(client: Client):
     async with new_worker(
         client, TimerStartedAfterWorkflowCompletionWorkflow
@@ -8222,7 +8496,7 @@ class ActivitiesWithRetryDelayWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_activity_retry_delay(client: Client):
     async with new_worker(
         client, ActivitiesWithRetryDelayWorkflow, activities=[activity_with_retry_delay]
@@ -8348,7 +8622,7 @@ class WorkflowRunSeesWorkflowInitWorkflow:
         return f"hello, {self.value}"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_update_completion_replayer)
 async def test_workflow_run_sees_workflow_init(client: Client):
     async with new_worker(client, WorkflowRunSeesWorkflowInitWorkflow) as worker:
         workflow_result = await client.execute_workflow(
@@ -8400,7 +8674,7 @@ class UserMetadataWorkflow:
         pass
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_runtime_metadata_replayer)
 async def test_user_metadata_is_set(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
         pytest.skip(
@@ -8561,7 +8835,7 @@ class WorkflowSleepWorkflow:
         return workflow.time() - start_time
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_workflow_sleep(client: Client, env: WorkflowEnvironment):
     async with new_worker(client, WorkflowSleepWorkflow) as worker:
         start_time = datetime.now()
@@ -8612,7 +8886,7 @@ class ConcurrentSleepsWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_concurrent_sleeps_use_proper_options(
     client: Client, env: WorkflowEnvironment
 ):
@@ -8669,7 +8943,7 @@ class WaitConditionThenSleepWorkflow:
             await asyncio.sleep(0.01)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_wait_condition_timer_options_not_used_by_later_timers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -8843,7 +9117,7 @@ class SignalsActivitiesTimersUpdatesTracingWorkflow:
         self.events.append("act-2")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_ordering_replayer)
 async def test_async_loop_ordering(client: Client, env: WorkflowEnvironment):
     """This test mostly exists to generate PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
     histories for test_replayer_async_ordering. See that test for more."""
@@ -8907,7 +9181,7 @@ class ActivityAndSignalsWhileWorkflowDown:
         self.events.append("act-done")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_ordering_replayer)
 async def test_alternate_async_loop_ordering(client: Client, env: WorkflowEnvironment):
     """This test mostly exists to generate histories for test_replayer_alternate_async_ordering.
     See that test for more."""
@@ -9139,7 +9413,7 @@ async def _do_update_handler_lock_or_semaphore_test(
         assert summary == expectation
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_workflow_coroutines_can_use_lock(client: Client):
     await _do_workflow_coroutines_lock_or_semaphore_test(
         client,
@@ -9151,7 +9425,7 @@ async def test_workflow_coroutines_can_use_lock(client: Client):
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_update_handler_can_use_lock_to_serialize_handler_executions(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9167,7 +9441,7 @@ async def test_update_handler_can_use_lock_to_serialize_handler_executions(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_workflow_coroutines_lock_acquisition_respects_timeout(client: Client):
     await _do_workflow_coroutines_lock_or_semaphore_test(
         client,
@@ -9179,7 +9453,7 @@ async def test_workflow_coroutines_lock_acquisition_respects_timeout(client: Cli
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_update_handler_lock_acquisition_respects_timeout(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9195,7 +9469,7 @@ async def test_update_handler_lock_acquisition_respects_timeout(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_workflow_coroutines_can_use_semaphore(client: Client):
     await _do_workflow_coroutines_lock_or_semaphore_test(
         client,
@@ -9207,7 +9481,7 @@ async def test_workflow_coroutines_can_use_semaphore(client: Client):
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_update_handler_can_use_semaphore_to_control_handler_execution_concurrency(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9223,7 +9497,7 @@ async def test_update_handler_can_use_semaphore_to_control_handler_execution_con
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_workflow_coroutine_semaphore_acquisition_respects_timeout(
     client: Client,
 ):
@@ -9240,7 +9514,7 @@ async def test_workflow_coroutine_semaphore_acquisition_respects_timeout(
     )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_locks_replayer)
 async def test_update_handler_semaphore_acquisition_respects_timeout(
     client: Client, env: WorkflowEnvironment
 ):
@@ -9276,7 +9550,7 @@ class TimeoutErrorWorkflow:
             raise RuntimeError("Unrecognized scenario")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timeouts_replayer)
 async def test_workflow_timeout_error(client: Client):
     async with new_worker(client, TimeoutErrorWorkflow) as worker:
         scenarios = ["workflow.wait_condition", "asyncio.wait_for", "asyncio.timeout"]
@@ -9304,7 +9578,7 @@ class InWorkflowUtilWorkflow:
         return check_in_workflow()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_in_workflow_util(client: Client):
     assert check_in_workflow() == "not in workflow"
     async with new_worker(client, InWorkflowUtilWorkflow) as worker:
@@ -9322,7 +9596,7 @@ class LoopIsRunningWorkflow:
         return asyncio.get_running_loop().is_running()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_timers_replayer)
 async def test_workflow_loop_is_running(client: Client):
     async with new_worker(client, LoopIsRunningWorkflow) as worker:
         assert await client.execute_workflow(
@@ -9610,7 +9884,7 @@ class WorkflowUsingPriorities:
         return "Done!"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_metadata_replayer)
 async def test_workflow_priorities(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
         pytest.skip(
@@ -9693,7 +9967,7 @@ class ExposeRootWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_metadata_replayer)
 async def test_expose_root_execution(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
         pytest.skip(
@@ -9783,7 +10057,7 @@ class RaiseErrorWorkflow:
         )
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_activity_benign_error_not_logged(client: Client):
     if sys.version_info < (3, 12):
         pytest.skip("This test currently fails frequently on 3.10 due to import bug")
@@ -10191,7 +10465,7 @@ class QuickActivityWorkflow:
                 break
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_quick_activity_swallows_cancellation(client: Client):
     async with new_worker(
         client,
@@ -10265,7 +10539,7 @@ class UseInWorkflow:
         return res
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_activities_replayer)
 async def test_in_workflow_sync(client: Client):
     async with new_worker(
         client,
@@ -10504,7 +10778,7 @@ class PreviousRunFailureWorkflow:
         raise ApplicationError("Intentional Failure")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_runtime_metadata_replayer)
 async def test_previous_run_failure(client: Client):
     async with new_worker(client, PreviousRunFailureWorkflow) as worker:
         handle = await client.start_workflow(
@@ -10590,7 +10864,7 @@ class SearchAttributeCodecChildWorkflow:
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.export_history(replay_factory=make_encryption_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_encryption_replayer)
 async def test_search_attribute_codec(client: Client, env_type: str):
     if env_type != "local":
         pytest.skip("Only testing search attributes on local which disables cache")
@@ -10657,7 +10931,7 @@ class WorkflowWithFailingActivityAndCodec:
             return "Handled encrypted failure successfully"
 
 
-@pytest.mark.export_history(replay_factory=make_encryption_replayer)
+@pytest.mark.export_history(replay_factory=make_workflow_encryption_replayer)
 async def test_activity_failure_with_encoded_payload_is_decoded_in_workflow(
     client: Client,
 ):
@@ -10771,7 +11045,7 @@ class RandomSeedTestWorkflow:
         self.continue_signal_received = True
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_runtime_metadata_replayer)
 async def test_random_seed_functionality(
     client: Client, worker: Worker, env: WorkflowEnvironment
 ):
@@ -10879,7 +11153,7 @@ class UncancelShieldActivityWorkflow:
         return self._activity_result
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_concurrency_replayer)
 async def test_workflow_uncancel_shield_activity(client: Client):
     """Verify that cancelling a shielded activity does not produce duplicate
     cancel commands or spurious error logs due to elevated cancellation counter.
@@ -10945,7 +11219,7 @@ class UncancelShieldChildWorkflow:
         return self._ready
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_concurrency_replayer)
 async def test_workflow_uncancel_shield_child_workflow(client: Client):
     """Verify that cancelling a shielded child workflow task does not produce
     duplicate RequestCancelExternalWorkflowExecution commands in history.
@@ -11025,7 +11299,7 @@ class UncancelShieldSignalExternalWorkflow:
         return self._ready
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_concurrency_replayer)
 async def test_workflow_uncancel_shield_signal_external(client: Client):
     """Verify that signal external workflow completes without spurious errors
     when the shield loop properly resets the cancellation counter.
@@ -11090,7 +11364,7 @@ class _CancelInFlightActivityWorkflow:
 
 
 @pytest.mark.asyncio
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_workflow_concurrency_replayer)
 async def test_workflow_cancel_no_shielded_future_log(
     client: Client, caplog: pytest.LogCaptureFixture
 ):

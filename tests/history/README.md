@@ -40,9 +40,8 @@ TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
 
 Explicit opt-ins cover workflow and activity behavior, client operations,
 Event Groups, update-with-start, and the replayer's completed, open, and failed
-executions. `replay_factories.default` shares the default configuration across
-test modules. Factories for codecs, payload/failure converters, custom runners,
-and dynamic workflow dispatch live in the test module that uses them.
+executions. Replay factories live in the test module that uses them, grouping
+related workflows with compatible converters, runners, and other settings.
 To collect these tests:
 
 ```sh

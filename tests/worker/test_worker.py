@@ -21,6 +21,7 @@ import temporalio.api.enums.v1
 import temporalio.common
 import temporalio.nexus
 import temporalio.service
+import temporalio.worker
 import temporalio.worker._worker
 from temporalio import activity, workflow
 from temporalio.api.workflowservice.v1 import (
@@ -71,7 +72,18 @@ from tests.helpers import (
 )
 from tests.helpers.fork import _ForkTestResult, _TestFork
 from tests.helpers.nexus import make_nexus_endpoint_name
-from tests.history import replay_factories as history
+
+
+def make_worker_lifecycle_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            WaitOnSignalWorkflow,
+            SimpleWorkflow,
+            CustomSlotSupplierWorkflow,
+            HeartbeatingFanOutWorkflow,
+            TestClientUpdateWorkflow,
+        ]
+    )
 
 
 def test_load_default_worker_binary_id():
@@ -269,7 +281,7 @@ class WaitOnSignalWorkflow:
         workflow.logger.info(f"Signal: {value}")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_worker_run_while_running_raises_already_started(client: Client):
     async with new_worker(
         client, WaitOnSignalWorkflow, activities=[say_hello]
@@ -305,7 +317,7 @@ async def test_worker_run_after_shutdown_raises_already_started(client: Client):
         await worker.run()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_worker_run_before_validation_finishes_raises_already_started(
     client: Client, monkeypatch: pytest.MonkeyPatch
 ):
@@ -398,7 +410,7 @@ async def test_worker_validate_fail_does_not_hang_shutdown(
         await asyncio.wait_for(run_in_context(), 10)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_resource_based_worker(client: Client):
     tuner = WorkerTuner.create_resource_based(
         target_memory_usage=0.5,
@@ -422,7 +434,7 @@ async def test_can_run_resource_based_worker(client: Client):
         await wf1.result()
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_composite_tuner_worker(client: Client):
     resource_based_options = ResourceBasedTunerConfig(0.5, 0.5)
     tuner = WorkerTuner.create_composite(
@@ -555,7 +567,7 @@ class CustomSlotSupplierWorkflow:
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_custom_slot_supplier(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
         pytest.skip("Nexus tests don't work under Java test server")
@@ -685,7 +697,7 @@ class SimpleWorkflow:
         return "hi"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_throwing_slot_supplier(client: Client):
     """Ensures a (mostly) broken slot supplier doesn't hose everything up"""
 
@@ -788,7 +800,7 @@ class HeartbeatingFanOutWorkflow:
         await asyncio.gather(*(run_one() for _ in range(total)))
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_custom_slot_supplier_with_heartbeating_activities(client: Client):
     """Regression test for the GIL <-> core-mutex deadlock (#1642).
 
@@ -1561,7 +1573,7 @@ async def test_child_workflows_can_use_versioning_override(
         assert await child.result() == expected_final_build_id
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_autoscaling_polling_worker(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1825,7 +1837,7 @@ class TestForkUseWorker(_TestFork):
         self.run(mp_fork_ctx)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_activity_client_updates_when_worker_client_changes(
     client: Client, env: WorkflowEnvironment
 ):

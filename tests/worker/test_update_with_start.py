@@ -38,7 +38,29 @@ from temporalio.testing import WorkflowEnvironment
 from tests.helpers import (
     new_worker,
 )
-from tests.history import replay_factories as history
+
+
+def make_update_attachment_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WorkflowWithUpdate])
+
+
+def make_update_interceptor_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UpdateWithStartInterceptorWorkflow])
+
+
+def make_update_start_payloads_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            WorkflowCanReturnDataClass,
+            NoParamWorkflow,
+            OneParamWorkflow,
+            TwoParamWorkflow,
+        ]
+    )
+
+
+def make_update_with_start_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WorkflowForUpdateWithStartTest])
 
 
 @activity.defn
@@ -78,7 +100,7 @@ class WorkflowForUpdateWithStartTest:
         self.received_done_signal = True
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 async def test_with_start_workflow_operation_cannot_be_reused(client: Client):
     async with new_worker(client, WorkflowForUpdateWithStartTest) as worker:
         start_op = WithStartWorkflowOperation(
@@ -113,7 +135,7 @@ class UpdateHandlerType(Enum):
     BLOCKING = "blocking"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 class TestUpdateWithStart:
     client: Client  # type: ignore[reportUninitializedInstanceVariable]
     workflow_id: str  # type: ignore[reportUninitializedInstanceVariable]
@@ -333,7 +355,7 @@ class TestUpdateWithStart:
             assert await update_handle.result() == "update-result-1"
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 async def test_update_with_start_sets_first_execution_run_id(
     client: Client, env: WorkflowEnvironment
 ):
@@ -413,7 +435,7 @@ async def test_update_with_start_sets_first_execution_run_id(
         assert (await start_op_4.workflow_handle()).first_execution_run_id is not None
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 async def test_update_with_start_workflow_already_started_error(
     client: Client, env: WorkflowEnvironment
 ):
@@ -560,7 +582,7 @@ class UpdateWithStartInterceptorWorkflow:
         return arg
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_interceptor_replayer)
 async def test_update_with_start_client_outbound_interceptor(
     client: Client, env: WorkflowEnvironment
 ):
@@ -676,7 +698,7 @@ class WorkflowCanReturnDataClass:
         return DataClass2(a=arg, b="update-result")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_workflow_and_update_can_return_dataclass(client: Client):
     async with new_worker(client, WorkflowCanReturnDataClass) as worker:
 
@@ -787,7 +809,7 @@ class TwoParamWorkflow:
         return UpdateResult(result=arg1 + "-" + arg2)
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_update_with_start_no_param(client: Client):
     async with new_worker(client, NoParamWorkflow) as worker:
         # No-params typed
@@ -825,7 +847,7 @@ async def test_update_with_start_no_param(client: Client):
         assert await wf_handle.result() == WorkflowResult(result="workflow-result")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_update_with_start_one_param(client: Client):
     async with new_worker(client, OneParamWorkflow) as worker:
         # One-param typed
@@ -867,7 +889,7 @@ async def test_update_with_start_one_param(client: Client):
         assert await wf_handle.result() == WorkflowResult(result="workflow-arg")
 
 
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_update_with_start_two_param(client: Client):
     async with new_worker(client, TwoParamWorkflow) as worker:
         # Two-params typed
@@ -1010,7 +1032,7 @@ class WorkflowWithUpdate:
         WorkflowIDReusePolicy.REJECT_DUPLICATE.name,
     ],
 )
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_attachment_replayer)
 async def test_update_with_start_always_attaches_to_completed_update(
     env: WorkflowEnvironment,
     workflow_behavior_name: str,
@@ -1086,7 +1108,7 @@ async def test_update_with_start_always_attaches_to_completed_update(
         WorkflowIDReusePolicy.REJECT_DUPLICATE.name,
     ],
 )
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_attachment_replayer)
 async def test_update_with_start_attaches_to_non_completed_update_in_running_workflow(
     env: WorkflowEnvironment,
     id_conflict_policy_name: str,
@@ -1159,7 +1181,7 @@ async def test_update_with_start_attaches_to_non_completed_update_in_running_wor
         WorkflowIDReusePolicy.REJECT_DUPLICATE.name,
     ],
 )
-@pytest.mark.export_history(replay_factory=history.default)
+@pytest.mark.export_history(replay_factory=make_update_attachment_replayer)
 async def test_update_with_start_does_not_attach_to_non_completed_update_in_closed_workflow(
     env: WorkflowEnvironment,
     id_conflict_policy_name: str,
