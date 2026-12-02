@@ -12,16 +12,11 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from tests.helpers import assert_event_subsequence, new_worker
 from tests.helpers.nexus import make_nexus_endpoint_name
-from tests.worker.test_workflow import CustomWorkflowRunner
+from tests.worker.test_workflow import CustomWorkflowRunner, WaitForCancelWorkflow
 
+# Cloud CI's namespace credentials cannot manage Nexus endpoints.
+# See https://github.com/temporalio/sdk-python/issues/1704.
 pytestmark = pytest.mark.requires_local_server
-
-
-@workflow.defn
-class WaitForCancelWorkflow:
-    @workflow.run
-    async def run(self) -> None:
-        await workflow.wait_condition(lambda: False)
 
 
 @nexusrpc.handler.service_handler
@@ -67,7 +62,7 @@ async def test_workflow_cancel_and_operation_start_in_same_activation(
     flag: _WorkflowLogicFlag | None,
     operation_cancel_requested: bool,
 ) -> None:
-    if env.supports_time_skipping:
+    if env.supports_time_skipping_v1:
         pytest.skip("Nexus tests don't work with time-skipping server")
 
     caller_task_queue = str(uuid.uuid4())
