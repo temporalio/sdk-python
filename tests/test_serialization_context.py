@@ -2075,6 +2075,8 @@ class PayloadEncryptionWorkflow:
         assert data == "inbound"
 
 
+# History export cannot reproduce this codec's keys: Replayer substitutes a
+# synthetic activity task queue for the one included in the encryption key.
 async def test_decode_context_matches_encode_context(
     client: Client,
 ):

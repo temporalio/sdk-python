@@ -44,7 +44,7 @@ Explicit opt-ins cover workflow and activity behavior, client operations,
 Event Groups, update-with-start, Nexus, workflow streams, Pydantic, and
 time-skipping. Replay factories live in the test module that uses them, grouping
 related workflows with compatible converters, runners, and other settings.
-The [export audit](EXPORT_AUDIT.md) records remaining coverage limitations.
+
 To collect opted-in tests:
 
 ```sh
