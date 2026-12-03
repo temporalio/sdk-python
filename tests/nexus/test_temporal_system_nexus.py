@@ -55,6 +55,22 @@ from temporalio.worker._workflow_instance import UnsandboxedWorkflowRunner
 from tests.test_extstore import InMemoryTestDriver
 
 
+def make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ExternalHandleSignalWithStartWorkflowCaller],
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=RejectOuterSystemNexusCodec(),
+            external_storage=temporalio.converter.ExternalStorage(
+                drivers=[InMemoryTestDriver()], payload_size_threshold=1
+            ),
+        ),
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        interceptors=[TracingWorkflowInterceptor()],
+    )
+
+
 def make_signal_with_start_uses_target_workflow_serialization_context_replayer() -> (
     temporalio.worker.Replayer
 ):
@@ -820,6 +836,9 @@ def test_system_nexus_payload_converter_restores_user_context_on_failure() -> No
 
 
 # Cloud namespaces created by CI do not have the System Nexus dynamic config.
+@pytest.mark.export_history(
+    replay_factory=make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer
+)
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize("use_default_task_queue", [False, True])
 async def test_external_workflow_handle_signal_with_start_workflow_uses_system_nexus(

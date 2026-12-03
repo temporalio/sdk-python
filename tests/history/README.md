@@ -107,6 +107,30 @@ corpus/
 - Namespace, workflow type, workflow ID, concrete run ID, and whether the execution
   was closed.
 - The normalized history fingerprint.
+- For in-memory external storage, an optional `in_memory_storage` index mapping
+  driver names and original claim keys to payload files and SHA-256 checksums.
+
+### In-memory external storage
+
+Collection snapshots payloads from `InMemoryTestDriver` and its subclasses.
+The replay factory must construct the corresponding drivers with their original
+names and configure the test's converters, codecs, and storage thresholds.
+Histories keep their original external-storage references.
+
+Payloads are stored in `payloads/<sha256>.payload` within each case, as exact
+serialized `Payload` bytes. Identical objects within a case share one file, and
+Git deduplicates identical file contents across cases. The payload index contributes
+to the case fingerprint, so identical history JSON backed by different payloads
+does not collapse into one case.
+
+Before each history, replay restores its archived entries under the original keys
+in the factory's drivers. Reads and new writes then use those drivers normally.
+Restoration replaces the previous case's entries, including writes produced during
+replay, so cases may reuse claim keys within a shared factory session.
+Missing objects, checksum mismatches, conflicting captured claims, and missing
+factory drivers fail validation.
+
+S3 and GCS payload capture and restoration are not supported.
 
 Manifests use schema version 2. Test code is resolved from `source_revision` in
 the SDK repository.

@@ -91,6 +91,20 @@ def make_payload_conversion_calls_follow_expected_sequence_and_contexts_replayer
     )
 
 
+def make_stored_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[EchoWorkflow, PayloadConversionWorkflow],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        namespace="default",
+        data_converter=temporalio.converter.DataConverter(
+            payload_converter_class=SerializationContextCompositePayloadConverter,
+            external_storage=temporalio.converter.ExternalStorage(
+                drivers=[InMemoryTestDriver()]
+            ),
+        ),
+    )
+
+
 def make_heartbeat_details_payload_conversion_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[HeartbeatDetailsSerializationContextTestWorkflow],
@@ -498,7 +512,12 @@ class PayloadConversionWorkflow:
                 replay_factory=make_payload_conversion_calls_follow_expected_sequence_and_contexts_replayer
             ),
         ),
-        True,
+        pytest.param(
+            True,
+            marks=pytest.mark.export_history(
+                replay_factory=make_stored_payload_conversion_replayer
+            ),
+        ),
     ],
 )
 async def test_payload_conversion_calls_follow_expected_sequence_and_contexts(

@@ -22,6 +22,7 @@ import temporalio.client
 import temporalio.service
 import temporalio.testing._workflow
 from tests.history.corpus import Corpus, factory_reference
+from tests.history.in_memory_storage import Snapshot, capture_drivers
 from tests.history.replay import has_replayable_workflow_task
 
 _REPORTS = pytest.StashKey[dict[str, pytest.TestReport]]()
@@ -101,6 +102,7 @@ class HistoryCollector:
         self.histories: dict[Execution, temporalio.client.WorkflowHistory] = {}
         self.frozen: set[Execution] = set()
         self._lock = asyncio.Lock()
+        self.in_memory_storage: Snapshot = {}
 
     def record(
         self,
@@ -206,6 +208,7 @@ class HistoryCollector:
                 run_id=execution.run_id,
                 history=history.to_json_dict(),
                 closed=closed,
+                in_memory_storage=self.in_memory_storage,
             )
 
 
@@ -304,7 +307,9 @@ async def _export_test_histories(  # pyright: ignore[reportUnusedFunction]
     monkeypatch.setattr(
         temporalio.testing._workflow._HasAServer, "shutdown", collect_before_shutdown
     )
-    yield
-    reports = request.node.stash.get(_REPORTS, {})
-    if all(report.passed for report in reports.values()):
-        await collector.capture()
+    with capture_drivers() as drivers:
+        yield
+        reports = request.node.stash.get(_REPORTS, {})
+        if all(report.passed for report in reports.values()):
+            await collector.capture()
+            collector.in_memory_storage = drivers.snapshot()

@@ -18,8 +18,9 @@ import sys
 import tarfile
 import tempfile
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import ExitStack
+from functools import partial
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -73,8 +74,19 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
     async def history_iterator(
         cases: Iterable[tuple[Path, temporalio.client.WorkflowHistory]],
         pending: dict[tuple[str, str], deque[Path]],
+        unreported: set[Path],
+        before_history: Callable[[Path], None] | None,
     ) -> AsyncIterator[temporalio.client.WorkflowHistory]:
+        nonlocal failures
         for path, history in cases:
+            if before_history:
+                try:
+                    before_history(path)
+                except Exception as err:  # noqa: BLE001 - validate other cases
+                    print(f"FAIL replay {path}: {err}", flush=True)
+                    unreported.remove(path)
+                    failures += 1
+                    continue
             # Prefix/reset cases can share execution IDs. Keep their file
             # identities in input order rather than overwriting a run-ID map.
             pending[(history.workflow_id, history.run_id)].append(path)
@@ -86,12 +98,26 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
         first = next(histories, None)
         if first is None:
             continue
+        before_history = None
         try:
             module, name = reference.split(":", 1)
             factory: Any = importlib.import_module(module)
             for part in name.split("."):
                 factory = getattr(factory, part)
-            replayer = factory()
+            if any("in_memory_storage" in manifest for _, manifest in cases):
+                # Import after selecting committed test sources. The driver
+                # class must be the one those factories instantiate.
+                from tests.history.in_memory_storage import capture_drivers
+
+                with capture_drivers() as drivers:
+                    replayer = factory()
+                before_history = partial(
+                    drivers.restore_case,
+                    manifests=dict(cases),
+                    baseline=drivers.snapshot(),
+                )
+            else:
+                replayer = factory()
             if not isinstance(replayer, temporalio.worker.Replayer):
                 raise TypeError("Replay factory must return a Replayer")
         except Exception as err:  # noqa: BLE001 - factories can raise arbitrary errors
@@ -105,7 +131,9 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
             # One session amortizes worker and sandbox registration across all
             # histories using this exact committed replay configuration.
             async with replayer.workflow_replay_iterator(
-                history_iterator(chain((first,), histories), pending)
+                history_iterator(
+                    chain((first,), histories), pending, unreported, before_history
+                )
             ) as results:
                 async for result in results:
                     key = (result.history.workflow_id, result.history.run_id)

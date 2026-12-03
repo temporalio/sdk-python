@@ -242,6 +242,7 @@ class Corpus:
         run_id: str,
         history: dict[str, Any],
         closed: bool,
+        in_memory_storage: Mapping[str, Mapping[str, bytes]] | None = None,
     ) -> bool:
         recipe = {
             "sdk_version": sdk_version,
@@ -252,6 +253,17 @@ class Corpus:
             "normalization_version": NORMALIZATION_VERSION,
         }
         fingerprint = history_fingerprint(history)
+        files: dict[str, bytes] = {}
+        storage: dict[str, Any] = {"version": 1, "drivers": {}}
+        if in_memory_storage:
+            for driver, payloads in sorted(in_memory_storage.items()):
+                entries = storage["drivers"].setdefault(driver, {})
+                for key, data in sorted(payloads.items()):
+                    checksum = hashlib.sha256(data).hexdigest()
+                    filename = f"payloads/{checksum}.payload"
+                    files[filename] = data
+                    entries[key] = {"file": filename, "sha256": checksum}
+            fingerprint = digest({"history": fingerprint, "in_memory_storage": storage})
         manifest = {
             "schema_version": SCHEMA_VERSION,
             **recipe,
@@ -265,10 +277,15 @@ class Corpus:
             "closed": closed,
             "history": "history.json",
         }
-        return _publish_directory(
-            self.directory / sdk_version / digest(recipe) / fingerprint,
+        if in_memory_storage:
+            manifest["in_memory_storage"] = storage
+        files.update(
             {
                 "manifest.json": canonical_json(manifest).encode(),
                 "history.json": canonical_json(history).encode(),
-            },
+            }
+        )
+        return _publish_directory(
+            self.directory / sdk_version / digest(recipe) / fingerprint,
+            files,
         )
