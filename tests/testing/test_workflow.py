@@ -47,12 +47,6 @@ def make_activity_wait_workflow_history_replayer() -> temporalio.worker.Replayer
     )
 
 
-def make_assert_fail_workflow_history_replayer() -> temporalio.worker.Replayer:
-    return temporalio.worker.Replayer(
-        workflows=[AssertFailWorkflow],
-    )
-
-
 @workflow.defn
 class SleepWorkflow:
     """Sleeps a parameterized duration. Returns the virtual clock at start and end.
@@ -236,7 +230,14 @@ class SimpleClientOutboundInterceptor(OutboundInterceptor):
         return await super().start_workflow(input)
 
 
-@pytest.mark.export_history(replay_factory=make_assert_fail_workflow_history_replayer)
+def make_assertion_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[AssertFailWorkflow],
+        workflow_failure_exception_types=[AssertionError],
+    )
+
+
+@pytest.mark.export_history(replay_factory=make_assertion_history_replayer)
 async def test_workflow_env_assert(client: Client):
     # Set the interceptor on the client. This used to fail for being
     # accidentally overridden.

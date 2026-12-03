@@ -187,13 +187,6 @@ def make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer() 
     )
 
 
-def make_update_handlers_workflow_history_replayer() -> temporalio.worker.Replayer:
-    return temporalio.worker.Replayer(
-        workflows=[UpdateHandlersWorkflow],
-        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
-    )
-
-
 def make_ticking_workflow_history_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[TickingWorkflow],
@@ -3466,6 +3459,11 @@ class LoggingWorkflow:
         return self._last_signal
 
 
+def make_logging_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[LoggingWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_logging_history_replayer)
 @pytest.mark.parametrize(
     "with_workflow_info",
     [True, False],
@@ -6695,9 +6693,6 @@ async def test_workflow_update_rejected_does_not_evaluate_conditions(client: Cli
         await handle.result()
 
 
-@pytest.mark.export_history(
-    replay_factory=make_update_handlers_workflow_history_replayer
-)
 async def test_workflow_update_task_fails(client: Client):
     # Need to not sandbox so behavior can change based on globals
     async with new_worker(
@@ -6776,9 +6771,6 @@ async def test_workflow_update_async_validator_dynamic_rejected(client: Client):
     ]
 
 
-@pytest.mark.export_history(
-    replay_factory=make_update_handlers_workflow_history_replayer
-)
 async def test_workflow_update_continue_as_new_fails_task(client: Client):
     # Continue-as-new is a control-flow BaseException. From an update handler
     # it must fail the workflow task, then retry the update rather than letting
@@ -10620,9 +10612,6 @@ async def test_quick_activity_swallows_cancellation(client: Client):
             assert cause.message == "Workflow cancelled"
 
 
-@pytest.mark.export_history(
-    replay_factory=make_task_fail_once_workflow_history_replayer
-)
 async def test_workflow_logging_trace_identifier(client: Client):
     with LogCapturer().logs_captured(
         temporalio.worker._workflow_instance.logger

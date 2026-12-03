@@ -310,7 +310,6 @@ async def test_replayer_workflow_not_registered(client: Client) -> None:
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_multiple_from_client(
     client: Client, env: WorkflowEnvironment
 ) -> None:

@@ -44,6 +44,16 @@ def factory_reference(factory: Callable[..., Any]) -> str:
     name = getattr(factory, "__qualname__", "")
     if not module or not name or "<" in name:
         raise ValueError("Replay factories must be importable module-level callables")
+    source = inspect.getsourcefile(factory)
+    module_path = Path(__file__).resolve().parents[2].joinpath(*module.split("."))
+    if source and Path(source).resolve() not in (
+        module_path.with_suffix(".py"),
+        module_path / "__init__.py",
+    ):
+        raise ValueError(
+            f"Replay factory module {module!r} does not resolve from the SDK root. "
+            "Add __init__.py to its test directories so pytest uses a package-qualified name."
+        )
     reference = f"{module}:{name}"
     if import_reference(reference) is not factory:
         raise ValueError(f"Replay factory does not resolve by import: {reference}")
