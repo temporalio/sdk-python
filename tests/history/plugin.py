@@ -37,6 +37,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=os.environ.get("TEMPORAL_TEST_HISTORY_DIR"),
         help="Accumulate replay histories from passing export_history-marked tests",
     )
+    parser.addoption(
+        "--history-baseline",
+        metavar="DIRECTORY",
+        default=os.environ.get("TEMPORAL_TEST_HISTORY_BASELINE"),
+        help="Skip structurally equivalent cases already retained in this corpus",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -46,10 +52,15 @@ def pytest_configure(config: pytest.Config) -> None:
         "zero-argument Replayer factory when --export-histories is enabled",
     )
     directory = config.getoption("--export-histories")
+    baseline = config.getoption("--history-baseline")
+    if baseline and not directory:
+        raise pytest.UsageError("--history-baseline requires --export-histories")
     if directory:
         try:
             config.stash[_CORPUS] = Corpus(
-                Path(directory).resolve(), Path(str(config.rootpath))
+                Path(directory).resolve(),
+                Path(str(config.rootpath)),
+                Path(baseline).resolve() if baseline else None,
             )
         except (ValueError, subprocess.CalledProcessError) as err:
             raise pytest.UsageError(str(err)) from err

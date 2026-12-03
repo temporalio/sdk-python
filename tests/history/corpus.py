@@ -12,7 +12,10 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from tests.history.dedup import Index
 
 from google.protobuf.descriptor import Descriptor
 
@@ -177,9 +180,15 @@ def _publish_directory(destination: Path, files: Mapping[str, bytes]) -> bool:
 
 
 class Corpus:
-    def __init__(self, directory: Path, source_root: Path) -> None:
-        self.directory = directory
+    def __init__(
+        self, directory: Path, source_root: Path, baseline: Path | None = None
+    ) -> None:
+        self.directory = directory.resolve()
         self.source_root = source_root.resolve()
+        if baseline is not None and not baseline.is_dir():
+            raise ValueError(f"History baseline directory does not exist: {baseline}")
+        self.baseline = baseline
+        self._dedup: Index | None = None
         self.source_revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD^{commit}"],
             cwd=self.source_root,
@@ -285,7 +294,39 @@ class Corpus:
                 "history.json": canonical_json(history).encode(),
             }
         )
-        return _publish_directory(
-            self.directory / sdk_version / digest(recipe) / fingerprint,
-            files,
+        from tests.history.dedup import Index
+
+        if self._dedup is None:
+            directories = [self.directory]
+            if self.baseline is not None and self.baseline.resolve() != self.directory:
+                directories.insert(0, self.baseline)
+            self._dedup = Index(self.source_root, directories)
+        equivalence_key = self._dedup.equivalence.key(
+            manifest, history, in_memory_storage
         )
+        if equivalence_key is not None and equivalence_key in self._dedup.cases:
+            return False
+        destination = self.directory / sdk_version / digest(recipe) / fingerprint
+        added = _publish_directory(destination, files)
+        if equivalence_key is None:
+            return added
+        # Publish the complete case before claiming its equivalence key. A crash
+        # may leave an extra case, but must never leave a claim without its data.
+        cache = self.directory / ".equivalence"
+        cache.mkdir(exist_ok=True)
+        (cache / ".gitignore").write_text("*\n")
+        claim = cache / equivalence_key
+        relative = destination.relative_to(self.directory).as_posix()
+        if not _publish_directory(claim, {"case": relative.encode()}):
+            previous = self.directory / (claim / "case").read_text()
+            if not previous.resolve().is_relative_to(self.directory):
+                raise ValueError(f"Invalid equivalence cache entry: {claim}")
+            if previous.is_dir():
+                self._dedup.add(equivalence_key, previous / "manifest.json")
+                if added and previous != destination:
+                    shutil.rmtree(destination)
+                    return False
+            # Stale caches are safe to ignore: retaining an extra case is better
+            # than discarding the only surviving representative.
+        self._dedup.add(equivalence_key, destination / "manifest.json")
+        return added

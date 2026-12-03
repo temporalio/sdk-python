@@ -138,6 +138,14 @@ def wheel_replay(
 
 def append_cases(source: Path, destination: Path, version: str, revision: str) -> int:
     pending = []
+    plan_path = source / "deduplication.json"
+    duplicates = {}
+    if plan_path.exists():
+        plan = json.loads(plan_path.read_text())
+        if plan.get("version") != 1 or not isinstance(plan.get("duplicates"), dict):
+            raise ValueError("Unsupported deduplication plan")
+        duplicates = plan["duplicates"]
+    retained: set[str] = set()
     for manifest_path, manifest in cases(
         source,
         version=version,
@@ -170,6 +178,34 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
                 actual.add(path.relative_to(folder).as_posix())
         if actual != allowed:
             raise ValueError(f"Unexpected or missing case files: {folder}")
+        relative = folder.relative_to(source).as_posix()
+        decision = duplicates.get(relative)
+        if decision:
+            if case_digest(folder) != decision["digest"]:
+                raise ValueError(f"Deduplication input changed: {folder}")
+            representative = decision["representative"]
+            origin = representative["origin"]
+            if origin not in {"source", "baseline"}:
+                raise ValueError("Invalid deduplication origin")
+            parts = Path(representative["path"]).parts
+            if (
+                len(parts) != 3
+                or parts[0] in {".", ".."}
+                or not FINGERPRINT.fullmatch(parts[1])
+                or not FINGERPRINT.fullmatch(parts[2])
+            ):
+                raise ValueError("Invalid deduplication representative")
+            root = source if origin == "source" else destination
+            previous = root.joinpath(*parts)
+            if not previous.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Deduplication representative escapes corpus")
+            if origin == "source" and representative["path"] not in retained:
+                raise ValueError("Deduplication representative is not retained")
+            if previous.is_dir() and case_digest(previous) == representative["digest"]:
+                # Baseline removal/change invalidates only this optimization.
+                # The already validated fresh case is kept instead.
+                continue
+        retained.add(relative)
         target_folder = destination / folder.relative_to(source)
         if not target_folder.resolve().is_relative_to(destination.resolve()):
             raise ValueError(f"Destination escapes corpus: {target_folder}")
@@ -209,6 +245,28 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
     return len(pending)
 
 
+def case_digest(folder: Path) -> str:
+    files = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Symlinks are not corpus data: {path}")
+        if path.is_file():
+            files[path.relative_to(folder).as_posix()] = hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+    canonical = json.dumps(files, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def wheel_deduplication(version: str, source: Path, baseline: Path) -> None:
+    verify_wheel(version)
+    sys.path.insert(0, str(REPOSITORY))
+    module = importlib.import_module("tests.history.dedup")
+    module.publication_plan(
+        REPOSITORY, source.resolve(), baseline.resolve(), source / "deduplication.json"
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -240,6 +298,10 @@ def main() -> int:
     append.add_argument("destination", type=Path)
     append.add_argument("--version", required=True)
     append.add_argument("--source-revision", required=True)
+    deduplication = commands.add_parser("deduplication-plan")
+    deduplication.add_argument("source", type=Path)
+    deduplication.add_argument("--baseline", type=Path, required=True)
+    deduplication.add_argument("--version", required=True)
     args = parser.parse_args()
     if args.command == "ref":
         value = corpus_ref(args.file)
@@ -271,6 +333,8 @@ def main() -> int:
         print(
             f"Added {append_cases(args.source, args.destination, args.version, args.source_revision)} files"
         )
+    elif args.command == "deduplication-plan":
+        wheel_deduplication(args.version, args.source, args.baseline)
     return 0
 
 
