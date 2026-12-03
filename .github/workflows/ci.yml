@@ -24,6 +24,9 @@ jobs:
         os: [ubuntu-latest, ubuntu-arm, macos-arm, windows-latest]
         include:
           - os: ubuntu-latest
+            python: "3.11"
+            historyTarget: true
+          - os: ubuntu-latest
             python: "3.15"
             docsTarget: true
             clippyLinter: true
@@ -54,6 +57,9 @@ jobs:
       - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8
       - run: uv tool install poethepoet
       - run: uv sync --all-extras
+      - name: Test history workflow helpers
+        if: ${{ matrix.historyTarget }}
+        run: python -m unittest discover -s .github/scripts/tests -v
       - run: poe bridge-lint
         if: ${{ matrix.clippyLinter }}
       - run: poe build-develop
@@ -61,8 +67,25 @@ jobs:
       - run: mkdir junit-xml
       - run: poe test ${{matrix.pytestExtraArgs}} -s --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
         timeout-minutes: 20
+        env:
+          TEMPORAL_TEST_HISTORY_DIR: ${{ matrix.historyTarget && 'build/test-histories' || '' }}
       - run: poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
         timeout-minutes: 20
+      - name: Validate and replay freshly exported histories
+        if: ${{ matrix.historyTarget }}
+        run: |
+          python .github/scripts/history_ci.py check build/test-histories \
+            --source-revision "$GITHUB_SHA" \
+            --environment local
+          uv run python -m tests.history.replay build/test-histories --jobs 4
+        timeout-minutes: 10
+      - name: Upload fresh histories
+        if: ${{ always() && matrix.historyTarget }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-histories--${{ github.run_attempt }}
+          path: build/test-histories
+          retention-days: 14
       - name: "Upload junit-xml artifacts"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -89,6 +112,46 @@ jobs:
         run: |
           npx doctoc README.md
           [[ -z $(git status --porcelain README.md) ]] || (git diff README.md; echo "README changed"; exit 1)
+
+  history-replay:
+    name: Replay approved history corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: temporalio/bridge -> target
+          key: ${{ env.pythonLocation }}
+      - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+        with:
+          version: "23.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8
+      - run: uv tool install poethepoet
+      - run: uv sync --all-extras
+      - run: poe build-develop
+      - name: Read approved corpus revision
+        id: history-ref
+        run: python .github/scripts/history_ci.py ref --github-output "$GITHUB_OUTPUT"
+      - name: Check out approved history corpus
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: ${{ steps.history-ref.outputs.sha }}
+          path: history-corpus
+          persist-credentials: false
+      - name: Fetch recorded SDK test sources
+        run: python .github/scripts/history_ci.py fetch-sources history-corpus/python
+      - run: uv run python -m tests.history.replay history-corpus/python --jobs 4 --expected-failures tests/history/expected-failures.json
+        timeout-minutes: 10
 
   # Verify the optional FIPS build: the Rust core must link aws-lc-fips-sys
   # (aws-lc-rs FIPS mode) and must NOT link `ring` (the cargo-tree guard, ported

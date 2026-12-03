@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 
 import temporalio
+import temporalio.workflow
 from tests.history import replay
 from tests.history.corpus import SCHEMA_VERSION, _publish_directory, canonical_json
 
@@ -54,6 +56,178 @@ def make_replayer():
 def make_other_replayer():
     return make_replayer()
 """
+
+
+def _expected_policy(
+    tmp_path: Path,
+) -> tuple[Path, Path, Path, dict[str, str]]:
+    directory = tmp_path / "corpus"
+    relative = "1.0/recipe/case/manifest.json"
+    case = directory / relative
+    case.parent.mkdir(parents=True)
+    case.write_text("{}")
+    entry = {
+        "case": relative,
+        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
+        "implementation": platform.python_implementation(),
+        "message": "[TMPRL1100] Nondeterminism error: a specific timer mismatch",
+        "reason": "A confirmed runtime-specific compatibility limitation",
+    }
+    policy = tmp_path / "expected.json"
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry]}))
+    return directory, case, policy, entry
+
+
+def test_expected_failure_runtime_scope(tmp_path: Path) -> None:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    assert replay._load_expected_failures(policy, directory) == {case: entry}
+    for key, value in [("python", "99.0"), ("implementation", "OtherRuntime")]:
+        changed = {**entry, key: value}
+        policy.write_text(json.dumps({"version": 1, "expected_failures": [changed]}))
+        assert replay._load_expected_failures(policy, directory) == {}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"case": "../recipe/case/manifest.json"},
+        {"case": "/absolute/recipe/case/manifest.json"},
+        {"case": "1.0/recipe/*/manifest.json"},
+        {"case": "1.0/recipe/case/other.json"},
+        {"case": "1.0/recipe/missing/manifest.json"},
+        {"python": "3.*"},
+        {"message": ""},
+        {"message": "[TMPRL1100] Nondeterminism error: "},
+        {"message": "nondeterminism"},
+        {"reason": ""},
+        {"unknown_field": "typo"},
+    ],
+)
+def test_expected_failure_rejects_invalid_rules(
+    tmp_path: Path, change: dict[str, str]
+) -> None:
+    directory, _, policy, entry = _expected_policy(tmp_path)
+    policy.write_text(
+        json.dumps({"version": 1, "expected_failures": [{**entry, **change}]})
+    )
+    with pytest.raises(ValueError):
+        replay._load_expected_failures(policy, directory)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        {"version": 2, "expected_failures": []},
+        {"version": 1, "expected_failures": {}},
+    ],
+)
+def test_expected_failure_rejects_invalid_policy(
+    tmp_path: Path, contents: dict[str, Any]
+) -> None:
+    directory, _, policy, _ = _expected_policy(tmp_path)
+    policy.write_text(json.dumps(contents))
+    with pytest.raises(ValueError):
+        replay._load_expected_failures(policy, directory)
+
+
+def test_expected_failure_rejects_duplicate_rules(tmp_path: Path) -> None:
+    directory, _, policy, entry = _expected_policy(tmp_path)
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry, entry]}))
+    with pytest.raises(ValueError, match="Duplicate"):
+        replay._load_expected_failures(policy, directory)
+
+
+def test_expected_failure_only_accepts_matching_nondeterminism(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, case, _, entry = _expected_policy(tmp_path)
+    expected = {case: entry}
+    error = temporalio.workflow.NondeterminismError("wrapper: " + entry["message"])
+    assert replay._report_replay_result(case, error, expected) == 0
+    assert capsys.readouterr().out.startswith("XFAIL ")
+    for path, failure, rules in [
+        (case, RuntimeError(entry["message"]), expected),
+        (case, temporalio.workflow.NondeterminismError("different error"), expected),
+        (case, error, {}),
+        (case.parent / "other.json", error, expected),
+    ]:
+        assert replay._report_replay_result(path, failure, rules) == 1
+        assert capsys.readouterr().out.startswith("FAIL replay ")
+
+
+def test_expected_failure_unexpected_pass_is_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, case, _, entry = _expected_policy(tmp_path)
+    assert replay._report_replay_result(case, None, {case: entry}) == 1
+    assert capsys.readouterr().out.startswith("XPASS ")
+    assert replay._report_replay_result(case, None, {}) == 0
+    assert capsys.readouterr().out.startswith("PASS ")
+
+
+async def test_expected_failures_are_forwarded_only_to_their_shard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, case, _, entry = _expected_policy(tmp_path)
+    other = case.parent / "other.json"
+    requests: list[dict[str, Any]] = []
+
+    class Process:
+        returncode: int | None = None
+        pid = 1
+
+        async def communicate(self, data: bytes) -> None:
+            requests.append(json.loads(data))
+            self.returncode = 0
+
+    async def create(*_args: Any, **_kwargs: Any) -> Process:
+        return Process()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", create)
+    assert (
+        await replay._run_shards(
+            [(1, tmp_path, [case]), (1, tmp_path, [other])],
+            directory=tmp_path,
+            sdk_path=tmp_path,
+            jobs=2,
+            expected={case: entry},
+        )
+        == 0
+    )
+    by_case = {r["manifests"][0]: r["expected_failures"] for r in requests}
+    assert by_case == {str(case): {str(case): entry}, str(other): {}}
+
+
+async def test_expected_failure_case_cannot_be_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, case, _, entry = _expected_policy(tmp_path)
+    case.write_text(
+        json.dumps(
+            {
+                "replay_factory": "tests.not_loaded:factory",
+                "workflow_id": "workflow",
+                "history": "history.json",
+            }
+        )
+    )
+    (case.parent / "history.json").write_text('{"events":[]}')
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    assert (
+        await replay._replay(
+            tmp_path,
+            [case],
+            Path(temporalio.__file__).resolve().parent.parent,
+            {case: entry},
+        )
+        == 1
+    )
+    assert (
+        "expected-failure case has no completed workflow tasks"
+        in capsys.readouterr().out
+    )
 
 
 def _git(repository: Path, *args: str) -> str:

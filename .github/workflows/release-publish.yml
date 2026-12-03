@@ -179,6 +179,151 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # No package-publication job depends on this job or the corpus PR.
+  history_cases:
+    name: Generate and validate release histories
+    needs: verify_artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    env:
+      VERSION: ${{ needs.verify_artifacts.outputs.version }}
+      RELEASE_SHA: ${{ needs.verify_artifacts.outputs.release_sha }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.verify_artifacts.outputs.release_sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8
+      - name: Install test dependencies without building the checkout
+        run: uv sync --frozen --all-extras --no-install-project
+      - name: Download verified release distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "release-dist-$VERSION" --dir release-dist
+      - name: Install and verify the compatible release wheel
+        run: |
+          uv pip install --python .venv/bin/python --no-deps --no-index \
+            --find-links release-dist "temporalio==$VERSION"
+          env -u PYTHONPATH .venv/bin/python .github/scripts/history_ci.py \
+            verify-wheel --version "$VERSION"
+      - name: Read approved corpus revision
+        id: history-ref
+        run: python .github/scripts/history_ci.py ref --github-output "$GITHUB_OUTPUT"
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: ${{ steps.history-ref.outputs.sha }}
+          path: history-corpus
+          persist-credentials: false
+      - name: Fetch recorded SDK test sources
+        run: python .github/scripts/history_ci.py fetch-sources history-corpus/python
+      - name: Replay approved corpus with the release wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
+            "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" wheel-replay \
+            "$GITHUB_WORKSPACE/history-corpus/python" \
+            --version "$VERSION" --jobs 4 \
+            --expected-failures "$GITHUB_WORKSPACE/tests/history/expected-failures.json"
+        timeout-minutes: 10
+      - name: Export local-server histories with the release wheel
+        run: |
+          env -u PYTHONPATH .venv/bin/python .github/scripts/history_ci.py \
+            wheel-tests --version "$VERSION" -- \
+            -m export_history -n 0 \
+            --export-histories="$PWD/build/release-histories"
+        timeout-minutes: 20
+      - name: Check release history provenance and coverage
+        run: |
+          python .github/scripts/history_ci.py check build/release-histories \
+            --version "$VERSION" --source-revision "$RELEASE_SHA" \
+            --environment local
+      - name: Replay new histories with their producing wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
+            "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" wheel-replay \
+            "$GITHUB_WORKSPACE/build/release-histories" \
+            --version "$VERSION" --jobs 4
+        timeout-minutes: 10
+      - name: Upload validated release histories
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: validated-histories-${{ needs.verify_artifacts.outputs.version }}
+          path: build/release-histories
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+      - name: Report missing corpus publisher configuration
+        if: ${{ vars.HISTORY_CORPUS_APP_ID == '' }}
+        run: echo "::warning::Histories are validated and archived, but automatic corpus PRs require HISTORY_CORPUS_APP_ID and HISTORY_CORPUS_APP_PRIVATE_KEY."
+
+  publish_history_corpus:
+    name: Open release corpus PR
+    needs:
+      - verify_artifacts
+      - history_cases
+      - smoke_pypi
+    if: ${{ vars.HISTORY_CORPUS_APP_ID != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: history-corpus-${{ needs.verify_artifacts.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.verify_artifacts.outputs.release_sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Download validated history artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify_artifacts.outputs.version }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name "validated-histories-$VERSION" --dir validated-histories
+      - name: Mint a corpus-only publication token
+        id: corpus-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.HISTORY_CORPUS_APP_ID }}
+          private-key: ${{ secrets.HISTORY_CORPUS_APP_PRIVATE_KEY }}
+          owner: temporalio
+          repositories: sdk-history-corpus
+          permission-contents: write
+          permission-pull-requests: write
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: temporalio/sdk-history-corpus
+          ref: main
+          path: history-corpus
+          token: ${{ steps.corpus-token.outputs.token }}
+          persist-credentials: false
+      - name: Append immutable cases and open or reuse a PR
+        env:
+          GH_TOKEN: ${{ steps.corpus-token.outputs.token }}
+          VERSION: ${{ needs.verify_artifacts.outputs.version }}
+          RELEASE_SHA: ${{ needs.verify_artifacts.outputs.release_sha }}
+        run: |
+          python .github/scripts/publish_history_corpus.py \
+            --source validated-histories --checkout history-corpus \
+            --version "$VERSION" --source-revision "$RELEASE_SHA" \
+            --repository temporalio/sdk-history-corpus \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
   publish_testpypi:
     name: Publish to TestPyPI
     needs: verify_artifacts
