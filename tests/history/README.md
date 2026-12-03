@@ -155,8 +155,56 @@ was killed during export.
 
 This layout can be committed to a separate Git repository. Release tags there
 can preserve immutable corpus snapshots while subsequent commits grow the
-development corpus. This implementation does not manage that repository or
-publish release artifacts.
+development corpus.
+
+## CI and releases
+
+CI checks two independent inputs on Linux/Python 3.11:
+
+- The `history-replay` job builds the candidate SDK and replays the approved
+  corpus pinned by `tests/history/corpus-ref`. It does not run the test suite.
+  Missing recorded SDK commits are fetched from the SDK's `origin` remote.
+- The existing Linux/Python 3.11 test-matrix entry exports histories during its
+  local-server and time-skipping V2 runs, then replays those new cases.
+  Other matrix entries do not export histories.
+
+To update the approved corpus, replace `corpus-ref` with the full commit SHA of
+the reviewed `temporalio/sdk-history-corpus` snapshot and open an SDK PR. CI
+validates the new pin before it is merged. Corpus default-branch changes do not
+automatically change SDK CI inputs.
+
+The release workflow's `history_cases` job installs a verified release wheel,
+runs export-enabled tests in both environments, and replays both the pinned
+corpus and its new cases using that wheel. The launcher checks the installed
+version and the Python/native module paths so checkout code cannot silently
+replace the wheel. Empty output, missing environments, wrong producing versions
+or source commits, and replay failures fail history validation.
+
+History generation runs in parallel with package publication. Neither PyPI
+publication nor draft-release creation depends on it. Validated cases are kept
+as a workflow artifact for 90 days; a failed history job can be retried without
+republishing the package.
+
+After history validation and the PyPI smoke test succeed, `publish_history_corpus`
+opens or reuses a `python-histories/<version>` PR in the corpus repository.
+Existing case directories keep their first representative; reruns neither rewrite
+them nor create duplicate PRs. Cases are never automatically removed.
+Merging the corpus PR and opening the subsequent SDK pin-update PR are manual.
+
+### Publisher setup
+
+Automatic corpus PRs require a GitHub App installed on
+`temporalio/sdk-history-corpus`, with **Contents: write** and
+**Pull requests: write** permissions. Configure these in `sdk-python`:
+
+- Repository variable `HISTORY_CORPUS_APP_ID`.
+- Actions secret `HISTORY_CORPUS_APP_PRIVATE_KEY`.
+
+Only the separate publication job receives this narrowly scoped token; it does
+not execute SDK tests or replay factories. Ordinary PR CI uses read-only access
+and needs no publisher credentials. Until the App is configured, collection and
+validation still run, the workflow emits a warning, and cases remain available
+in the validated-history artifact for manual publication.
 
 ## Replay
 
