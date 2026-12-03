@@ -391,8 +391,8 @@ _PRODUCER_IDS: dict[str, tuple[tuple[str, str], ...]] = {
         ("namespace", "namespace"),
         ("workflow_id", "Workflow id"),
         ("run_id", "run id"),
-        ("workflow_task_id", "Workflow Task id"),
         ("activity_id", "Activity id"),
+        ("seq", "Local Activity seq"),
     ),
     "workflow_activity": (
         ("namespace", "namespace"),

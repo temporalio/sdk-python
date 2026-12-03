@@ -20,8 +20,9 @@ def current_producer() -> temporalio.nexus.system.stream_service.Producer:
 
     For an Activity of a Workflow, the Producer has the Activity id and the id of
     its ``ActivityTaskScheduled`` event, so a later Activity that reuses the
-    Activity id is a separate Producer. A Local Activity keeps the identity of its
-    original schedule across retries, including retries after a Workflow timer.
+    Activity id is a separate Producer. For a Local Activity, it has the command
+    sequence number and the Activity id of the first schedule. Retries keep both,
+    also when a timer delays the retry.
 
     Raises:
         RuntimeError: The caller isn't in an Activity, or Core didn't give a

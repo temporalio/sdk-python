@@ -718,7 +718,7 @@ class _ActivityWorker:
             if start.HasField("workflow_task")
             else None,
             _local_activity_origin=(
-                start.local_activity_origin.workflow_task_id,
+                start.local_activity_origin.seq,
                 start.local_activity_origin.activity_id,
             )
             if start.HasField("local_activity_origin")
