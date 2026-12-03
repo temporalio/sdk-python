@@ -4,6 +4,7 @@ import asyncio
 import base64
 import json
 import os
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -68,7 +69,7 @@ def _expected_policy(
     entry = {
         "case": relative,
         "python": f"{sys.version_info.major}.{sys.version_info.minor}",
-        "implementation": replay.platform.python_implementation(),
+        "implementation": platform.python_implementation(),
         "message": "[TMPRL1100] Nondeterminism error: a specific timer mismatch",
         "reason": "A confirmed runtime-specific compatibility limitation",
     }
