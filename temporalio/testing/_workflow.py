@@ -493,10 +493,11 @@ class WorkflowEnvironment:
                 completion.
 
         Returns:
-            True if the fast-forward transition is observed; False if the
-            workflow terminates first.
+            True if the fast-forward transition is observed.
 
         Raises:
+            FastForwardInterruptedError: If the workflow ends before the
+                fast-forward reaches its target.
             RuntimeError: If called on a V1 or non-time-skipping environment.
         """
         raise RuntimeError(
@@ -571,6 +572,8 @@ class WorkflowEnvironment:
 
         Raises:
             ValueError: If ``duration`` is not positive.
+            FastForwardInterruptedError: If the schedule stops acting before the
+                fast-forward's full duration has been skipped.
             RuntimeError: If called on a V1 or non-time-skipping environment, or
                 if a later fast-forward replaced this one.
             TimeoutError: If ``timeout`` elapses first.
@@ -610,6 +613,8 @@ class WorkflowEnvironment:
 
         Raises:
             ValueError: If ``fast_forward_id`` is empty.
+            FastForwardInterruptedError: If the schedule stops acting before the
+                fast-forward's full duration has been skipped.
             RuntimeError: If called on a V1 or non-time-skipping environment.
             TimeoutError: If ``timeout`` elapses first.
         """
