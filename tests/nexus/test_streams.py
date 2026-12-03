@@ -62,7 +62,7 @@ def _default_producer(writer: _WriterInfo) -> Any:
         workflow_id=writer.workflow_id if in_workflow else None,
         workflow_run_id=writer.run_id if in_workflow else None,
         activity_run_id=None if in_workflow else writer.run_id,
-        workflow_task=WorkflowTaskAttempt(
+        _workflow_task=WorkflowTaskAttempt(
             writer.event_id + 3, writer.attempt + 1, writer.time
         )
         if writer.kind == "local_activity"
@@ -139,7 +139,7 @@ def test_a_writer_keeps_its_identity_and_attempt(kind: str, event_id: int) -> No
 def test_a_local_activity_requires_its_origin_to_identify_a_stream_producer() -> None:
     activity = ActivityEnvironment()
     activity.info = dataclasses.replace(
-        activity.info, is_local=True, workflow_task=WorkflowTaskAttempt(17, 2, None)
+        activity.info, is_local=True, _workflow_task=WorkflowTaskAttempt(17, 2, None)
     )
     with pytest.raises(RuntimeError, match="no scheduling origin"):
         activity.run(current_producer)
