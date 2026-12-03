@@ -19,29 +19,27 @@ BodyT = TypeVar("BodyT")
 
 
 class BufferedAppender(Generic[BodyT]):
-    """A buffer that writes the appends of one Stream in batches.
+    """A buffer that writes the appends to one Stream in batches.
 
     Use it in code that appends often, such as an Activity that streams model
-    tokens. :py:meth:`append` returns immediately and does no I/O. While no write
-    runs, the appender starts one on the next turn of the event loop, with the
-    Records that are buffered by then. Records that arrive during a write go into
-    the next batch. One write runs at a time, and the Records keep their order.
+    tokens. :py:meth:`append` returns immediately and does no I/O. When no write
+    is running, the appender starts one on the next turn of the event loop with
+    everything buffered so far. Records that arrive during a write go into the
+    next batch. Writes run one at a time, so Records keep their order.
 
-    Use it in ``async with``, or await :py:meth:`flush` before the code that
-    appends ends. Otherwise the last Records are written after that code ends,
-    and nobody gets the error of that write. For an Activity that has ended,
-    that write can come after a write of the next attempt.
+    Use it in ``async with``, or await :py:meth:`flush` before the appending code
+    ends. Otherwise the last write runs later and nobody gets its error. For an
+    Activity, that write can even come after a write of the next attempt.
 
-    ``await flush()`` is the backpressure point. The buffer has no bound, so code
-    that appends faster than the Store takes Records must await it from time to
-    time.
+    The buffer has no limit. Code that appends faster than the Store accepts
+    Records must await :py:meth:`flush` from time to time.
 
-    After a batch fails, the appender writes nothing more, so a reader sees no
-    gap. Each later :py:meth:`append` and :py:meth:`flush` raises the error of
-    that batch, or :exc:`RuntimeError` if the write was cancelled.
+    After a batch fails, the appender writes nothing more, so readers see no gap.
+    Later :py:meth:`append` and :py:meth:`flush` calls raise that batch's error,
+    or :exc:`RuntimeError` if the write was cancelled.
 
     The appender is for client and Activity code. Workflow code passes its
-    Records to one ``append`` call of its Stream.
+    Records to one ``append`` call on its Stream.
 
     .. warning::
         This API is experimental and subject to change.
@@ -53,15 +51,14 @@ class BufferedAppender(Generic[BodyT]):
         *,
         max_batch_records: int | None = None,
     ) -> None:
-        """Create an appender. It starts no write before the first append.
+        """Create an appender. Nothing is written before the first append.
 
         Args:
-            stream: The Stream to append to, from a client or from the client of
-                an Activity.
-            max_batch_records: The maximum number of Records of one batch. A
-                buffer with this many Records is written immediately. ``None``
-                means no maximum of the appender, and a batch over a limit of
-                the client's ``StreamConfig`` then fails.
+            stream: The Stream to append to, from a client or an Activity's client.
+            max_batch_records: Maximum number of Records in one batch. A buffer
+                that reaches it is written immediately. With ``None`` the
+                appender sets no maximum, and a batch over a ``StreamConfig``
+                limit fails.
 
         Raises:
             RuntimeError: The appender is created in Workflow code.
@@ -87,12 +84,12 @@ class BufferedAppender(Generic[BodyT]):
         self._unwritten = 0
 
     def append(self, *records: BodyT) -> None:
-        """Add one Record for each value to the buffer, and return immediately.
+        """Buffer one Record for each value and return immediately.
 
         Raises:
             temporalio.exceptions.StreamError: A batch failed, so the appender
                 takes no more Records.
-            RuntimeError: The write of a batch was cancelled.
+            RuntimeError: A batch write was cancelled.
         """
         if self._error:
             raise self._error
@@ -101,15 +98,15 @@ class BufferedAppender(Generic[BodyT]):
         self._schedule()
 
     async def flush(self) -> bytes | None:
-        """Write every Record that was appended before the call.
+        """Write every Record appended before the call.
 
         Returns:
-            The offset of the last written Record, or ``None`` if the appender
-            has written nothing.
+            The offset of the last written Record, or ``None`` if nothing was
+            written.
 
         Raises:
             temporalio.exceptions.StreamError: A batch failed.
-            RuntimeError: The write of a batch was cancelled before the call.
+            RuntimeError: A batch write was cancelled before the call.
         """
         target = self._appended
         while self._settled < target:
@@ -124,10 +121,10 @@ class BufferedAppender(Generic[BodyT]):
 
     @property
     def unwritten(self) -> int:
-        """Number of Records of the failed batch and of the buffer behind it.
+        """Number of Records in the failed batch and in the buffer behind it.
 
-        The appender wrote none of the buffer. The Store may still have taken the
-        failed batch, if only its answer was lost.
+        None of the buffer was written. The Store may still have the failed batch
+        if only its answer was lost.
         """
         return self._unwritten
 

@@ -43,13 +43,13 @@ class _Batch:
 
 @dataclass
 class _Writer:
-    """What a Stream keeps of one of its Producers."""
+    """What a Stream keeps for one Producer."""
 
     window: collections.deque[_Batch]
     """The last batches that the Producer wrote, oldest first."""
 
     newest: _Attempt = ()
-    """The latest attempt of the Producer that wrote."""
+    """The Producer's latest attempt that wrote."""
 
 
 @dataclass
@@ -58,7 +58,7 @@ class _Stream:
     """The request id of the create that made the Stream."""
 
     expires_at: float
-    """The time of the event loop at which the Stream expires."""
+    """Event loop time at which the Stream expires."""
 
     records: list[StreamRecord] = field(default_factory=list)
     writers: dict[bytes, _Writer] = field(default_factory=dict)
@@ -74,11 +74,11 @@ class MemoryStreamStore(StreamStore):
     """Stream Store that keeps its Streams in the memory of this process.
 
     It's for tests and local runs, and it shows what a Store does. A client and a
-    Worker see the same Streams only through the same instance, in one event loop.
+    Worker share Streams only through the same instance, in one event loop.
 
-    The Store has no limit of a batch, since the limits are those of the
-    :py:class:`temporalio.client.StreamConfig` of the caller. A read with no
-    ``max_records`` or no ``max_bytes`` has no limit of that kind.
+    The Store has no batch limit of its own. The limits come from the caller's
+    :py:class:`temporalio.client.StreamConfig`. A read with no ``max_records`` or
+    no ``max_bytes`` has no limit of that kind.
 
     .. warning::
         This API is experimental and subject to change.
@@ -95,18 +95,16 @@ class MemoryStreamStore(StreamStore):
         """Create a memory Store.
 
         Args:
-            name: The name of the Store in a
-                :py:class:`temporalio.client.StreamConfig`.
-            retention: How long after its create, or after its last append that
-                wrote a batch, a Stream expires. Defaults to 7 days. A resend and
-                a create of a Stream that exists don't start it again.
-            resend_window: The number of recent batches of each Producer of a
-                Stream whose request ids the Store remembers, so that it writes
-                a resend of one of them only once. Defaults to 16, and must be
-                at least 1, since a Store remembers the last batch of a Producer.
-            fence: Whether the Store fences. If true, an append of an attempt
-                fails with ``STREAM_ERROR_REASON_FENCED`` once a later attempt of
-                its Producer has written to the Stream.
+            name: The Store name in a :py:class:`temporalio.client.StreamConfig`.
+            retention: How long a Stream lives after its create or its last append
+                that wrote a batch. Defaults to 7 days. A resend, or a create of
+                an existing Stream, doesn't restart it.
+            resend_window: Number of recent batches per Producer whose request
+                ids the Store remembers, so that it writes a resend only once.
+                Defaults to 16 and must be at least 1.
+            fence: Whether the Store fences. If true, an append fails with
+                ``STREAM_ERROR_REASON_FENCED`` once a later attempt of its
+                Producer has written to the Stream.
         """
         if resend_window is not None and resend_window < 1:
             raise ValueError("resend_window must be greater than zero.")
@@ -253,9 +251,7 @@ def _kind(producer: Producer) -> google.protobuf.message.Message:
 
 
 def _producer_key(producer: Producer) -> bytes:
-    """Return what identifies a Producer, which is its kind with the ids of that
-    kind and without its attempt.
-    """
+    """Return a Producer's identity, which is its kind and ids without its attempt."""
     key = Producer()
     key.CopyFrom(producer)
     kind = _kind(key)
@@ -265,14 +261,13 @@ def _producer_key(producer: Producer) -> bytes:
 
 
 def _attempt(producer: Producer) -> _Attempt:
-    """Return a value that orders the attempts of one Producer, as the attempt key
-    of SDK Core does.
+    """Return a value that orders the attempts of one Producer, as SDK Core's
+    attempt key does.
 
-    Two attempts compare by the Workflow Task first (its started event id, its
-    attempt number, its started time), and then by the Activity attempt (its
-    scheduled time, its attempt number). A field that the kind of the Producer
-    doesn't have, or that is negative, is zero. So every write of a client has
-    the same attempt.
+    Attempts compare by the Workflow Task first (started event id, attempt
+    number, started time), then by the Activity attempt (scheduled time, attempt
+    number). A field that the Producer kind doesn't have, or that is negative,
+    counts as zero. So every client write has the same attempt.
     """
     attempt = getattr(_kind(producer), "attempt", None)
     task, scheduled, number = WorkflowTaskAttempt(), ActivityAttempt(), 0

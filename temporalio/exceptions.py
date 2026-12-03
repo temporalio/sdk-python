@@ -479,10 +479,10 @@ class NexusOperationError(FailureError):
 class StreamError(ApplicationError):
     """Error raised when a Stream call fails.
 
-    Client, Activity and Workflow code all get this class for a failed Stream
-    call, with no other error around it, and :py:attr:`reason` says why the call
-    failed. A call that fails with ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` may
-    succeed on another try, so it's the only reason that isn't ``non_retryable``.
+    Client, Activity and Workflow code all get this error with no wrapper, and
+    :py:attr:`reason` says why the call failed. Only
+    ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` is retryable, because another try
+    may succeed.
 
     .. warning::
         This API is experimental and subject to change.
