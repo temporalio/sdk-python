@@ -152,7 +152,7 @@ jobs:
           persist-credentials: false
       - name: Fetch recorded SDK test sources
         run: python .github/scripts/history_ci.py fetch-sources history-corpus/python
-      - run: uv run python -m tests.history.replay history-corpus/python --jobs 4
+      - run: uv run python -m tests.history.replay history-corpus/python --jobs 4 --expected-failures tests/history/expected-failures.json
         timeout-minutes: 10
 
   # Verify the optional FIPS build: the Rust core must link aws-lc-fips-sys

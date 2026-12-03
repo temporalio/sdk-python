@@ -231,7 +231,8 @@ jobs:
           env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
             "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" wheel-replay \
             "$GITHUB_WORKSPACE/history-corpus/python" \
-            --version "$VERSION" --jobs 4
+            --version "$VERSION" --jobs 4 \
+            --expected-failures "$GITHUB_WORKSPACE/tests/history/expected-failures.json"
         timeout-minutes: 10
       - name: Export local-server histories with the release wheel
         run: |

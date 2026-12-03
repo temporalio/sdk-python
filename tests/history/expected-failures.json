@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "expected_failures": [
+    {
+      "case": "1.37.0/44081ad02cf3de6f041090674c7f7eb1b7179b4f69d5240fc626af7a6dc37535/d3818cedc59e5c6dff5966b6e603c1c0bf4ce9a1738e5887f465274bde66b8e7/manifest.json",
+      "python": "3.11",
+      "implementation": "CPython",
+      "message": "[TMPRL1100] Nondeterminism error: Update machine does not handle this event: HistoryEvent(id: 6, TimerStarted)",
+      "reason": "This CPython 3.13 recording of update-handler semaphore timeout behavior uses asyncio.wait_for scheduling that differs on CPython 3.11."
+    },
+    {
+      "case": "1.37.0/8d61eabb43a77378d563e52d88d1cdd0513a7f0f75501c1490e6af7503b9df56/fe23811e29acd65b9e815b6a86dc4fb685591308265f5af961543667067e18da/manifest.json",
+      "python": "3.11",
+      "implementation": "CPython",
+      "message": "[TMPRL1100] Nondeterminism error: Update machine does not handle this event: HistoryEvent(id: 6, TimerStarted)",
+      "reason": "This CPython 3.13 recording of update-handler lock timeout behavior uses asyncio.wait_for scheduling that differs on CPython 3.11."
+    },
+    {
+      "case": "1.37.0/ca5955be73a3c433379f9797af554138f72b464a645a87c931e1b0bfd95e8182/f98b1731830d95cdc16c73926ce2d9e733414f02dc1b54e8f5ec846ab3d95791/manifest.json",
+      "python": "3.11",
+      "implementation": "CPython",
+      "message": "[TMPRL1100] Nondeterminism error: Timer fired event did not have expected timer id 4, it was 2!",
+      "reason": "This CPython 3.13 recording of coroutine semaphore timeout behavior uses asyncio.wait_for scheduling that differs on CPython 3.11."
+    }
+  ]
+}

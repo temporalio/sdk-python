@@ -113,7 +113,9 @@ def wheel_tests(version: str, arguments: list[str]) -> int:
     return int(pytest.main(arguments))
 
 
-def wheel_replay(version: str, directory: Path, jobs: int) -> int:
+def wheel_replay(
+    version: str, directory: Path, jobs: int, expected_failures: Path | None = None
+) -> int:
     verify_wheel(version)
     sys.path.insert(0, str(REPOSITORY))
     replay = importlib.import_module("tests.history.replay")
@@ -126,6 +128,8 @@ def wheel_replay(version: str, directory: Path, jobs: int) -> int:
         "--jobs",
         str(jobs),
     ]
+    if expected_failures is not None:
+        sys.argv.extend(["--expected-failures", str(expected_failures.resolve())])
     try:
         return int(replay.main())
     finally:
@@ -230,6 +234,7 @@ def main() -> int:
     replay.add_argument("directory", type=Path)
     replay.add_argument("--version", required=True)
     replay.add_argument("--jobs", type=int, default=4)
+    replay.add_argument("--expected-failures", type=Path)
     append = commands.add_parser("append")
     append.add_argument("source", type=Path)
     append.add_argument("destination", type=Path)
@@ -259,7 +264,9 @@ def main() -> int:
     elif args.command == "verify-wheel":
         verify_wheel(args.version)
     elif args.command == "wheel-replay":
-        return wheel_replay(args.version, args.directory, args.jobs)
+        return wheel_replay(
+            args.version, args.directory, args.jobs, args.expected_failures
+        )
     elif args.command == "append":
         print(
             f"Added {append_cases(args.source, args.destination, args.version, args.source_revision)} files"

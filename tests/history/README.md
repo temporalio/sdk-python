@@ -208,6 +208,24 @@ and needs no publisher credentials. Until the App is configured, collection and
 validation still run, the workflow emits a warning, and cases remain available
 in the validated-history artifact for manual publication.
 
+### Known replay incompatibilities
+
+Replay is strict by default. The approved-corpus CI check explicitly supplies
+`--expected-failures tests/history/expected-failures.json` for reviewed, existing
+compatibility limitations. Each entry names one immutable case, an exact Python
+minor version and implementation, the specific nondeterminism message, and a
+reason. There are no wildcard case selections or automatic additions.
+
+Every history still executes. A matching `NondeterminismError` is reported as
+`XFAIL` without failing the job. A different error, a load/setup/session failure,
+or an unexpected pass (`XPASS`) fails the job. An unexpected pass requires
+reviewing or removing the obsolete exception. Rules for other runtimes are
+inactive; stale case references and malformed policies are errors.
+
+The same policy applies when a release wheel checks the approved corpus, but
+**not** when CI or release collection replays freshly generated histories.
+Those must pass without exceptions on their producing SDK/runtime.
+
 ## Replay
 
 With the candidate SDK available in the current Python environment:
