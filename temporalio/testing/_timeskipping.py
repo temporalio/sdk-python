@@ -600,7 +600,8 @@ class TimeSkipper:
         desc: temporalio.client.ScheduleDescription,
     ) -> str | None:
         """If a schedule has nothing left to do, return a string saying why,
-        otherwise None."""
+        otherwise None.
+        """
         state = desc.schedule.state
         if state.paused:
             return None
