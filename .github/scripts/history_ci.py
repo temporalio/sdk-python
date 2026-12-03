@@ -142,8 +142,12 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
         source,
         version=version,
         revision=revision,
-        environments=["local", "time-skipping-v2"],
+        environments=["local"],
     ):
+        if manifest["workflow_environment"] != "local":
+            raise ValueError(
+                f"Only local-server histories can be published: {manifest_path}"
+            )
         folder = manifest_path.parent
         if manifest["history"] != "history.json":
             raise ValueError(f"Unexpected history path: {manifest_path}")

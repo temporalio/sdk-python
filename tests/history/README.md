@@ -165,8 +165,9 @@ CI checks two independent inputs on Linux/Python 3.11:
   corpus pinned by `tests/history/corpus-ref`. It does not run the test suite.
   Missing recorded SDK commits are fetched from the SDK's `origin` remote.
 - The existing Linux/Python 3.11 test-matrix entry exports histories during its
-  local-server and time-skipping V2 runs, then replays those new cases.
-  Other matrix entries do not export histories.
+  local-server run, then replays those new cases. Time-skipping V2 tests still
+  run normally, without exporting histories. Other matrix entries do not export
+  histories.
 
 To update the approved corpus, replace `corpus-ref` with the full commit SHA of
 the reviewed `temporalio/sdk-history-corpus` snapshot and open an SDK PR. CI
@@ -176,7 +177,7 @@ If branch protection enumerates required checks, add `Replay approved history
 corpus` to that list.
 
 The release workflow's `history_cases` job installs a verified release wheel,
-runs export-enabled tests in both environments, and replays both the pinned
+runs export-enabled tests against the local server, and replays both the pinned
 corpus and its new cases using that wheel. The launcher checks the installed
 version and the Python/native module paths so checkout code cannot silently
 replace the wheel. Empty output, missing environments, wrong producing versions

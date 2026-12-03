@@ -71,14 +71,12 @@ jobs:
           TEMPORAL_TEST_HISTORY_DIR: ${{ matrix.historyTarget && 'build/test-histories' || '' }}
       - run: poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
         timeout-minutes: 20
-        env:
-          TEMPORAL_TEST_HISTORY_DIR: ${{ matrix.historyTarget && 'build/test-histories' || '' }}
       - name: Validate and replay freshly exported histories
         if: ${{ matrix.historyTarget }}
         run: |
           python .github/scripts/history_ci.py check build/test-histories \
             --source-revision "$GITHUB_SHA" \
-            --environment local --environment time-skipping-v2
+            --environment local
           uv run python -m tests.history.replay build/test-histories --jobs 4
         timeout-minutes: 10
       - name: Upload fresh histories

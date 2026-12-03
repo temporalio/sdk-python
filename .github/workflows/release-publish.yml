@@ -241,18 +241,11 @@ jobs:
             -m export_history -n 0 \
             --export-histories="$PWD/build/release-histories"
         timeout-minutes: 20
-      - name: Export time-skipping histories with the release wheel
-        run: |
-          env -u PYTHONPATH .venv/bin/python .github/scripts/history_ci.py \
-            wheel-tests --version "$VERSION" -- \
-            -m export_history -n 0 --workflow-environment time-skipping-v2 \
-            --export-histories="$PWD/build/release-histories"
-        timeout-minutes: 20
       - name: Check release history provenance and coverage
         run: |
           python .github/scripts/history_ci.py check build/release-histories \
             --version "$VERSION" --source-revision "$RELEASE_SHA" \
-            --environment local --environment time-skipping-v2
+            --environment local
       - name: Replay new histories with their producing wheel
         working-directory: ${{ runner.temp }}
         run: |

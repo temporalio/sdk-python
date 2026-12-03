@@ -29,7 +29,7 @@ class HistoryWorkflowTests(unittest.TestCase):
         self.source = self.root / "generated"
         self.destination = self.root / "approved"
         self.local = self.make_case("local", "1")
-        self.skipping = self.make_case("time-skipping-v2", "2")
+        self.other = self.make_case("local", "2")
 
     def make_case(self, environment, digit):
         folder = self.source / VERSION / ("a" * 64) / (digit * 64)
@@ -66,6 +66,7 @@ class HistoryWorkflowTests(unittest.TestCase):
                 history_ci.corpus_ref(path)
 
     def test_check_requires_each_generation_environment(self):
+        self.change_manifest(self.other, workflow_environment="time-skipping-v2")
         result = history_ci.cases(
             self.source,
             version=VERSION,
@@ -103,6 +104,12 @@ class HistoryWorkflowTests(unittest.TestCase):
             "first-run",
         )
         self.assertEqual((retained / "history.json").read_text(), '{"events":[]}')
+
+    def test_append_rejects_time_skipping_before_any_writes(self):
+        self.change_manifest(self.other, workflow_environment="time-skipping-v2")
+        with self.assertRaisesRegex(ValueError, "Only local-server histories"):
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
+        self.assertFalse(self.destination.exists())
 
     def test_append_refuses_conflicting_recipe_without_modification(self):
         history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
