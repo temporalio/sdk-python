@@ -254,6 +254,13 @@ jobs:
             "$GITHUB_WORKSPACE/build/release-histories" \
             --version "$VERSION" --jobs 4
         timeout-minutes: 10
+      - name: Plan structural deduplication against the approved corpus
+        working-directory: ${{ runner.temp }}
+        run: |
+          env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
+            "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" deduplication-plan \
+            "$GITHUB_WORKSPACE/build/release-histories" \
+            --baseline "$GITHUB_WORKSPACE/history-corpus/python" --version "$VERSION"
       - name: Upload validated release histories
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

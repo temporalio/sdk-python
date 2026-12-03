@@ -87,6 +87,49 @@ The CLI option takes precedence over the environment variable. Normal runs do
 not collect histories or validate factories. Export failures fail the test run;
 they are not silently treated as missing coverage.
 
+### Structural deduplication
+
+Export keeps the first representative of an equivalent workflow, replay factory,
+and history structure. The rule is the same within a test run, between test names
+and commits, and across producing SDK versions. To also compare against an existing
+corpus outside the export directory:
+
+```sh
+poe test --export-histories=/path/to/new-cases \
+  --history-baseline=/path/to/approved/python
+# Or set TEMPORAL_TEST_HISTORY_BASELINE alongside TEMPORAL_TEST_HISTORY_DIR.
+```
+
+The baseline is read-only. Missing SDK source commits or dependencies that cannot
+be resolved statically cause a case to be kept, not discarded. Source inspection
+reads Git objects and does not import or execute recorded factories.
+The factory check deliberately requires matching source/dependency fingerprints;
+different wrappers that happen to construct the same configuration can miss
+deduplication. Workflow fingerprints include referenced test helpers, base classes,
+models, constants and string annotations. SDK/library imports identify the API
+dependency rather than pinning the implementation under test.
+
+The comparison ignores application payload values, SDK version labels and
+automatic unversioned build IDs, including matching IDs in reset-point metadata.
+It retains payload counts and encodings, external-storage representation, event
+ordering and attributes, SDK feature flags, and marker control data such as patch
+decisions and local-activity sequencing. Local-server and time-skipping coverage
+remain separate. Unknown marker data is retained conservatively.
+Histories and stored payloads themselves are never rewritten.
+
+Equivalent xdist publications use a private, Git-ignored `.equivalence/` cache.
+Complete data is published before its claim; an interrupted or stale cache may
+leave an extra representative but cannot suppress the only surviving case.
+Existing published cases are never automatically removed.
+Cases listed in the SDK's expected-replay-failure policy are not used as baseline
+representatives for fresh cases.
+
+To inspect possible duplicates without changing the corpus:
+
+```sh
+uv run python -m tests.history.dedup /path/to/corpus --output /tmp/duplicates.json
+```
+
 ## Corpus format
 
 ```text
@@ -193,6 +236,14 @@ opens or reuses a `python-histories/<version>` PR in the corpus repository.
 Existing case directories keep their first representative; reruns neither rewrite
 them nor create duplicate PRs. Cases are never automatically removed.
 Merging the corpus PR and opening the subsequent SDK pin-update PR are manual.
+
+After fresh replay succeeds, generation attaches an artifact-local deduplication
+plan against the pinned corpus. The complete fresh cases remain in the artifact.
+Publication checks that each decision still refers to the exact case bytes
+validated by generation. A changed or removed baseline representative causes the
+fresh case to be appended instead; publication never loads SDK test code with its
+App token. If every case is already represented, no corpus PR is needed. The plan
+is not committed to the corpus.
 
 ### Publisher setup
 

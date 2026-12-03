@@ -14,7 +14,13 @@ def test_history_plugin_lifecycle(tmp_path: Path) -> None:
     (source / "tests/__init__.py").write_text("")
     (package / "__init__.py").write_text("")
     (source / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
-    for name in ("plugin.py", "corpus.py", "replay.py", "in_memory_storage.py"):
+    for name in (
+        "plugin.py",
+        "corpus.py",
+        "replay.py",
+        "in_memory_storage.py",
+        "dedup.py",
+    ):
         (package / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     (source / "pyproject.toml").write_text("""
 [tool.pytest.ini_options]
