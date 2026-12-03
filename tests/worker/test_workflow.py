@@ -161,12 +161,6 @@ from tests.helpers.metrics import PromMetricMatcher
 from tests.helpers.time_skipping import skip_if_time_skipping_v1_unsupported
 
 
-def make_task_fail_once_workflow_history_replayer() -> temporalio.worker.Replayer:
-    return temporalio.worker.Replayer(
-        workflows=[TaskFailOnceWorkflow],
-    )
-
-
 def make_long_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[LongSleepWorkflow, StackTraceWorkflow],
@@ -190,14 +184,6 @@ def make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer() 
 def make_ticking_workflow_history_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[TickingWorkflow],
-    )
-
-
-def make_workflow_dynamic_config_fn_failure_history_replayer() -> (
-    temporalio.worker.Replayer
-):
-    return temporalio.worker.Replayer(
-        workflows=[WorkflowDynamicConfigFnFailure],
     )
 
 
@@ -3601,9 +3587,6 @@ class TaskFailOnceWorkflow:
         )
 
 
-@pytest.mark.export_history(
-    replay_factory=make_task_fail_once_workflow_history_replayer
-)
 async def test_workflow_logging_task_fail(client: Client):
     with LogCapturer().logs_captured(
         activity.logger.base_logger, temporalio.worker._workflow_instance.logger
@@ -10111,9 +10094,6 @@ class WorkflowDynamicConfigFnFailure:
         raise RuntimeError("Should never actually run")
 
 
-@pytest.mark.export_history(
-    replay_factory=make_workflow_dynamic_config_fn_failure_history_replayer
-)
 async def test_workflow_dynamic_config_failure(client: Client):
     async with new_worker(client, WorkflowDynamicConfigFnFailure) as worker:
         handle = await client.start_workflow(
@@ -10196,9 +10176,6 @@ async def test_activity_benign_error_not_logged(client: Client):
             assert capturer.find_log("Completing activity as failed") != None
 
 
-@pytest.mark.export_history(
-    replay_factory=make_simple_local_activity_workflow_history_replayer
-)
 async def test_workflow_missing_local_activity(client: Client):
     async with new_worker(
         client, SimpleLocalActivityWorkflow, activities=[custom_error_activity]
@@ -10235,9 +10212,6 @@ async def test_workflow_missing_local_activity_but_dynamic(client: Client):
         assert res == "say_hello"
 
 
-@pytest.mark.export_history(
-    replay_factory=make_simple_local_activity_workflow_history_replayer
-)
 async def test_workflow_missing_local_activity_no_activities(client: Client):
     async with new_worker(
         client,

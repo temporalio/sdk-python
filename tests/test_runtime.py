@@ -48,12 +48,6 @@ def make_hello_workflow_history_replayer() -> temporalio.worker.Replayer:
     )
 
 
-def make_task_fail_workflow_history_replayer() -> temporalio.worker.Replayer:
-    return temporalio.worker.Replayer(
-        workflows=[TaskFailWorkflow],
-    )
-
-
 @workflow.defn
 class HelloWorkflow:
     @workflow.run
@@ -235,7 +229,6 @@ class TaskFailWorkflow:
         raise RuntimeError("Intentional error")
 
 
-@pytest.mark.export_history(replay_factory=make_task_fail_workflow_history_replayer)
 async def test_runtime_task_fail_log_forwarding(env: WorkflowEnvironment):
     # Client with lo capturing runtime
     log_queue: queue.Queue[logging.LogRecord] = queue.Queue()

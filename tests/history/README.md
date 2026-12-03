@@ -24,6 +24,8 @@ interceptors, plugins, and workflow runners explicitly in the factory as needed.
 Factories cannot depend on live fixtures, closures, or lambdas. Secrets needed by
 a factory must come from the replay environment, never the corpus.
 Factories must be defined in the SDK's committed test sources.
+Factory modules must resolve from the SDK repository root. Keep their test
+directories importable as packages with `__init__.py`.
 
 Tests whose executions need incompatible replay configurations should not opt in.
 Only tests that pass setup, call, and teardown contribute cases. Histories may
@@ -39,17 +41,14 @@ TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
 ```
 
 Explicit opt-ins cover workflow and activity behavior, client operations,
-Event Groups, update-with-start, and the replayer's completed, open, and failed
-executions. Replay factories live in the test module that uses them, grouping
+Event Groups, update-with-start, Nexus, workflow streams, Pydantic, and
+time-skipping. Replay factories live in the test module that uses them, grouping
 related workflows with compatible converters, runners, and other settings.
-To collect these tests:
+The [export audit](EXPORT_AUDIT.md) records remaining coverage limitations.
+To collect opted-in tests:
 
 ```sh
-poe test tests/worker/test_workflow.py tests/worker/test_activity.py \
-  tests/worker/test_event_groups.py tests/worker/test_update_with_start.py \
-  tests/worker/test_worker.py tests/worker/test_workflow_flags.py \
-  tests/worker/test_replayer.py tests/test_client.py \
-  -m export_history --export-histories=/path/to/corpus
+poe test -m export_history --export-histories=/path/to/corpus
 ```
 
 Opt-ins exclude tests that create no executions, deliberately cause

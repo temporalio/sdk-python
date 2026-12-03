@@ -88,7 +88,6 @@ def _forwarding_runtime(logger: logging.Logger) -> Runtime:
     )
 
 
-@pytest.mark.export_history(replay_factory=make_large_payload_workflow_history_replayer)
 async def test_oversized_payload_fails_task_with_error_log(env: WorkflowEnvironment):
     """An oversized workflow completion is proactively failed by worker, which logs [TMPRL1103]."""
     if env.supports_time_skipping_v1:
@@ -147,7 +146,6 @@ async def test_oversized_payload_fails_task_with_error_log(env: WorkflowEnvironm
                 )
 
 
-@pytest.mark.export_history(replay_factory=make_large_payload_workflow_history_replayer)
 async def test_disable_payload_error_limit_sends_to_server(env: WorkflowEnvironment):
     """With the opt-out, worker does not pre-fail; the oversized payload reaches (and is rejected by)
     the server."""
