@@ -13,6 +13,18 @@ in the inventory at `9d804585`.
 - Tests that are skipped in a particular environment may remain opted in.
   A marker is not a guarantee of a retained history for every parameter.
 
+## Validation snapshot
+
+The new exports produced **390 retained histories**, covering **187** contributing
+test definitions. All **793** histories in the combined current-SDK corpus
+(403 previous and 390 new) replayed successfully.
+
+The collection run passed 312 parametrized cases and skipped six; the V2-only
+cancellation case subsequently passed collection and replay with
+`--workflow-environment time-skipping-v2`. V1 time-skipping cases could not run
+on the ARM host. One candidate was left unexported after its existing test failed
+against the pinned `nexus-rpc` API.
+
 ## Categories
 
 | Disposition | Test definitions |
@@ -467,7 +479,7 @@ does not discover schedule actions started by the server.
 | `tests/worker/test_workflow.py::test_workflow_enhanced_stack_trace` | 2 |
 | `tests/worker/test_workflow.py::test_workflow_external_enhanced_stack_trace` | 1 |
 | `tests/worker/test_workflow.py::test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v1` | 0 |
-| `tests/worker/test_workflow.py::test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v2` | 0 |
+| `tests/worker/test_workflow.py::test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v2` | 1 |
 | `tests/worker/test_workflow.py::test_workflow_replace_worker_client` | 2 |
 | `tests/worker/test_workflow.py::test_workflow_missing_local_activity_but_dynamic` | 1 |
 | `tests/worker/test_workflow.py::test_activity_pause_cancellation_details` | 1 |
