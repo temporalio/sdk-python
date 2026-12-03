@@ -159,8 +159,9 @@ global___PatchedMarkerData = PatchedMarkerData
 
 @typing.final
 class StreamAppendMarkerData(google.protobuf.message.Message):
-    """JSON data of a `core_stream_append` marker. Its `bytes` fields are Base64. An empty marker
-    separates a task that has an open append from the next task when chunking is on.
+    """JSON data of a `core_stream_append` marker. Its `bytes` fields are Base64. A marker with no
+    result keeps a task that has an open append apart from the next task in a replay with chunking
+    on.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -175,7 +176,9 @@ class StreamAppendMarkerData(google.protobuf.message.Message):
     ]: ...
     @property
     def pending_origin(self) -> global___StreamAppendOrigin:
-        """Replay must resend outstanding writes with the original Producer, attempt and request id."""
+        """Set if the task completed with an open append that it issued. A new Worker resends each of
+        them with this Producer attempt and the same request id.
+        """
 
     def __init__(
         self,
@@ -197,6 +200,10 @@ global___StreamAppendMarkerData = StreamAppendMarkerData
 
 @typing.final
 class StreamAppendOrigin(google.protobuf.message.Message):
+    """The Workflow Task that issued the appends `first_seq` to `last_seq` that had no result when the
+    task completed.
+    """
+
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     FIRST_SEQ_FIELD_NUMBER: builtins.int

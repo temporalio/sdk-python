@@ -66,11 +66,11 @@ class WorkflowActivation(google.protobuf.message.Message):
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
     * Stream results share this slot with local activity resolutions, for the same reason. Both
-     are recorded in markers that replay scans ahead for. Each marker entry has the index of the
-     activation that delivered it. Both kinds share that index, so replay delivers every result
-     in its original activation. Within one activation, Stream results go first in `seq` order,
-     then local activity resolutions. A task with a Stream marker replays in its recorded
-     activations.
+     are recorded in markers that replay scans ahead for, and each marker entry has the index of
+     the activation that delivered it. Both kinds share that index. A task with a Stream marker
+     replays in its recorded activations, and so does each task of a History with chunking off.
+     Within one activation, Stream results go first in `seq` order, then local activity
+     resolutions.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
