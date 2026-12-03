@@ -852,13 +852,16 @@ class ScheduleActionStartWorkflow(ScheduleAction):
                 self.typed_search_attributes,
                 action.start_workflow.search_attributes,
             )
-        if self.headers:
+        if self.headers and self._from_raw:
+            temporalio.common._apply_headers(
+                self.headers, action.start_workflow.header.fields
+            )
+        elif self.headers:
             await _apply_headers(
                 self.headers,
                 action.start_workflow.header.fields,
                 client.config(active_config=True)["header_codec_behavior"]
-                == HeaderCodecBehavior.CODEC
-                and not self._from_raw,
+                == HeaderCodecBehavior.CODEC,
                 client.data_converter._with_store_context(
                     StorageDriverStoreContext(namespace=client.namespace)
                 ),
@@ -1208,6 +1211,14 @@ class ScheduleInfo:
     last_updated_at: datetime | None
     """When the schedule was last updated."""
 
+    time_skipping_info: temporalio.common.TimeSkippingInfo | None = None
+    """Time-skipping state for this schedule, or `None` if time skipping has
+    never been enabled on it.
+
+    .. warning::
+       This API is experimental and unstable.
+    """
+
     @staticmethod
     def _from_proto(info: temporalio.api.schedule.v1.ScheduleInfo) -> ScheduleInfo:
         return ScheduleInfo(
@@ -1228,6 +1239,11 @@ class ScheduleInfo:
             created_at=info.create_time.ToDatetime().replace(tzinfo=timezone.utc),
             last_updated_at=info.update_time.ToDatetime().replace(tzinfo=timezone.utc)
             if info.HasField("update_time")
+            else None,
+            time_skipping_info=temporalio.common.TimeSkippingInfo._from_proto(
+                info.time_skipping_info
+            )
+            if info.HasField("time_skipping_info")
             else None,
         )
 

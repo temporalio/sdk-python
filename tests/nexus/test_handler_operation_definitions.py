@@ -3,9 +3,11 @@ Test that operation_handler decorator results in operation definitions with the 
 and input/output types.
 """
 
+import typing
 import warnings
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from inspect import Signature
+from typing import Any, ClassVar, cast
 
 import nexusrpc.handler
 import pytest
@@ -102,20 +104,15 @@ async def test_collected_operation_names(
         assert actual_op.output_type == expected_op.output_type
 
 
-def test_unsafe_narrow_context_annotations_warn_and_drop_input_type():
-    """Unsafe context annotations warn and prevent input type inference.
-
-    Decorators construct a specific context type at runtime. If a handler annotates a
-    narrower or unrelated context type, the decorator cannot safely call it, so we
-    should warn and avoid using the handler annotation to infer operation input type.
-    """
+def test_unsafe_narrow_parameter_annotations_warn_and_drop_input_type():
+    """Narrower SDK parameter annotations prevent inference of the input type."""
 
     with pytest.warns(
         UserWarning,
-        match="Expected parameter 1 .* TemporalStartOperationContext",
+        match="Expected parameter 1 .* TemporalNexusClient",
     ):
 
-        class MyTemporalOpCtx(nexus.TemporalStartOperationContext):
+        class MyTemporalNexusClient(nexus.TemporalNexusClient):
             def custom_method(self):
                 raise NotImplementedError
 
@@ -123,8 +120,7 @@ def test_unsafe_narrow_context_annotations_warn_and_drop_input_type():
             @nexus.temporal_operation  # type: ignore[arg-type]
             async def op(
                 self,
-                _ctx: MyTemporalOpCtx,
-                _client: nexus.TemporalNexusClient,
+                _client: MyTemporalNexusClient,
                 _input: Input,
             ) -> nexus.TemporalOperationResult[Output]:
                 raise NotImplementedError
@@ -158,13 +154,8 @@ def test_unsafe_narrow_context_annotations_warn_and_drop_input_type():
     assert workflow_op.output_type == Output
 
 
-def test_safe_broader_context_annotations_preserve_input_type_without_warnings():
-    """Safe context annotations preserve input type inference without warnings.
-
-    A handler can safely annotate a context parameter with the exact runtime context
-    type or a broader base type. These cases should keep handler-derived operation
-    input metadata intact.
-    """
+def test_safe_broader_parameter_annotations_preserve_input_type_without_warnings():
+    """Broader SDK parameter annotations preserve inference of the input type."""
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -173,8 +164,7 @@ def test_safe_broader_context_annotations_preserve_input_type_without_warnings()
             @nexus.temporal_operation
             async def op(
                 self,
-                _ctx: nexusrpc.handler.StartOperationContext,
-                _client: nexus.TemporalNexusClient,
+                _client: object,
                 _input: Input,
             ) -> nexus.TemporalOperationResult[Output]:
                 raise NotImplementedError
@@ -198,3 +188,102 @@ def test_safe_broader_context_annotations_preserve_input_type_without_warnings()
         assert isinstance(op, nexusrpc.Operation)
         assert op.input_type == Input
         assert op.output_type == Output
+
+
+_TuplePayload = tuple[str, int]
+
+
+@pytest.mark.parametrize(
+    ("annotation", "output_type"),
+    [
+        (Signature.empty, None),
+        (Any, None),
+        (type(None), type(None)),
+        (nexus.TemporalOperationResult, None),
+        (nexus.TemporalOperationResult[None], type(None)),
+        (nexus.TemporalOperationResult[_TuplePayload], _TuplePayload),
+    ],
+)
+@pytest.mark.parametrize(
+    "result",
+    [
+        nexus.TemporalOperationResult[None].sync(None),
+        nexus.TemporalOperationResult[None].async_token("backing-token"),
+    ],
+)
+async def test_temporal_operation_passes_through_wrapped_results(
+    annotation: Any,
+    output_type: type | None,
+    result: nexus.TemporalOperationResult[None],
+):
+    class Handler:
+        async def start(self, _client: nexus.TemporalNexusClient, _input: None) -> Any:
+            return result
+
+    if annotation is Signature.empty:
+        del Handler.start.__annotations__["return"]
+    else:
+        Handler.start.__annotations__["return"] = annotation
+
+    method = nexus.temporal_operation(Handler.start)
+    op = nexusrpc.get_operation(method)
+    assert op
+    assert op.output_type is output_type
+    handler = getattr(method, "__nexus_operation_factory__")(Handler())
+    client = cast(nexus.TemporalNexusClient, object())
+    assert await handler.start_operation(client, None) is result
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        nexus.TemporalOperationResult[str],
+        Any,
+        Signature.empty,
+        str,
+    ],
+)
+async def test_temporal_operation_wraps_bare_results(annotation: Any):
+    class Handler:
+        async def start(self, _client: nexus.TemporalNexusClient, _input: None) -> Any:
+            return "payload"
+
+    if annotation is Signature.empty:
+        del Handler.start.__annotations__["return"]
+    else:
+        Handler.start.__annotations__["return"] = annotation
+
+    method = nexus.temporal_operation(Handler.start)
+    handler = getattr(method, "__nexus_operation_factory__")(Handler())
+    client = cast(nexus.TemporalNexusClient, object())
+    assert await handler.start_operation(client, None) == (
+        nexus.TemporalOperationResult.sync("payload")
+    )
+
+
+@pytest.mark.parametrize(
+    "annotation",
+    [
+        Output | None,
+        typing.Literal["a", "b"],
+    ],
+)
+async def test_temporal_operation_accepts_direct_payload_annotations(
+    annotation: Any,
+):
+    value = Output()
+
+    class Handler:
+        async def start(self, _client: nexus.TemporalNexusClient, _input: None) -> Any:
+            return value
+
+    Handler.start.__annotations__["return"] = annotation
+    method = nexus.temporal_operation(Handler.start)
+    op = nexusrpc.get_operation(method)
+    assert op
+    assert op.output_type == annotation
+    handler = getattr(method, "__nexus_operation_factory__")(Handler())
+    client = cast(nexus.TemporalNexusClient, object())
+    result = await handler.start_operation(client, None)
+    assert isinstance(result, nexus.TemporalOperationResult)
+    assert result.value is value

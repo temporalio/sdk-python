@@ -279,15 +279,6 @@ class DataConverter(WithSerializationContext):
                 payload = (await self.encode([v]))[0]
             memo.fields[k].CopyFrom(payload)
 
-    async def _transform_outbound_payload(
-        self, payload: temporalio.api.common.v1.Payload
-    ) -> temporalio.api.common.v1.Payload:
-        if self.payload_codec:
-            payload = (await self.payload_codec.encode([payload]))[0]
-        if self.external_storage:
-            payload = await self.external_storage._store_payload(payload)
-        return (await self._encode_reference_payload_sequence([payload]))[0]
-
     async def _transform_outbound_payloads(
         self, payloads: temporalio.api.common.v1.Payloads
     ):
@@ -300,16 +291,6 @@ class DataConverter(WithSerializationContext):
         )
         for i, payload in enumerate(encoded_payloads):
             payloads.payloads[i].CopyFrom(payload)
-
-    async def _transform_inbound_payload(
-        self, payload: temporalio.api.common.v1.Payload
-    ) -> temporalio.api.common.v1.Payload:
-        payload = (await self._decode_reference_payload_sequence([payload]))[0]
-        if self.external_storage:
-            payload = await self.external_storage._retrieve_payload(payload)
-        if self.payload_codec:
-            payload = (await self.payload_codec.decode([payload]))[0]
-        return payload
 
     async def _transform_inbound_payloads(
         self, payloads: temporalio.api.common.v1.Payloads
