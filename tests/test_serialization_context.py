@@ -57,6 +57,53 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from temporalio.worker._workflow_instance import UnsandboxedWorkflowRunner
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_async_activity_completion_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[AsyncActivityCompletionSerializationContextTestWorkflow, WaitForSignalWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_child_workflow_codec_with_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ChildWorkflowCodecTestWorkflow, EchoWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_codec=PayloadCodecWithContext()))
+
+def make_codec_with_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CodecTestWorkflow], namespace='default', data_converter=temporalio.converter.DataConverter(payload_codec=PayloadCodecWithContext()))
+
+def make_external_workflow_signal_and_cancel_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ExternalWorkflowCanceller, ExternalWorkflowSignaler, ExternalWorkflowTarget], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_failure_converter_with_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[FailureConverterTestWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(failure_converter_class=FailureConverterWithContext))
+
+def make_heartbeat_details_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[HeartbeatDetailsSerializationContextTestWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_local_activity_codec_with_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[LocalActivityCodecTestWorkflow], namespace='default', data_converter=temporalio.converter.DataConverter(payload_codec=PayloadCodecWithContext()))
+
+def make_local_activity_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[LocalActivityWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_pydantic_converter_with_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[PydanticContextWorkflow], namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=PydanticConverterWithContext))
+
+def make_query_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[QuerySerializationContextTestWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_signal_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[SignalSerializationContextTestWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_update_payload_conversion_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UpdateSerializationContextTestWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(payload_converter_class=SerializationContextCompositePayloadConverter))
+
+def make_workflow_nexus_failure_converter_has_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[NexusOperationFailureTestWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), namespace='default', data_converter=temporalio.converter.DataConverter(failure_converter_class=NexusFailureConverterWithContext))
+
+def make_workflow_nexus_payload_codec_receives_context_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[NexusOperationTestWorkflow], namespace='default', data_converter=temporalio.converter.DataConverter(payload_codec=NexusContextMarkerPayloadCodec({NexusSerializationContext(endpoint='workflow-red-nexus-endpoint', service='NexusOperationTestServiceHandler', operation='operation'): b'red', NexusSerializationContext(endpoint='workflow-blue-nexus-endpoint', service='NexusOperationTestServiceHandler', operation='operation'): b'blue'})))
+
+
 
 @dataclass
 class TraceItem:
@@ -345,6 +392,7 @@ class HeartbeatDetailsSerializationContextTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_heartbeat_details_payload_conversion_replayer)
 async def test_heartbeat_details_payload_conversion(client: Client):
     """Test that heartbeat details are decoded with activity context."""
     workflow_id = str(uuid.uuid4())
@@ -438,6 +486,7 @@ class LocalActivityWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_local_activity_payload_conversion_replayer)
 async def test_local_activity_payload_conversion(client: Client):
     workflow_id = str(uuid.uuid4())
     task_queue = str(uuid.uuid4())
@@ -558,6 +607,7 @@ class AsyncActivityCompletionSerializationContextTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_async_activity_completion_payload_conversion_replayer)
 async def test_async_activity_completion_payload_conversion(
     client: Client,
 ):
@@ -718,6 +768,7 @@ class SignalSerializationContextTestWorkflow:
         self.signal_received = data
 
 
+@pytest.mark.export_history(replay_factory=make_signal_payload_conversion_replayer)
 async def test_signal_payload_conversion(
     client: Client,
 ):
@@ -790,6 +841,7 @@ class QuerySerializationContextTestWorkflow:
         return input
 
 
+@pytest.mark.export_history(replay_factory=make_query_payload_conversion_replayer)
 async def test_query_payload_conversion(
     client: Client,
 ):
@@ -872,6 +924,7 @@ class UpdateSerializationContextTestWorkflow:
             raise ApplicationError("Rejected", input)
 
 
+@pytest.mark.export_history(replay_factory=make_update_payload_conversion_replayer)
 @pytest.mark.parametrize("pass_validation", [True, False])
 async def test_update_payload_conversion(
     client: Client,
@@ -982,6 +1035,7 @@ class ExternalWorkflowCanceller:
         return TraceData()
 
 
+@pytest.mark.export_history(replay_factory=make_external_workflow_signal_and_cancel_payload_conversion_replayer)
 @pytest.mark.timeout(10)
 async def test_external_workflow_signal_and_cancel_payload_conversion(
     client: Client,
@@ -1134,6 +1188,7 @@ class FailureConverterWithContext(DefaultFailureConverter, WithSerializationCont
         return super().from_failure(failure, payload_converter)
 
 
+@pytest.mark.export_history(replay_factory=make_failure_converter_with_context_replayer)
 async def test_failure_converter_with_context(client: Client):
     workflow_id = str(uuid.uuid4())
     task_queue = str(uuid.uuid4())
@@ -1283,6 +1338,7 @@ class CodecTestWorkflow:
         return data
 
 
+@pytest.mark.export_history(replay_factory=make_codec_with_context_replayer)
 async def test_codec_with_context(client: Client):
     workflow_id = str(uuid.uuid4())
     task_queue = str(uuid.uuid4())
@@ -1350,6 +1406,7 @@ class LocalActivityCodecTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_local_activity_codec_with_context_replayer)
 async def test_local_activity_codec_with_context(client: Client):
     """Test that codec gets correct context with is_local=True for local activities."""
     workflow_id = str(uuid.uuid4())
@@ -1442,6 +1499,7 @@ class ChildWorkflowCodecTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_child_workflow_codec_with_context_replayer)
 async def test_child_workflow_codec_with_context(client: Client):
     workflow_id = str(uuid.uuid4())
     task_queue = str(uuid.uuid4())
@@ -1889,6 +1947,7 @@ class NexusFailureConverterWithContext(
         return super().from_failure(failure, payload_converter)
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_nexus_payload_codec_receives_context_replayer)
 @pytest.mark.requires_local_server
 async def test_workflow_nexus_payload_codec_receives_context(
     env: WorkflowEnvironment,
@@ -2127,6 +2186,7 @@ async def test_standalone_nexus_payload_codec_receives_context(
         }
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_nexus_failure_converter_has_context_replayer)
 @pytest.mark.requires_local_server
 async def test_workflow_nexus_failure_converter_has_context(
     env: WorkflowEnvironment,
@@ -2380,6 +2440,7 @@ class PydanticContextWorkflow:
         return data
 
 
+@pytest.mark.export_history(replay_factory=make_pydantic_converter_with_context_replayer)
 async def test_pydantic_converter_with_context(client: Client):
     wf_id = str(uuid.uuid4())
     task_queue = str(uuid.uuid4())

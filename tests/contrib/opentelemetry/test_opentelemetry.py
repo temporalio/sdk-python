@@ -40,6 +40,74 @@ from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 from tests.helpers import LogCapturer
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_opentelemetry_always_create_workflow_spans_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[SimpleWorkflow], interceptors=[TracingInterceptor(tracer, always_create_workflow_spans=True)])
+
+def make_opentelemetry_baggage_propagation_basic_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[ReadBaggageTestWorkflow], interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_baggage_propagation_local_activity_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[LocalActivityBaggageTestWorkflow], interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_baggage_propagation_with_retries_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[RetryBaggageTestWorkflow], interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_benign_exception_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[BenignWorkflow], interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_context_restored_after_activity_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[ContextClearWorkflow], interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_interceptor_works_if_no_context_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[SimpleNoContextWorkflow], interceptors=[TracingInterceptor(tracer)])
+
+def _initialize_replay_notifications() -> None:
+    global ready_for_update, ready_for_update_with_start
+    ready_for_update = asyncio.Semaphore(0)
+    ready_for_update_with_start = asyncio.Semaphore(0)
+
+def make_opentelemetry_tracing_replayer() -> temporalio.worker.Replayer:
+    _initialize_replay_notifications()
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[TracingWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_tracing_nexus_replayer() -> temporalio.worker.Replayer:
+    _initialize_replay_notifications()
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[ExpectCancelNexusWorkflow, TracingWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), interceptors=[TracingInterceptor(tracer)])
+
+def make_opentelemetry_tracing_update_with_start_replayer() -> temporalio.worker.Replayer:
+    _initialize_replay_notifications()
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[TracingWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), interceptors=[TracingInterceptor(tracer)])
+
+def make_workflow_signal_with_start_propagates_trace_headers_replayer() -> temporalio.worker.Replayer:
+    provider = TracerProvider()
+    tracer = provider.get_tracer(__name__)
+    return temporalio.worker.Replayer(workflows=[SignalWithStartCallerWorkflow, SignalWithStartHeaderWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), interceptors=[TracingInterceptor(tracer)])
+
+
 
 @dataclass
 class TracingActivityParam:
@@ -257,6 +325,7 @@ class TracingWorkflow:
         pass
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_signal_with_start_propagates_trace_headers_replayer)
 @pytest.mark.requires_local_server
 async def test_workflow_signal_with_start_propagates_trace_headers(
     client: Client, env: WorkflowEnvironment
@@ -292,6 +361,7 @@ async def test_workflow_signal_with_start_propagates_trace_headers(
     )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_tracing_replayer)
 async def test_opentelemetry_tracing(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
     if env.supports_time_skipping:
@@ -427,6 +497,7 @@ async def test_opentelemetry_tracing(client: Client, env: WorkflowEnvironment):
     ]
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_tracing_update_with_start_replayer)
 async def test_opentelemetry_tracing_update_with_start(
     client: Client, env: WorkflowEnvironment
 ):
@@ -520,6 +591,7 @@ async def test_opentelemetry_tracing_update_with_start(
     ]
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_tracing_nexus_replayer)
 @pytest.mark.requires_local_server
 async def test_opentelemetry_tracing_nexus(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
@@ -629,6 +701,7 @@ class SimpleWorkflow:
         return "done"
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_always_create_workflow_spans_replayer)
 async def test_opentelemetry_always_create_workflow_spans(client: Client):
     # Create a tracer that has an in-memory exporter
     exporter = InMemorySpanExporter()
@@ -695,6 +768,7 @@ class BenignWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_benign_exception_replayer)
 async def test_opentelemetry_benign_exception(client: Client):
     # Create a tracer that has an in-memory exporter
     exporter = InMemorySpanExporter()
@@ -769,6 +843,7 @@ class ReadBaggageTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_baggage_propagation_basic_replayer)
 async def test_opentelemetry_baggage_propagation_basic(client_with_tracing: Client):
     task_queue = f"task_queue_{uuid.uuid4()}"
     async with Worker(
@@ -810,6 +885,7 @@ class LocalActivityBaggageTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_baggage_propagation_local_activity_replayer)
 async def test_opentelemetry_baggage_propagation_local_activity(
     client_with_tracing: Client,
 ):
@@ -857,6 +933,7 @@ class RetryBaggageTestWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_baggage_propagation_with_retries_replayer)
 async def test_opentelemetry_baggage_propagation_with_retries(
     client_with_tracing: Client,
 ) -> None:
@@ -905,6 +982,7 @@ class ContextClearWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_context_restored_after_activity_replayer)
 @pytest.mark.parametrize(
     "activity,expect_failure",
     [
@@ -981,6 +1059,7 @@ class SimpleNoContextWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_interceptor_works_if_no_context_replayer)
 async def test_opentelemetry_interceptor_works_if_no_context(
     client_with_tracing: Client,
 ):

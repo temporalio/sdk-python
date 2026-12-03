@@ -30,6 +30,36 @@ from tests.contrib.opentelemetry.test_opentelemetry import dump_spans
 from tests.helpers import new_worker
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_opentelemetry_comprehensive_tracing_replayer() -> temporalio.worker.Replayer:
+    provider = create_tracer_provider()
+    opentelemetry.trace.set_tracer_provider(provider)
+    return temporalio.worker.Replayer(workflows=[BasicTraceWorkflow, ComprehensiveWorkflow, SimpleNexusWorkflow], plugins=[OpenTelemetryPlugin(add_temporal_spans=True)])
+
+def make_otel_tracing_basic_replayer() -> temporalio.worker.Replayer:
+    provider = create_tracer_provider()
+    opentelemetry.trace.set_tracer_provider(provider)
+    return temporalio.worker.Replayer(workflows=[BasicTraceWorkflow], plugins=[OpenTelemetryPlugin(add_temporal_spans=False)])
+
+def make_otel_tracing_with_added_spans_replayer() -> temporalio.worker.Replayer:
+    provider = create_tracer_provider()
+    opentelemetry.trace.set_tracer_provider(provider)
+    return temporalio.worker.Replayer(workflows=[BasicTraceWorkflow], plugins=[OpenTelemetryPlugin(add_temporal_spans=True)])
+
+def make_otel_tracing_workflow_failure_replayer() -> temporalio.worker.Replayer:
+    provider = create_tracer_provider()
+    opentelemetry.trace.set_tracer_provider(provider)
+    return temporalio.worker.Replayer(workflows=[FailingWorkflow], plugins=[OpenTelemetryPlugin(add_temporal_spans=True)])
+
+def make_workflow_signal_with_start_propagates_trace_headers_replayer() -> temporalio.worker.Replayer:
+    provider = create_tracer_provider()
+    opentelemetry.trace.set_tracer_provider(provider)
+    return temporalio.worker.Replayer(workflows=[SignalWithStartCallerWorkflow, SignalWithStartHeaderWorkflow], plugins=[OpenTelemetryPlugin(add_temporal_spans=True)])
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -150,6 +180,7 @@ class SignalWithStartCallerWorkflow:
         return handle.id
 
 
+@pytest.mark.export_history(replay_factory=make_otel_tracing_basic_replayer)
 async def test_otel_tracing_basic(client: Client, reset_otel_tracer_provider: Any):  # type: ignore[reportUnusedParameter]
     exporter = InMemorySpanExporter()
     provider = create_tracer_provider()
@@ -197,6 +228,7 @@ async def test_otel_tracing_basic(client: Client, reset_otel_tracer_provider: An
     )
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_signal_with_start_propagates_trace_headers_replayer)
 @pytest.mark.requires_local_server
 async def test_workflow_signal_with_start_propagates_trace_headers(
     client: Client,
@@ -337,6 +369,7 @@ class ComprehensiveWorkflow:
             raise ValueError("Status cannot be empty")
 
 
+@pytest.mark.export_history(replay_factory=make_opentelemetry_comprehensive_tracing_replayer)
 @pytest.mark.requires_local_server
 async def test_opentelemetry_comprehensive_tracing(
     client: Client,
@@ -492,6 +525,7 @@ async def test_opentelemetry_comprehensive_tracing(
     )
 
 
+@pytest.mark.export_history(replay_factory=make_otel_tracing_with_added_spans_replayer)
 async def test_otel_tracing_with_added_spans(
     client: Client,
     reset_otel_tracer_provider: Any,  # type: ignore[reportUnusedParameter]
@@ -626,6 +660,7 @@ class FailingWorkflow:
             raise ApplicationError("Intentional workflow failure", non_retryable=True)
 
 
+@pytest.mark.export_history(replay_factory=make_otel_tracing_workflow_failure_replayer)
 async def test_otel_tracing_workflow_failure(
     client: Client,
     reset_otel_tracer_provider: Any,  # type: ignore[reportUnusedParameter]

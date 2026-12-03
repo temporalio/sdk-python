@@ -66,6 +66,17 @@ from tests.helpers.nexus import (
     make_nexus_endpoint_name,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_blocking_handler_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[BlockingHandlerWorkflow, EchoHandlerWorkflow])
+
+def make_interceptor_receives_inputs_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[BlockingHandlerWorkflow, EchoHandlerWorkflow])
+
+
 # ---------------------------------------------------------------------------
 # Data types
 # ---------------------------------------------------------------------------
@@ -238,6 +249,7 @@ async def test_start_sync_operation_and_get_result(
         assert result is second_result
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_start_async_operation_and_poll_result(
     client: Client, env: WorkflowEnvironment
 ):
@@ -272,6 +284,7 @@ async def test_start_async_operation_and_poll_result(
         assert result.value == "async-hello"
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_started_workflow_has_link_to_standalone_nexus_operation(
     client: Client, env: WorkflowEnvironment
 ):
@@ -459,6 +472,7 @@ async def test_errors(client: Client, env: WorkflowEnvironment):
         assert isinstance(err.value.__cause__.__cause__, ApplicationError)
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_describe_operation(client: Client, env: WorkflowEnvironment):
     """Start op, get result first, then describe, verify fields populated."""
     if env.supports_time_skipping:
@@ -506,6 +520,7 @@ async def test_describe_operation(client: Client, env: WorkflowEnvironment):
         assert summary == StandaloneTestService.echo_async.name
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_cancel_operation(client: Client, env: WorkflowEnvironment):
     """Start blocking async op, cancel it, verify awaiting result raises NexusOperationFailureError
     from a CancelledError.
@@ -590,6 +605,7 @@ async def test_terminate_operation(client: Client, env: WorkflowEnvironment):
         assert isinstance(err.value.__cause__, TerminatedError)
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_list_operations(client: Client, env: WorkflowEnvironment):
     """Start multiple ops, list them, verify iteration yields correct results."""
     if env.supports_time_skipping:
@@ -681,6 +697,7 @@ async def test_count_operations(client: Client, env: WorkflowEnvironment):
         await assert_eventually(check_count)
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_get_nexus_operation_handle(client: Client, env: WorkflowEnvironment):
     """Start op, get result, then get handle by ID and get result again."""
     if env.supports_time_skipping:
@@ -726,6 +743,7 @@ async def test_get_nexus_operation_handle(client: Client, env: WorkflowEnvironme
         assert result.value == "handle-test"
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_handler_workflow_history_replayer)
 async def test_id_conflict_policy_use_existing(
     client: Client, env: WorkflowEnvironment
 ):
@@ -910,6 +928,7 @@ class _RecordingInterceptor(Interceptor):
         return _RecordingOutboundInterceptor(next, self)
 
 
+@pytest.mark.export_history(replay_factory=make_interceptor_receives_inputs_replayer)
 async def test_interceptor_receives_inputs(client: Client, env: WorkflowEnvironment):
     """Custom OutboundInterceptor records calls, verify correct input types."""
     if env.supports_time_skipping:

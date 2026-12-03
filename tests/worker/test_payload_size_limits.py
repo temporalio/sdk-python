@@ -24,6 +24,14 @@ from temporalio.testing._workflow import WorkflowEnvironment
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import LogCapturer, assert_eventually, new_worker
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_large_payload_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[LargePayloadWorkflow])
+
+
 # Payload/memo size-limit enforcement lives in sdk-rust. These tests only assert that the SDK's
 # plumbing reaches core: oversized completions are failed proactively, the worker opt-out lets
 # oversized payloads through to the server, and the connection's warn threshold produces a
@@ -174,6 +182,7 @@ async def test_disable_payload_error_limit_sends_to_server(env: WorkflowEnvironm
             )
 
 
+@pytest.mark.export_history(replay_factory=make_large_payload_workflow_history_replayer)
 async def test_payload_size_warning_forwarded(env: WorkflowEnvironment):
     """The connection's warn threshold produces a forwarded [TMPRL1103] warning for over-threshold payloads."""
     worker_logger = logging.getLogger(f"log-{uuid.uuid4()}")
@@ -211,6 +220,7 @@ async def test_payload_size_warning_forwarded(env: WorkflowEnvironment):
             await assert_eventually(warning_forwarded)
 
 
+@pytest.mark.export_history(replay_factory=make_large_payload_workflow_history_replayer)
 async def test_memo_size_warning_forwarded(env: WorkflowEnvironment):
     """The connection's memo warn threshold produces a forwarded [TMPRL1103] warning for an
     over-threshold memo."""

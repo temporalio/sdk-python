@@ -33,6 +33,14 @@ from temporalio.testing import WorkflowEnvironment
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import new_worker
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_assertion_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[AssertFailWorkflow], workflow_failure_exception_types=[AssertionError])
+
+
 
 @workflow.defn
 class ReallySlowWorkflow:
@@ -211,6 +219,7 @@ class SimpleClientOutboundInterceptor(OutboundInterceptor):
         return await super().start_workflow(input)
 
 
+@pytest.mark.export_history(replay_factory=make_assertion_history_replayer)
 async def test_workflow_env_assert(client: Client):
     # Set the interceptor on the client. This used to fail for being
     # accidentally overridden.

@@ -56,6 +56,20 @@ from tests.helpers.nexus import (
     workflow_event_link_event_type,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_async_signal_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[AsyncSignalCallerWorkflow, CalleeWorkflow])
+
+def make_callee_workflow_2_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CalleeWorkflow])
+
+def make_callee_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CalleeWorkflow, CallerWorkflow])
+
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
 pytestmark = pytest.mark.requires_local_server
@@ -267,6 +281,7 @@ def _assert_backlink(
 # ── Tests ─────────────────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.export_history(replay_factory=make_callee_workflow_history_replayer)
 async def test_sync_signal_operation_links(
     client: Client,
     env: WorkflowEnvironment,
@@ -316,6 +331,7 @@ async def test_sync_signal_operation_links(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_async_signal_caller_workflow_history_replayer)
 async def test_async_signal_operation_links(
     client: Client,
     env: WorkflowEnvironment,
@@ -401,6 +417,7 @@ def _assert_standalone_forward_link(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_callee_workflow_2_history_replayer)
 async def test_standalone_sync_signal_operation_links(
     client: Client,
     env: WorkflowEnvironment,
@@ -440,6 +457,7 @@ async def test_standalone_sync_signal_operation_links(
     _assert_standalone_forward_link(callee_history, operation_id, expected_count=2)
 
 
+@pytest.mark.export_history(replay_factory=make_callee_workflow_2_history_replayer)
 async def test_standalone_async_signal_operation_links(
     client: Client,
     env: WorkflowEnvironment,
@@ -498,6 +516,7 @@ async def test_standalone_async_signal_operation_links(
 # existing workflow's history. Older servers may not emit it, so the assertion soft-skips.
 
 
+@pytest.mark.export_history(replay_factory=make_callee_workflow_2_history_replayer)
 async def test_start_from_handler_attaches_on_conflict_options(
     client: Client,
     env: WorkflowEnvironment,
