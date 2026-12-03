@@ -20,6 +20,7 @@ import temporalio.exceptions
 import temporalio.nexus.system as nexus_system
 import temporalio.nexus.system.workflow_service as workflow_service
 import temporalio.nexus.system.workflow_service.models as workflow_service_models
+import temporalio.worker
 from temporalio import workflow
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
@@ -52,6 +53,33 @@ from temporalio.worker import (
 from temporalio.worker._nexus import _NexusPayloadSerializer
 from temporalio.worker._workflow_instance import UnsandboxedWorkflowRunner
 from tests.test_extstore import InMemoryTestDriver
+
+
+def make_signal_with_start_uses_target_workflow_serialization_context_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ExternalHandleSignalWithStartWorkflowCaller],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=CaptureSystemNexusPayloadContextCodec([])
+        ),
+    )
+
+
+def make_signal_with_start_uses_operation_context_for_converter_and_codec_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ContextSignalWithStartWorkflowCaller],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        data_converter=temporalio.converter.DataConverter(
+            payload_converter_class=ContextPayloadConverterSet,
+            payload_codec=ContextPayloadCodec([]),
+            failure_converter_class=ContextFailureConverter,
+        ),
+    )
+
 
 interceptor_traces: list[tuple[str, object]] = []
 SYSTEM_NEXUS_PAYLOAD_METADATA_KEY = "__temporal_system_payload"
@@ -852,6 +880,9 @@ async def test_external_workflow_handle_signal_with_start_workflow_uses_system_n
 
 
 # Cloud namespaces created by CI do not have the System Nexus dynamic config.
+@pytest.mark.export_history(
+    replay_factory=make_signal_with_start_uses_target_workflow_serialization_context_replayer
+)
 @pytest.mark.requires_local_server
 async def test_signal_with_start_uses_target_workflow_serialization_context(
     env: WorkflowEnvironment,
@@ -910,6 +941,9 @@ async def test_signal_with_start_uses_target_workflow_serialization_context(
     )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_signal_with_start_uses_operation_context_for_converter_and_codec_replayer
+)
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize("use_operation_context", [True, False])
 async def test_signal_with_start_uses_operation_context_for_converter_and_codec(

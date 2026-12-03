@@ -73,6 +73,24 @@ from tests.helpers.nexus import (
     make_nexus_endpoint_name,
 )
 
+
+def make_start_operation_headers_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[HeaderTestCallerWorkflow],
+        interceptors=[
+            HeaderAddingOutboundInterceptor(),
+            HeaderModifyingNexusInterceptor(),
+        ],
+    )
+
+
+def make_cancel_operation_headers_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CancelHeaderTestCallerWorkflow],
+        interceptors=[HeaderModifyingNexusInterceptor()],
+    )
+
+
 # TODO(nexus-preview): test worker shutdown, wait_all_completed, drain etc
 
 # -----------------------------------------------------------------------------
@@ -986,6 +1004,7 @@ class _HeaderAddingWorkflowOutboundInterceptor(WorkflowOutboundInterceptor):
         return await super().start_nexus_operation(input)
 
 
+@pytest.mark.export_history(replay_factory=make_start_operation_headers_replayer)
 async def test_start_operation_headers(
     client: Client,
     env: WorkflowEnvironment,
@@ -1064,6 +1083,7 @@ async def test_workflow_run_operation_headers(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_cancel_operation_headers_replayer)
 async def test_cancel_operation_headers(
     client: Client,
     env: WorkflowEnvironment,

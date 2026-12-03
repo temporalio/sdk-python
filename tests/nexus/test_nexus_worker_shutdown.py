@@ -34,6 +34,22 @@ from tests.helpers.nexus import (
 )
 
 
+def make_nexus_worker_shutdown_while_encoding_failure_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ShutdownTestCallerWorkflow],
+    )
+
+
+def make_nexus_worker_shutdown_after_failure_build_error_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ShutdownTestCallerWorkflow],
+    )
+
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
 def make_shutdown_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
@@ -441,6 +457,9 @@ class SlowEncodePayloadCodec(PayloadCodec):
         return list(payloads)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_worker_shutdown_while_encoding_failure_replayer
+)
 @pytest.mark.parametrize("operation", ["fail_with_details", "fail_cancel_with_details"])
 async def test_nexus_worker_shutdown_while_encoding_failure(
     env: WorkflowEnvironment,
@@ -503,6 +522,9 @@ class FailingEncodePayloadCodec(PayloadCodec):
         return list(payloads)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_worker_shutdown_after_failure_build_error_replayer
+)
 @pytest.mark.parametrize(
     "operation",
     [

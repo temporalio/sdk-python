@@ -67,6 +67,13 @@ from tests.helpers.nexus import (
     make_nexus_endpoint_name,
 )
 
+
+def make_interceptor_receives_inputs_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BlockingHandlerWorkflow, EchoHandlerWorkflow],
+    )
+
+
 # ---------------------------------------------------------------------------
 # Data types
 # ---------------------------------------------------------------------------
@@ -947,6 +954,7 @@ class _RecordingInterceptor(Interceptor):
         return _RecordingOutboundInterceptor(next, self)
 
 
+@pytest.mark.export_history(replay_factory=make_interceptor_receives_inputs_replayer)
 async def test_interceptor_receives_inputs(client: Client, env: WorkflowEnvironment):
     """Custom OutboundInterceptor records calls, verify correct input types."""
     if env.supports_time_skipping_v1:

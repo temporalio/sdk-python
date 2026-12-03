@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import temporalio.converter
 import temporalio.worker
 from temporalio import workflow
 from temporalio.client import (
@@ -39,6 +40,16 @@ from temporalio.converter import DataConverter
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 from tests.helpers import assert_eq_eventually, new_worker
+from tests.test_converter import SimpleCodec
+
+
+def make_workflow_streams_closed_codec_and_raw_conversion_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ClosedStreamWorkflow],
+        data_converter=temporalio.converter.DataConverter(payload_codec=SimpleCodec()),
+    )
 
 
 def make_closed_stream_workflow_history_replayer() -> temporalio.worker.Replayer:
@@ -535,6 +546,9 @@ async def test_workflow_streams_query_is_immediate_while_draining(
         await handle.result()
 
 
+@pytest.mark.export_history(
+    replay_factory=make_workflow_streams_closed_codec_and_raw_conversion_replayer
+)
 async def test_workflow_streams_closed_codec_and_raw_conversion(client: Client) -> None:
     from tests.test_converter import SimpleCodec
 

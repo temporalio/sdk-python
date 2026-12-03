@@ -161,6 +161,63 @@ from tests.helpers.metrics import PromMetricMatcher
 from tests.helpers.time_skipping import skip_if_time_skipping_v1_unsupported
 
 
+def make_workflow_buffered_metrics_worker_heartbeat_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CustomMetricsWorkflow],
+        plugins=[SimplePlugin("heartbeat-plugin", version="1.2.3")],
+    )
+
+
+def make_workflow_metadata_query_uses_default_payload_converter_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[WorkflowMetadataQueryWorkflow],
+        data_converter=temporalio.converter.DataConverter(
+            payload_converter_class=NoProtobufPayloadConverter,
+            payload_codec=SimpleCodec(),
+        ),
+    )
+
+
+def make_signal_handler_in_interceptor_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[HelloWorkflow],
+        interceptors=[SignalInterceptor()],
+    )
+
+
+def make_workflow_headers_with_codec_no_codec_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SignalAndQueryWorkflow, SimpleActivityWorkflow],
+        data_converter=temporalio.converter.DataConverter(payload_codec=SimpleCodec()),
+        interceptors=[HeaderWorkerInterceptor()],
+        header_codec_behavior=HeaderCodecBehavior.NO_CODEC,
+    )
+
+
+def make_workflow_headers_with_codec_codec_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SignalAndQueryWorkflow, SimpleActivityWorkflow],
+        data_converter=temporalio.converter.DataConverter(payload_codec=SimpleCodec()),
+        interceptors=[HeaderWorkerInterceptor()],
+        header_codec_behavior=HeaderCodecBehavior.CODEC,
+    )
+
+
+def make_workflow_headers_with_codec_workflow_only_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[SignalAndQueryWorkflow, SimpleActivityWorkflow],
+        data_converter=temporalio.converter.DataConverter(payload_codec=SimpleCodec()),
+        interceptors=[HeaderWorkerInterceptor()],
+        header_codec_behavior=HeaderCodecBehavior.WORKFLOW_ONLY_CODEC,
+    )
+
+
 def make_long_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[LongSleepWorkflow, StackTraceWorkflow],
@@ -6282,6 +6339,9 @@ async def test_workflow_buffered_metrics(client: Client, env: WorkflowEnvironmen
     )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_workflow_buffered_metrics_worker_heartbeat_replayer
+)
 @pytest.mark.requires_local_server
 async def test_workflow_buffered_metrics_worker_heartbeat(env: WorkflowEnvironment):
     if env.supports_time_skipping:
@@ -8852,6 +8912,9 @@ class WorkflowMetadataQueryWorkflow:
         pass
 
 
+@pytest.mark.export_history(
+    replay_factory=make_workflow_metadata_query_uses_default_payload_converter_replayer
+)
 async def test_workflow_metadata_query_uses_default_payload_converter(
     client: Client,
 ):
@@ -10661,6 +10724,7 @@ class SignalInboundInterceptor(temporalio.worker.WorkflowInboundInterceptor):
         super().init(outbound)
 
 
+@pytest.mark.export_history(replay_factory=make_signal_handler_in_interceptor_replayer)
 async def test_signal_handler_in_interceptor(client: Client):
     async with new_worker(
         client,
@@ -10764,9 +10828,24 @@ class HeaderClientOutboundInterceptor(temporalio.client.OutboundInterceptor):
 @pytest.mark.parametrize(
     "header_codec_behavior",
     [
-        HeaderCodecBehavior.NO_CODEC,
-        HeaderCodecBehavior.CODEC,
-        HeaderCodecBehavior.WORKFLOW_ONLY_CODEC,
+        pytest.param(
+            HeaderCodecBehavior.NO_CODEC,
+            marks=pytest.mark.export_history(
+                replay_factory=make_workflow_headers_with_codec_no_codec_replayer
+            ),
+        ),
+        pytest.param(
+            HeaderCodecBehavior.CODEC,
+            marks=pytest.mark.export_history(
+                replay_factory=make_workflow_headers_with_codec_codec_replayer
+            ),
+        ),
+        pytest.param(
+            HeaderCodecBehavior.WORKFLOW_ONLY_CODEC,
+            marks=pytest.mark.export_history(
+                replay_factory=make_workflow_headers_with_codec_workflow_only_replayer
+            ),
+        ),
     ],
 )
 async def test_workflow_headers_with_codec(

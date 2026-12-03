@@ -10,6 +10,7 @@ import temporalio.bridge.temporal_sdk_bridge
 
 import temporalio.client
 import temporalio.converter
+import temporalio.plugin
 import temporalio.worker
 from temporalio import workflow
 from temporalio.client import Client, ClientConfig, OutboundInterceptor, WorkflowHistory
@@ -28,6 +29,52 @@ from temporalio.worker import (
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 from tests.helpers import new_worker
 from tests.worker.test_worker import never_run_activity
+
+
+def make_replay_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[],
+        plugins=[ReplayCheckPlugin()],
+    )
+
+
+def make_simple_plugin_interceptor_duplication_when_used_on_client_and_worker_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[HelloWorkflow],
+        plugins=[
+            temporalio.plugin.SimplePlugin(
+                "history-interceptor", interceptors=[CombinedClientWorkerInterceptor()]
+            )
+        ],
+    )
+
+
+def make_simple_plugin_no_duplication_when_interceptor_in_both_client_and_worker_params_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[HelloWorkflow],
+        plugins=[
+            temporalio.plugin.SimplePlugin(
+                "history-interceptor", interceptors=[CombinedClientWorkerInterceptor()]
+            )
+        ],
+    )
+
+
+def make_simple_plugin_no_duplication_in_interceptor_chain_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[HelloWorkflow],
+        plugins=[
+            temporalio.plugin.SimplePlugin(
+                "history-interceptor", interceptors=[CombinedClientWorkerInterceptor()]
+            )
+        ],
+    )
 
 
 class TestClientInterceptor(temporalio.client.Interceptor):
@@ -264,6 +311,7 @@ class HelloWorkflow2:
         return f"Hello, {name}!"
 
 
+@pytest.mark.export_history(replay_factory=make_replay_replayer)
 async def test_replay(client: Client) -> None:
     plugin = ReplayCheckPlugin()
     new_config = client.config()
@@ -473,6 +521,9 @@ async def test_simple_plugin_worker_interceptor_only_used_on_worker(
     assert interceptor.worker_intercepted, "Worker interceptor should have been used"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_simple_plugin_interceptor_duplication_when_used_on_client_and_worker_replayer
+)
 async def test_simple_plugin_interceptor_duplication_when_used_on_client_and_worker(
     client: Client,
 ) -> None:
@@ -533,6 +584,9 @@ async def test_simple_plugin_interceptor_duplication_when_used_on_client_and_wor
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_simple_plugin_no_duplication_when_interceptor_in_both_client_and_worker_params_replayer
+)
 async def test_simple_plugin_no_duplication_when_interceptor_in_both_client_and_worker_params(
     client: Client,
 ) -> None:
@@ -577,6 +631,9 @@ async def test_simple_plugin_no_duplication_when_interceptor_in_both_client_and_
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_simple_plugin_no_duplication_in_interceptor_chain_replayer
+)
 async def test_simple_plugin_no_duplication_in_interceptor_chain(
     client: Client,
 ) -> None:

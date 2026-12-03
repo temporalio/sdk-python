@@ -13,6 +13,7 @@ import pytest
 
 import temporalio.api.common.v1
 import temporalio.api.workflowservice.v1
+import temporalio.converter
 import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.client import (
@@ -38,6 +39,18 @@ from temporalio.testing import WorkflowEnvironment
 from tests.helpers import (
     new_worker,
 )
+
+
+def make_update_with_start_does_not_encode_shared_interceptor_header_twice_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[UpdateWithStartInterceptorWorkflow],
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=HeaderSharingCodec()
+        ),
+        interceptors=[HeaderSharingWorkerInterceptor()],
+    )
 
 
 def make_update_attachment_replayer() -> temporalio.worker.Replayer:
@@ -614,6 +627,9 @@ async def test_update_with_start_client_outbound_interceptor(
 
 
 # Verify fix for https://github.com/temporalio/sdk-python/issues/1769
+@pytest.mark.export_history(
+    replay_factory=make_update_with_start_does_not_encode_shared_interceptor_header_twice_replayer
+)
 async def test_update_with_start_does_not_encode_shared_interceptor_header_twice(
     client: Client,
     env: WorkflowEnvironment,

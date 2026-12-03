@@ -33,6 +33,7 @@ def _replay_factories() -> Iterator[Callable[[], temporalio.worker.Replayer]]:
     list(_replay_factories()),
     ids=lambda factory: f"{factory.__module__}:{factory.__name__}",
 )
+@pytest.mark.usefixtures("reset_otel_tracer_provider", "reset_otel_meter_provider")
 def test_declared_replay_factory(
     factory: Callable[[], temporalio.worker.Replayer],
 ) -> None:
@@ -40,7 +41,7 @@ def test_declared_replay_factory(
     replayer = factory()
     definitions = [
         temporalio.workflow._Definition.must_from_class(workflow)
-        for workflow in replayer.config().get("workflows", [])
+        for workflow in replayer.config(active_config=True).get("workflows", [])
     ]
     names = [definition.name for definition in definitions]
     assert names

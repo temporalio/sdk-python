@@ -52,6 +52,20 @@ from tests.helpers import assert_eq_eventually, new_worker
 from tests.helpers.nexus import make_nexus_endpoint_name
 
 
+def make_topic_handle_payload_passthrough_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BasicWorkflowStreamWorkflow],
+    )
+
+
+def make_background_flusher_propagates_payload_codec_error_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[BasicWorkflowStreamWorkflow],
+    )
+
+
 def make_activity_publish_workflow_history_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[ActivityPublishWorkflow],
@@ -941,6 +955,9 @@ async def test_topic_handle_client_uniqueness(client: Client) -> None:
         stream.topic("misused", type=Payload)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_topic_handle_payload_passthrough_replayer
+)
 @pytest.mark.asyncio
 async def test_topic_handle_payload_passthrough(client: Client) -> None:
     """Pre-built Payloads pass through topic.publish regardless of bound type."""
@@ -1717,6 +1734,9 @@ async def test_background_flusher_retries_failed_signal(
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_background_flusher_propagates_payload_codec_error_replayer
+)
 @pytest.mark.asyncio
 async def test_background_flusher_propagates_payload_codec_error(
     client: Client,

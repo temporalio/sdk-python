@@ -50,6 +50,38 @@ from tests.helpers import LogCapturer, assert_eq_eventually
 from tests.helpers.nexus import make_nexus_endpoint_name
 
 
+def make_nexus_operation_retried_on_codec_decode_failure_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow],
+    )
+
+
+def make_nexus_operation_fails_without_retry_on_converter_failure_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow],
+    )
+
+
+def make_nexus_operation_fails_without_retry_on_codec_input_validation_failure_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow],
+    )
+
+
+def make_nexus_operation_fails_without_retry_on_converter_input_validation_failure_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow],
+    )
+
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
 def make_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
@@ -814,6 +846,9 @@ class FailingFromPayloadsConverter(DefaultPayloadConverter):
         raise RuntimeError("Intentional payload converter failure")
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_retried_on_codec_decode_failure_replayer
+)
 async def test_nexus_operation_retried_on_codec_decode_failure(
     client: Client, env: WorkflowEnvironment
 ):
@@ -858,6 +893,9 @@ async def test_nexus_operation_retried_on_codec_decode_failure(
         assert codec.decode_count == 2
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_fails_without_retry_on_converter_failure_replayer
+)
 async def test_nexus_operation_fails_without_retry_on_converter_failure(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1065,6 +1103,9 @@ async def test_retryable_converter_input_payload_validation_failure_keeps_generi
     assert cause.message == _PAYLOAD_VALIDATION_FAILURE_MESSAGE
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_fails_without_retry_on_codec_input_validation_failure_replayer
+)
 async def test_nexus_operation_fails_without_retry_on_codec_input_validation_failure(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1124,6 +1165,9 @@ async def test_nexus_operation_fails_without_retry_on_codec_input_validation_fai
         assert cause.details == (_PAYLOAD_VALIDATION_FAILURE_DETAILS,)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_fails_without_retry_on_converter_input_validation_failure_replayer
+)
 async def test_nexus_operation_fails_without_retry_on_converter_input_validation_failure(
     client: Client, env: WorkflowEnvironment
 ):
