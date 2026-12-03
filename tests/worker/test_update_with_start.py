@@ -49,6 +49,7 @@ def make_update_with_start_does_not_encode_shared_interceptor_header_twice_repla
         data_converter=temporalio.converter.DataConverter(
             payload_codec=HeaderSharingCodec()
         ),
+        header_codec_behavior=HeaderCodecBehavior.CODEC,
         interceptors=[HeaderSharingWorkerInterceptor()],
     )
 

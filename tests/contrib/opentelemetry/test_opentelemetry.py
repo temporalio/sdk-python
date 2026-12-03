@@ -69,7 +69,15 @@ def make_workflow_signal_with_start_propagates_trace_headers_replayer() -> (
     )
 
 
+def _initialize_replay_notifications() -> None:
+    # Workflow code releases these to notify the live test; replay has no waiter.
+    global ready_for_update, ready_for_update_with_start
+    ready_for_update = asyncio.Semaphore(0)
+    ready_for_update_with_start = asyncio.Semaphore(0)
+
+
 def make_opentelemetry_tracing_replayer() -> temporalio.worker.Replayer:
+    _initialize_replay_notifications()
     provider = TracerProvider()
     tracer = provider.get_tracer(__name__)
     return temporalio.worker.Replayer(
@@ -82,6 +90,7 @@ def make_opentelemetry_tracing_replayer() -> temporalio.worker.Replayer:
 def make_opentelemetry_tracing_update_with_start_replayer() -> (
     temporalio.worker.Replayer
 ):
+    _initialize_replay_notifications()
     provider = TracerProvider()
     tracer = provider.get_tracer(__name__)
     return temporalio.worker.Replayer(
@@ -92,6 +101,7 @@ def make_opentelemetry_tracing_update_with_start_replayer() -> (
 
 
 def make_opentelemetry_tracing_nexus_replayer() -> temporalio.worker.Replayer:
+    _initialize_replay_notifications()
     provider = TracerProvider()
     tracer = provider.get_tracer(__name__)
     return temporalio.worker.Replayer(

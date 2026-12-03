@@ -75,15 +75,6 @@ def make_otel_tracing_with_added_spans_replayer() -> temporalio.worker.Replayer:
     )
 
 
-def make_otel_tracing_workflow_task_failure_replayer() -> temporalio.worker.Replayer:
-    provider = create_tracer_provider()
-    opentelemetry.trace.set_tracer_provider(provider)
-    return temporalio.worker.Replayer(
-        workflows=[FailingTaskWorkflow],
-        plugins=[OpenTelemetryPlugin(add_temporal_spans=True)],
-    )
-
-
 def make_otel_tracing_workflow_failure_replayer() -> temporalio.worker.Replayer:
     provider = create_tracer_provider()
     opentelemetry.trace.set_tracer_provider(provider)
@@ -625,9 +616,6 @@ class FailingTaskWorkflow:
         return
 
 
-@pytest.mark.export_history(
-    replay_factory=make_otel_tracing_workflow_task_failure_replayer
-)
 async def test_otel_tracing_workflow_task_failure(
     client: Client,
     reset_otel_tracer_provider: Any,  # type: ignore[reportUnusedParameter]

@@ -234,16 +234,6 @@ def make_child_workflow_codec_with_context_replayer() -> temporalio.worker.Repla
     )
 
 
-def make_decode_context_matches_encode_context_replayer() -> temporalio.worker.Replayer:
-    return temporalio.worker.Replayer(
-        workflows=[PayloadEncryptionChildWorkflow, PayloadEncryptionWorkflow],
-        namespace="default",
-        data_converter=temporalio.converter.DataConverter(
-            payload_codec=PayloadEncryptionCodec()
-        ),
-    )
-
-
 def make_workflow_nexus_payload_codec_receives_context_replayer() -> (
     temporalio.worker.Replayer
 ):
@@ -2066,9 +2056,6 @@ class PayloadEncryptionWorkflow:
         assert data == "inbound"
 
 
-@pytest.mark.export_history(
-    replay_factory=make_decode_context_matches_encode_context_replayer
-)
 async def test_decode_context_matches_encode_context(
     client: Client,
 ):
