@@ -11,11 +11,19 @@ import pytest
 
 import temporalio.api.enums.v1
 import temporalio.nexus as nexus
+import temporalio.worker
 import temporalio.workflow as workflow
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from tests.helpers import assert_event_subsequence
 from tests.helpers.nexus import make_nexus_endpoint_name
+
+
+def make_eviction_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[EvictionTestCallerWorkflow, EvictionTestOperationWorkflow]
+    )
+
 
 pytestmark = pytest.mark.requires_local_server
 
@@ -76,6 +84,7 @@ class EvictionTestCallerWorkflow:
 
 @pytest.mark.parametrize("operation_state", ["starting", "started"])
 @pytest.mark.parametrize("eviction_reason", ["cache-eviction", "shutdown"])
+@pytest.mark.export_history(replay_factory=make_eviction_history_replayer)
 async def test_nexus_caller_eviction(
     env: WorkflowEnvironment,
     operation_state: Literal["starting", "started"],

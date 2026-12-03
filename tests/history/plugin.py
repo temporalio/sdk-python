@@ -22,6 +22,8 @@ import temporalio.client
 import temporalio.service
 import temporalio.testing._workflow
 from tests.history.corpus import Corpus, factory_reference
+from tests.history.in_memory_storage import Snapshot, capture_drivers
+from tests.history.replay import has_replayable_workflow_task
 
 _REPORTS = pytest.StashKey[dict[str, pytest.TestReport]]()
 _COLLECTOR = pytest.StashKey["HistoryCollector"]()
@@ -100,6 +102,7 @@ class HistoryCollector:
         self.histories: dict[Execution, temporalio.client.WorkflowHistory] = {}
         self.frozen: set[Execution] = set()
         self._lock = asyncio.Lock()
+        self.in_memory_storage: Snapshot = {}
 
     def record(
         self,
@@ -182,6 +185,10 @@ class HistoryCollector:
 
     def publish(self, corpus: Corpus) -> None:
         for execution, history in self.histories.items():
+            # Replayer needs a completed task; unprocessed starts have no
+            # durable workflow commands and can otherwise wait indefinitely.
+            if not has_replayable_workflow_task(history.events):
+                continue
             last = history.events[-1].WhichOneof("attributes") or ""
             closed = last in {
                 "workflow_execution_completed_event_attributes",
@@ -201,11 +208,12 @@ class HistoryCollector:
                 run_id=execution.run_id,
                 history=history.to_json_dict(),
                 closed=closed,
+                in_memory_storage=self.in_memory_storage,
             )
 
 
 @pytest.fixture(autouse=True)
-def _enable_history_export(request: pytest.FixtureRequest) -> None:
+def _enable_history_export(request: pytest.FixtureRequest) -> None:  # pyright: ignore[reportUnusedFunction]
     if _CORPUS in request.config.stash and request.node.get_closest_marker(
         "export_history"
     ):
@@ -213,7 +221,7 @@ def _enable_history_export(request: pytest.FixtureRequest) -> None:
 
 
 @pytest_asyncio.fixture  # type: ignore[reportUntypedFunctionDecorator]
-async def _export_test_histories(
+async def _export_test_histories(  # pyright: ignore[reportUnusedFunction]
     request: pytest.FixtureRequest,
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[None]:
@@ -299,7 +307,9 @@ async def _export_test_histories(
     monkeypatch.setattr(
         temporalio.testing._workflow._HasAServer, "shutdown", collect_before_shutdown
     )
-    yield
-    reports = request.node.stash.get(_REPORTS, {})
-    if all(report.passed for report in reports.values()):
-        await collector.capture()
+    with capture_drivers() as drivers:
+        yield
+        reports = request.node.stash.get(_REPORTS, {})
+        if all(report.passed for report in reports.values()):
+            await collector.capture()
+            collector.in_memory_storage = drivers.snapshot()

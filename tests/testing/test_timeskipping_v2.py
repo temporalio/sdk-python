@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+import temporalio.worker
 from temporalio import workflow
 from temporalio.api.enums.v1 import event_type_pb2 as _event_type
 from temporalio.client import WithStartWorkflowOperation
@@ -26,6 +27,54 @@ from tests.helpers.time_skipping import (
     assert_time_was_skipped,
 )
 from tests.testing.test_workflow import SleepWorkflow
+
+
+def make_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SleepWorkflow],
+    )
+
+
+def make_interaction_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[InteractionWorkflow],
+    )
+
+
+def make_parent_time_skipping_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ParentTimeSkippingWorkflow, SleepWorkflow],
+    )
+
+
+def make_fail_once_then_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[FailOnceThenSleepWorkflow],
+    )
+
+
+def make_continue_as_new_sleep_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ContinueAsNewSleepWorkflow],
+    )
+
+
+def make_signal_with_start_target_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[SignalWithStartTargetWorkflow],
+    )
+
+
+def make_update_with_start_target_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[UpdateWithStartTargetWorkflow],
+    )
 
 
 @workflow.defn
@@ -52,6 +101,7 @@ class InteractionWorkflow:
         return self.signals_received
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_skip_full_run(ts_env: WorkflowEnvironment) -> None:
     """Enable time skipping, let workflow run to completion."""
     async with new_worker(ts_env.client, SleepWorkflow) as worker:
@@ -76,6 +126,7 @@ async def test_skip_full_run(ts_env: WorkflowEnvironment) -> None:
     await assert_time_was_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_with_time_skipping_disabled(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -92,6 +143,7 @@ async def test_with_time_skipping_disabled(
             await asyncio.wait_for(handle.result(), timeout=3)
 
 
+@pytest.mark.export_history(replay_factory=make_interaction_workflow_history_replayer)
 async def test_fast_forward_with_resume(ts_env: WorkflowEnvironment) -> None:
     """Fast-forward 1h, signal, resume +1h, signal, workflow completes."""
     async with new_worker(ts_env.client, InteractionWorkflow) as worker:
@@ -133,6 +185,7 @@ async def test_fast_forward_with_resume(ts_env: WorkflowEnvironment) -> None:
     await assert_time_was_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_partial_fast_forward_then_unbounded(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -197,6 +250,9 @@ class ParentTimeSkippingWorkflow:
         }
 
 
+@pytest.mark.export_history(
+    replay_factory=make_parent_time_skipping_workflow_history_replayer
+)
 async def test_child_workflow_propagates_time_skipping(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -247,6 +303,9 @@ async def test_child_workflow_propagates_time_skipping(
     await assert_time_was_skipped(child_handle)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_parent_time_skipping_workflow_history_replayer
+)
 async def test_child_workflow_with_propagation_disabled() -> None:
     """With ``disable_propagation=True`` on the env, child does NOT inherit time skipping
     and runs in real time."""
@@ -287,6 +346,7 @@ async def test_child_workflow_with_propagation_disabled() -> None:
         await assert_time_was_not_skipped(child_handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_timeskipper_wrapping_local_env_client() -> None:
     """Test timeskipping through direct use of a TimeSkipper, instead of
     indirectly through the time skipping V2 test env.
@@ -321,6 +381,7 @@ async def test_timeskipper_wrapping_local_env_client() -> None:
         await assert_time_was_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_fast_forward_returns_false_when_workflow_terminates_first(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -337,6 +398,7 @@ async def test_fast_forward_returns_false_when_workflow_terminates_first(
         assert (await ts_env.fast_forward(handle, timedelta(hours=2))) is False
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_fast_forward_accepts_float_duration(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -372,6 +434,9 @@ class FailOnceThenSleepWorkflow:
         return workflow.info().attempt
 
 
+@pytest.mark.export_history(
+    replay_factory=make_fail_once_then_sleep_workflow_history_replayer
+)
 async def test_fast_forward_spans_retries(ts_env: WorkflowEnvironment) -> None:
     """FF spans across retry: attempt 1 fails, backoff elapses, attempt 2 runs."""
     async with new_worker(ts_env.client, FailOnceThenSleepWorkflow) as worker:
@@ -426,6 +491,9 @@ class ContinueAsNewSleepWorkflow:
         return self._current_run
 
 
+@pytest.mark.export_history(
+    replay_factory=make_continue_as_new_sleep_workflow_history_replayer
+)
 async def test_fast_forward_spans_continue_as_new(ts_env: WorkflowEnvironment) -> None:
     """Fast forward spans multiple continue-as-new runs."""
     async with new_worker(ts_env.client, ContinueAsNewSleepWorkflow) as worker:
@@ -449,6 +517,7 @@ async def test_fast_forward_spans_continue_as_new(ts_env: WorkflowEnvironment) -
         await assert_time_was_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_fast_forward_spans_cron_restarts(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -501,6 +570,9 @@ class SignalWithStartTargetWorkflow:
         self._got_signal = True
 
 
+@pytest.mark.export_history(
+    replay_factory=make_signal_with_start_target_workflow_history_replayer
+)
 async def test_signal_with_start_stamps_time_skipping_config(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -539,6 +611,9 @@ class UpdateWithStartTargetWorkflow:
         return "pong"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_update_with_start_target_workflow_history_replayer
+)
 async def test_update_with_start_stamps_time_skipping_config(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -572,6 +647,7 @@ async def test_update_with_start_stamps_time_skipping_config(
     await assert_time_was_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_interaction_workflow_history_replayer)
 async def test_get_time_skipping_info_during_workflow(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -599,6 +675,7 @@ async def test_get_time_skipping_info_during_workflow(
             await handle.result()
 
 
+@pytest.mark.export_history(replay_factory=make_interaction_workflow_history_replayer)
 async def test_get_time_skipping_info_returns_none_when_ts_never_enabled(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -617,6 +694,7 @@ async def test_get_time_skipping_info_returns_none_when_ts_never_enabled(
             await handle.result()
 
 
+@pytest.mark.export_history(replay_factory=make_interaction_workflow_history_replayer)
 async def test_max_session_skip_count_stamped_by_env() -> None:
     """Set ``max_session_skip_count`` and confirm it in the
     WorkflowExecutionStarted event."""
@@ -653,6 +731,7 @@ async def test_max_session_skip_count_stamped_by_env() -> None:
                 await handle.result()
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_transition_event_payload(ts_env: WorkflowEnvironment) -> None:
     """The disabled-after-fast-forward transition event's payload is populated,
     specifically ``target_time`` and ``wall_clock_time``."""
@@ -695,6 +774,9 @@ async def test_transition_event_payload(ts_env: WorkflowEnvironment) -> None:
         await handle.cancel()
 
 
+@pytest.mark.export_history(
+    replay_factory=make_parent_time_skipping_workflow_history_replayer
+)
 async def test_child_workflow_started_event_has_state_propagation(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -724,6 +806,7 @@ async def test_child_workflow_started_event_has_state_propagation(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_fast_forward_exceeds_execution_timeout(
     ts_env: WorkflowEnvironment,
 ) -> None:
@@ -747,6 +830,7 @@ async def test_fast_forward_exceeds_execution_timeout(
         assert timed_out is not None, "expected WORKFLOW_EXECUTION_TIMED_OUT in history"
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_overriding_fast_forward_raises_on_original(
     ts_env: WorkflowEnvironment,
 ) -> None:

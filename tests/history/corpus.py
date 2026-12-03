@@ -44,6 +44,16 @@ def factory_reference(factory: Callable[..., Any]) -> str:
     name = getattr(factory, "__qualname__", "")
     if not module or not name or "<" in name:
         raise ValueError("Replay factories must be importable module-level callables")
+    source = inspect.getsourcefile(factory)
+    module_path = Path(__file__).resolve().parents[2].joinpath(*module.split("."))
+    if source and Path(source).resolve() not in (
+        module_path.with_suffix(".py"),
+        module_path / "__init__.py",
+    ):
+        raise ValueError(
+            f"Replay factory module {module!r} does not resolve from the SDK root. "
+            "Add __init__.py to its test directories so pytest uses a package-qualified name."
+        )
     reference = f"{module}:{name}"
     if import_reference(reference) is not factory:
         raise ValueError(f"Replay factory does not resolve by import: {reference}")
@@ -232,6 +242,7 @@ class Corpus:
         run_id: str,
         history: dict[str, Any],
         closed: bool,
+        in_memory_storage: Mapping[str, Mapping[str, bytes]] | None = None,
     ) -> bool:
         recipe = {
             "sdk_version": sdk_version,
@@ -242,6 +253,17 @@ class Corpus:
             "normalization_version": NORMALIZATION_VERSION,
         }
         fingerprint = history_fingerprint(history)
+        files: dict[str, bytes] = {}
+        storage: dict[str, Any] = {"version": 1, "drivers": {}}
+        if in_memory_storage:
+            for driver, payloads in sorted(in_memory_storage.items()):
+                entries = storage["drivers"].setdefault(driver, {})
+                for key, data in sorted(payloads.items()):
+                    checksum = hashlib.sha256(data).hexdigest()
+                    filename = f"payloads/{checksum}.payload"
+                    files[filename] = data
+                    entries[key] = {"file": filename, "sha256": checksum}
+            fingerprint = digest({"history": fingerprint, "in_memory_storage": storage})
         manifest = {
             "schema_version": SCHEMA_VERSION,
             **recipe,
@@ -255,10 +277,15 @@ class Corpus:
             "closed": closed,
             "history": "history.json",
         }
-        return _publish_directory(
-            self.directory / sdk_version / digest(recipe) / fingerprint,
+        if in_memory_storage:
+            manifest["in_memory_storage"] = storage
+        files.update(
             {
                 "manifest.json": canonical_json(manifest).encode(),
                 "history.json": canonical_json(history).encode(),
-            },
+            }
+        )
+        return _publish_directory(
+            self.directory / sdk_version / digest(recipe) / fingerprint,
+            files,
         )

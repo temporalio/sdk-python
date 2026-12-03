@@ -4,11 +4,21 @@ import uuid
 from dataclasses import dataclass
 from datetime import timedelta
 
+import pytest
 from typing_extensions import Self
 
+import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.worker import Worker
+
+
+def make_activity_method_annotations_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ActivityMethodAnnotationsWorkflow],
+    )
 
 
 @dataclass
@@ -44,6 +54,9 @@ class ActivityMethodAnnotationsWorkflow:
         ]
 
 
+@pytest.mark.export_history(
+    replay_factory=make_activity_method_annotations_workflow_history_replayer
+)
 async def test_activity_method_with_annotated_self(client: Client):
     activities = LocationActivities()
     task_queue = str(uuid.uuid4())

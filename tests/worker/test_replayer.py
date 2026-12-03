@@ -82,6 +82,10 @@ class SayHelloWorkflow:
         return self._waiting
 
 
+def make_say_hello_replayer() -> Replayer:
+    return Replayer(workflows=[SayHelloWorkflow])
+
+
 _SINGLE_BATCH_WORKFLOW_LOGIC_FLAG = (
     _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
 )
@@ -99,6 +103,7 @@ def _history_uses_workflow_logic_flag(
     )
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="Skipping for < 3.12")
 async def test_replayer_workflow_complete(client: Client) -> None:
     # This test skips for versions < 3.12 because this is flaky due to CPython reimport issue:
@@ -131,6 +136,7 @@ async def test_replayer_workflow_complete_json() -> None:
     )
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_incomplete(client: Client) -> None:
     # Run workflow to wait point
     async with new_say_hello_worker(client) as worker:
@@ -153,6 +159,7 @@ async def test_replayer_workflow_incomplete(client: Client) -> None:
     )
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_failed(client: Client) -> None:
     # Run workflow to failure completion
     async with new_say_hello_worker(client) as worker:
@@ -282,6 +289,7 @@ class SayHelloWorkflowDifferent:
         pass
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_not_registered(client: Client) -> None:
     # Run workflow to completion
     async with new_say_hello_worker(client) as worker:

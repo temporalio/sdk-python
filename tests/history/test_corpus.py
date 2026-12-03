@@ -3,9 +3,10 @@ from __future__ import annotations
 import copy
 import json
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -20,11 +21,23 @@ from tests.history.corpus import (
     factory_reference,
     history_fingerprint,
 )
+from tests.history.in_memory_storage import load_snapshot
 from tests.history.plugin import HistoryCollector
 
 
 def example_factory() -> None:
     pass
+
+
+def test_factory_rejects_pytest_short_module_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = ModuleType("short_test_module")
+    monkeypatch.setattr(module, "example_factory", example_factory, raising=False)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(example_factory, "__module__", module.__name__)
+    with pytest.raises(ValueError, match="package-qualified"):
+        factory_reference(example_factory)
 
 
 def history_json(run_id: str = "run", workflow_id: str = "workflow") -> dict[str, Any]:
@@ -257,6 +270,26 @@ def test_history_corpus_accumulates(
     assert all(manifest["source_revision"] == "1" * 40 for manifest in manifests)
     assert all(manifest["test_id"] == options["test_id"] for manifest in manifests)
     assert all(manifest["schema_version"] == 2 for manifest in manifests)
+
+    stored = {"memory": {"payload-0": b"first", "payload-1": b"first"}}
+    assert corpus.add(**options, history=history_json(), in_memory_storage=stored)
+    assert not corpus.add(**options, history=history_json(), in_memory_storage=stored)
+    stored["memory"]["payload-0"] = b"second"
+    assert corpus.add(**options, history=history_json(), in_memory_storage=stored)
+    storage_manifests = [
+        path
+        for path in directory.glob("*/*/*/manifest.json")
+        if "in_memory_storage" in json.loads(path.read_text())
+    ]
+    assert len(storage_manifests) == 2
+    assert sorted(
+        load_snapshot(path.parent, json.loads(path.read_text()))["memory"]["payload-0"]
+        for path in storage_manifests
+    ) == [b"first", b"second"]
+    assert sorted(
+        len(list((path.parent / "payloads").glob("*.payload")))
+        for path in storage_manifests
+    ) == [1, 2]
 
 
 async def test_history_collects_paginated_children_and_successors() -> None:
