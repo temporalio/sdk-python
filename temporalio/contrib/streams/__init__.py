@@ -1,9 +1,8 @@
-"""Helpers on top of the Streams API.
+"""Helpers for the Streams API.
 
-:py:class:`BufferedAppender` batches the appends of one Stream, in client and
-Activity code. :py:func:`current_producer` gives the Producer that a write of
-the running Activity sends by default, and :py:func:`as_producer` gives back a
-Producer that code stored.
+:py:class:`BufferedAppender` batches appends to one Stream in client and
+Activity code. :py:func:`current_producer` returns the default Producer of the
+running Activity, and :py:func:`as_producer` restores a stored one.
 
 .. warning::
     This package is experimental and may change in future versions.

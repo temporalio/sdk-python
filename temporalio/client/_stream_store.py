@@ -162,10 +162,10 @@ class StreamSelectContext:
     """
 
     id: str
-    """The id of the Stream of the call."""
+    """Id of the call's Stream."""
 
     namespace: str | None = None
-    """The namespace of the client or Worker that makes the call."""
+    """Namespace of the calling client or Worker."""
 
 
 @dataclass(frozen=True)
@@ -196,9 +196,8 @@ class StreamConfig:
     """
 
     stores: Sequence[StreamStore]
-    """Stores available for Stream calls. At least one Store must be provided,
-    and each Store must have a unique :py:meth:`StreamStore.name` that isn't
-    empty.
+    """Stores available for Stream calls. At least one is required, and each
+    needs a unique, nonempty :py:meth:`StreamStore.name`.
     """
 
     store_selector: Callable[[StreamSelectContext], StreamStore] | None = None
@@ -215,22 +214,21 @@ class StreamConfig:
     """
 
     max_batch_bytes: int = 4 * 1024 * 1024
-    """Maximum size in bytes of the Records of one append, each in its stored
-    size. Defaults to 4 MiB. Must be greater than or equal to one.
+    """Maximum total stored size of the Records in one append. Defaults to 4 MiB
+    and must be at least one.
     """
 
     max_batch_records: int = 1000
-    """Maximum number of Records of one append. Defaults to 1000. Must be
-    greater than or equal to one.
+    """Maximum number of Records in one append. Defaults to 1000 and must be at
+    least one.
     """
 
     def __post_init__(self) -> None:
         """Validate the Stores and the limits.
 
-        Raises :exc:`ValueError` if no Store is provided, if a limit is less
-        than one, if more than one Store is registered without a
-        :py:attr:`store_selector`, if a Store has an empty name, or if any two
-        Stores have the same name.
+        Raises :exc:`ValueError` for no Store, a limit below one, several Stores
+        without a :py:attr:`store_selector`, an empty Store name, or a duplicate
+        name.
         """
         if not self.stores:
             raise ValueError("StreamConfig.stores must contain at least one Store.")

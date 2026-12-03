@@ -14,16 +14,16 @@ from temporalio.nexus.system.stream_service import Producer
 
 
 def current_producer() -> Producer:
-    """Return the Producer of the running attempt of an Activity.
+    """Return the Producer of the running Activity attempt.
 
-    An append of that attempt sends it by default. Code that stores
-    it, such as in heartbeat details, gets it back from :py:func:`as_producer`.
+    Appends in that attempt use it by default. If code stores it, such as in
+    heartbeat details, :py:func:`as_producer` restores it.
 
-    The Producer of an Activity of a Workflow has the Activity id and the id of
-    its ``ActivityTaskScheduled`` event. So a later Activity of the run that uses
-    the same Activity id is a separate Producer. A Local Activity's Producer
-    uses the Workflow Task id and Activity id from its original schedule.
-    Its retries keep both ids, including when a timer delays the retry.
+    For an Activity of a Workflow, the Producer has the Activity id and the id of
+    its ``ActivityTaskScheduled`` event, so a later Activity that reuses the
+    Activity id is a separate Producer. For a Local Activity, it has the Workflow
+    Task id and Activity id of the original schedule. Retries keep both ids, also
+    when a timer delays the retry.
 
     Raises:
         RuntimeError: The caller is outside an Activity or its Local Activity
@@ -36,10 +36,10 @@ def current_producer() -> Producer:
 
 
 def as_producer(value: object) -> Producer:
-    """Return the Producer that code stored, such as in heartbeat details.
+    """Restore a Producer that code stored, such as in heartbeat details.
 
-    The default data converter gives a stored Producer back as its proto
-    message, since such a value has no type hint.
+    The default data converter returns a stored Producer as its proto message,
+    because the value has no type hint.
 
     Raises:
         TypeError: ``value`` is neither a Producer nor its proto message.
