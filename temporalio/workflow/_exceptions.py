@@ -25,11 +25,11 @@ class NondeterminismError(temporalio.exceptions.TemporalError):
 
 
 class StreamReplayError(temporalio.exceptions.TemporalError):
-    """Error of a Workflow replay whose Stream Store no longer has the Records of
-    a read as the first run read them.
+    """Error raised when a replay can't read the same Stream Records as the first
+    run did.
 
-    SDK Core fails the Workflow Task with it. A Worker or a Workflow that has this
-    class in its failure exception types fails the Workflow instead.
+    SDK Core fails the Workflow Task with it. If a Worker or a Workflow lists this
+    class in its failure exception types, the Workflow fails instead.
 
     .. warning::
         This API is experimental and subject to change.
