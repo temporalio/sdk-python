@@ -46,8 +46,8 @@ assert _definition
 _STREAM_SERVICE: nexusrpc.ServiceDefinition = _definition
 
 _READ_ANSWER_TIME = timedelta(seconds=1)
-"""The time that a client read leaves its Store to answer before the
-``rpc_timeout``. A tenth of a shorter timeout is used instead."""
+"""Time reserved for the Store's answer before ``rpc_timeout`` ends a client read.
+A shorter timeout reserves a tenth of itself."""
 
 
 class StreamStore(ABC):
@@ -368,8 +368,7 @@ def _store_request(
 
 
 _MAX_STREAM_ID_BYTES = 4096
-"""The maximum length of a Stream id in bytes, as the API of the Stream service
-sets it."""
+"""Maximum length of a Stream id in bytes, as set by the Stream service API."""
 
 _MAX_OFFSET_BYTES = 1024
 """The maximum length of an offset in bytes. Offsets go into Workflow History."""
@@ -415,9 +414,9 @@ _PRODUCER_IDS: dict[str, tuple[tuple[str, str], ...]] = {
 def _check_request(
     request: google.protobuf.message.Message, limits: tuple[int, int, int]
 ) -> None:
-    """Check a Store request as the Stream runtime of SDK Core checks one.
+    """Check a Store request the way SDK Core's Stream runtime does.
 
-    ``limits`` are the ``max_record_bytes``, the ``max_batch_bytes`` and the
+    ``limits`` are the ``max_record_bytes``, ``max_batch_bytes`` and
     ``max_batch_records`` of a Stream config.
 
     Raises:

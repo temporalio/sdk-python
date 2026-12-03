@@ -253,10 +253,9 @@ class Client:
             payload_limits: Warning thresholds for outbound payload/memo sizes. Over-threshold
                 fields are logged but still sent. Set a threshold to 0 to disable it.
             header_codec_behavior: Encoding behavior for headers sent by the client.
-            stream_config: Stream Stores of this client and of each worker that
-                uses it. The client sends each Stream call to one of these
-                Stores, so a Stream call of a client with none raises
-                :exc:`ValueError`.
+            stream_config: Stream Stores for this client and the workers that use
+                it. Each Stream call goes to one of these Stores. Without it, a
+                Stream call raises :exc:`ValueError`.
 
                 .. warning::
                     This API is experimental and subject to change.
