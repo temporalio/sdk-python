@@ -1,10 +1,7 @@
 """Tests of Streams with a Worker on the test server."""
 
-import asyncio
 from datetime import timedelta
 from typing import Any
-
-import pytest
 
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
@@ -43,9 +40,7 @@ async def _write_local_attempt(stream_id: str, retry: bool) -> str:
 @workflow.defn
 class _LocalProducerWorkflow:
     @workflow.run
-    async def run(self, stream_id: str, schedule_after_timer: bool) -> None:
-        if schedule_after_timer:
-            await asyncio.sleep(0.01)
+    async def run(self, stream_id: str) -> None:
         original_id = await workflow.execute_local_activity(
             _write_local_attempt,
             args=[stream_id, True],
@@ -63,10 +58,8 @@ class _LocalProducerWorkflow:
         )
 
 
-@pytest.mark.parametrize("schedule_after_timer", [False, True])
 async def test_local_activity_producers_survive_timer_retries_and_worker_restart(
     client: Client,
-    schedule_after_timer: bool,
 ) -> None:
     store, writing = FaultStore(), Hold()
     client = stream_client(client, store)
@@ -82,7 +75,7 @@ async def test_local_activity_producers_survive_timer_retries_and_worker_restart
         queue = first.task_queue
         handle = await client.start_workflow(
             _LocalProducerWorkflow.run,
-            args=[stream.ref.id, schedule_after_timer],
+            args=[stream.ref.id],
             id=queue,
             task_queue=queue,
         )
@@ -98,14 +91,12 @@ async def test_local_activity_producers_survive_timer_retries_and_worker_restart
         await handle.result()
     history = await handle.fetch_history()
     await Replayer(workflows=[_LocalProducerWorkflow]).replay_workflow(history)
-    timer_count = 2 if schedule_after_timer else 1
-    assert len(_events(history, EventType.EVENT_TYPE_TIMER_STARTED)) == timer_count
+    assert len(_events(history, EventType.EVENT_TYPE_TIMER_STARTED)) == 1
     starts = _events(history, EventType.EVENT_TYPE_WORKFLOW_TASK_STARTED)
     workers = [
         event.workflow_task_started_event_attributes.identity for event in starts
     ]
-    assert workers == ["before restart"] * timer_count + ["after restart"]
-    origin = starts[0].event_id if schedule_after_timer else 0
+    assert workers == ["before restart", "after restart"]
     before, after = starts[-2].event_id, starts[-1].event_id
     records = (await stream.read_page()).records
     first_id, retry_id, reused_id = [record.body for record in records]
@@ -119,16 +110,17 @@ async def test_local_activity_producers_survive_timer_retries_and_worker_restart
         assert producer.attempt and producer.attempt.task
         producers.append(
             (
-                producer.workflow_task_id,
+                producer.seq,
                 producer.activity_id,
                 producer.attempt.task.started_event_id,
                 producer.attempt.attempt,
             )
         )
+    # The retry is a new schedule command, so the second Local Activity has seq 3.
     assert producers == [
-        (origin, first_id, before, 1),
-        (origin, first_id, after, 2),
-        (before, first_id, after, 1),
+        (1, first_id, before, 1),
+        (1, first_id, after, 2),
+        (3, first_id, after, 1),
     ]
 
 

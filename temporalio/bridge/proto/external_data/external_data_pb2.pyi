@@ -200,20 +200,16 @@ global___StreamAppendMarkerData = StreamAppendMarkerData
 
 @typing.final
 class StreamAppendOrigin(google.protobuf.message.Message):
-    """The Workflow Task that issued the appends `first_seq` to `last_seq` that had no result when the
-    task completed.
+    """The Workflow Task that issued the appends that had no result when it completed. They are the
+    open appends that have no origin from an earlier task.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    FIRST_SEQ_FIELD_NUMBER: builtins.int
-    LAST_SEQ_FIELD_NUMBER: builtins.int
     WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
     STARTED_EVENT_ID_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
     STARTED_TIME_FIELD_NUMBER: builtins.int
-    first_seq: builtins.int
-    last_seq: builtins.int
     workflow_task_id: builtins.int
     started_event_id: builtins.int
     attempt: builtins.int
@@ -222,8 +218,6 @@ class StreamAppendOrigin(google.protobuf.message.Message):
     def __init__(
         self,
         *,
-        first_seq: builtins.int = ...,
-        last_seq: builtins.int = ...,
         workflow_task_id: builtins.int = ...,
         started_event_id: builtins.int = ...,
         attempt: builtins.int = ...,
@@ -237,10 +231,6 @@ class StreamAppendOrigin(google.protobuf.message.Message):
         field_name: typing.Literal[
             "attempt",
             b"attempt",
-            "first_seq",
-            b"first_seq",
-            "last_seq",
-            b"last_seq",
             "started_event_id",
             b"started_event_id",
             "started_time",

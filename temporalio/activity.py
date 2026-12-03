@@ -180,7 +180,7 @@ class Info:
     """ID of the Activity's scheduled event. Zero if Core couldn't read it."""
 
     _local_activity_origin: tuple[int, str] | None = None
-    """Workflow Task id and Activity id from the first schedule. Retries keep them."""
+    """Command seq and Activity id of the first schedule. Retries keep them."""
 
     @property
     def in_workflow(self) -> bool:

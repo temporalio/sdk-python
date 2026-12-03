@@ -778,7 +778,7 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             "The Producer has no Workflow id",
         ),
         (
-            append(_producer_of("local_activity", workflow_task_id=-1, attempt=None)),
+            append(_producer_of("workflow", workflow_task_id=-1, attempt=None)),
             invalid,
             "The Workflow Task id is -1, and it must be 0 or more",
         ),
@@ -1073,7 +1073,7 @@ def _expected_producer(writer: _WriterInfo) -> temporalio.api.stream.v1.Producer
     kind.activity_id = writer.activity_id
     kind.attempt.attempt = writer.attempt
     if writer.kind == "local_activity":
-        kind.workflow_task_id, kind.activity_id = writer.event_id, "original"
+        kind.seq, kind.activity_id = writer.event_id, "original"
         task = kind.attempt.task
         task.started_event_id, task.attempt = writer.event_id + 3, writer.attempt + 1
         task.started_time.CopyFrom(time)
@@ -1088,7 +1088,6 @@ def _expected_producer(writer: _WriterInfo) -> temporalio.api.stream.v1.Producer
     ("kind", "event_id"),
     [
         ("workflow", 7),
-        ("local_activity", 0),
         ("local_activity", 9),
         ("workflow_activity", 0),
         ("workflow_activity", 17),

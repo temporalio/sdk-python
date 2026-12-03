@@ -76,23 +76,20 @@ class LocalActivityOrigin(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
+    SEQ_FIELD_NUMBER: builtins.int
     ACTIVITY_ID_FIELD_NUMBER: builtins.int
-    workflow_task_id: builtins.int
-    """The `previous_started_event_id` of the workflow task that scheduled the first attempt."""
+    seq: builtins.int
+    """The `seq` of the command that scheduled the first attempt."""
     activity_id: builtins.str
     """The activity id of the first attempt."""
     def __init__(
         self,
         *,
-        workflow_task_id: builtins.int = ...,
+        seq: builtins.int = ...,
         activity_id: builtins.str = ...,
     ) -> None: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "activity_id", b"activity_id", "workflow_task_id", b"workflow_task_id"
-        ],
+        self, field_name: typing.Literal["activity_id", b"activity_id", "seq", b"seq"]
     ) -> None: ...
 
 global___LocalActivityOrigin = LocalActivityOrigin

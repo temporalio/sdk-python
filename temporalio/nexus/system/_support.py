@@ -125,7 +125,7 @@ def activity_producer(info: "temporalio.activity.Info") -> "Producer":
             raise RuntimeError(
                 "Local Activity has no scheduling origin for its Producer"
             )
-        workflow_task_id, activity_id = origin
+        seq, activity_id = origin
         local_attempt = models.LocalActivityAttempt(
             task=models.WorkflowTaskAttempt(
                 started_event_id=task.started_event_id,
@@ -142,7 +142,7 @@ def activity_producer(info: "temporalio.activity.Info") -> "Producer":
                     namespace=info.namespace,
                     workflow_id=workflow_id,
                     run_id=run_id,
-                    workflow_task_id=workflow_task_id,
+                    seq=seq,
                     activity_id=activity_id,
                     attempt=local_attempt,
                 )
