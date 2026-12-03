@@ -304,7 +304,7 @@ def _for_core(
 ) -> tuple[set[str], tuple[int, int, int] | None]:
     if stream_config is None:
         return set(), None
-    return set(stream_config._by_name), stream_config._limits()
+    return {store.name() for store in stream_config.stores}, stream_config._limits()
 
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
