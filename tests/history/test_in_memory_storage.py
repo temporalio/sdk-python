@@ -7,7 +7,11 @@ from typing import Any
 import pytest
 
 from temporalio.api.common.v1 import Payload
-from temporalio.converter import StorageDriverStoreContext
+from temporalio.converter import (
+    StorageDriverClaim,
+    StorageDriverRetrieveContext,
+    StorageDriverStoreContext,
+)
 from tests.history.in_memory_storage import (
     InMemoryDrivers,
     capture_drivers,
@@ -44,12 +48,22 @@ async def test_restore_uses_real_driver_for_reads_and_new_writes() -> None:
     drivers.instances.append(driver)
     snapshot = {driver.name(): {"payload-0": original.SerializeToString()}}
     drivers.restore(snapshot)
+    assert await driver.retrieve(
+        StorageDriverRetrieveContext(),
+        [StorageDriverClaim(claim_data={"key": "payload-0"})],
+    ) == [original]
+    assert driver._retrieve_calls == 1
     claims = await driver.store(StorageDriverStoreContext(), [Payload(data=b"new")])
     assert dict(claims[0].claim_data) == {"key": "payload-1"}
     assert driver._storage["payload-0"] == original.SerializeToString()
     assert snapshot[driver.name()] == {"payload-0": original.SerializeToString()}
-    drivers.restore(snapshot)
+    replacement = Payload(data=b"another case")
+    drivers.restore({driver.name(): {"payload-0": replacement.SerializeToString()}})
     assert "payload-1" not in driver._storage
+    assert await driver.retrieve(
+        StorageDriverRetrieveContext(),
+        [StorageDriverClaim(claim_data={"key": "payload-0"})],
+    ) == [replacement]
 
 
 def test_snapshot_rejects_ambiguous_driver_claims() -> None:

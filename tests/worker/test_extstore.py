@@ -401,7 +401,6 @@ async def test_extstore_activity_result_no_store(
         assert err.value.cause.cause.type == "ValueError"
 
 
-@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_extstore_worker_missing_driver(
     env: WorkflowEnvironment,
 ):

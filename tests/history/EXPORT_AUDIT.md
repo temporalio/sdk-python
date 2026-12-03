@@ -3,9 +3,8 @@
 This audits all **385** workflow-containing, unexported test definitions in the
 inventory at `9d804585`.
 
-- **275** definitions received complete export opt-ins.
-- **1** definition exports its non-storage parameter only.
-- **109** remain unexported, with individual reasons below.
+- **306** definitions received complete export opt-ins.
+- **79** remain unexported, with individual reasons below.
 - A marker does not guarantee a retained history for every parameter. A test must
   pass, its executions must be discovered, and a workflow task must complete.
 - Inventory corrections identify tests that fail registration or mock the start
@@ -14,33 +13,45 @@ inventory at `9d804585`.
 ## Configuration follow-up
 
 Of the 88 cases originally classified as converter/interceptor/telemetry/sandbox
-configuration work, **80 are now fully opted in and one is partially opted in**.
-The dedicated factories passed 96 parametrized collection cases and replayed
+configuration work, **82 are now fully opted in**.
+The initial configuration expansion passed 96 parametrized collection cases and replayed
 134 recorded histories with both one and four replay processes.
 
-The combined current-SDK corpus contains **927 histories across 342 workflow
-types**. All 927 replayed successfully with eight worker processes.
+The combined current-SDK corpus contains **967 histories**. All 967 replayed
+successfully with eight worker processes.
 
-The seven remaining cases have demonstrated constraints: three use dynamic Nexus
-APIs absent from pinned `nexus-rpc`, one needs external payload-store contents,
-one changes sandbox restriction policies within a single test, one uses a mutable
-task-failure boolean, and one derives codec keys from an activity task queue that
+The six remaining cases have demonstrated constraints: three use dynamic Nexus
+APIs absent from pinned `nexus-rpc`, one changes sandbox restriction policies
+within a single test, one uses a mutable task-failure boolean, and one derives
+codec keys from an activity task queue that
 `Replayer` replaces with a synthetic queue.
 
 The prior export expansion produced 390 validated histories. V1 time-skipping
 could not run on the ARM host; the V2-only cancellation case was tested separately
 with `--workflow-environment time-skipping-v2`.
 
+## In-memory storage follow-up
+
+In-memory payload capture and restoration enabled **30 previously unexported
+definitions**, plus the storage-enabled parameter of the formerly partial test.
+The selected collection run passed 36 parametrized cases and produced 40 histories,
+including two storage-infrastructure cases and the already exported non-storage
+parameter. All 40 passed both serial and four-process replay.
+
+`test_extstore_worker_missing_driver` produced no completed workflow task and
+remains excluded for that reason. The **13 S3 and one GCS definitions** remain
+out of scope; no cloud-driver payload capture or restoration was added.
+
 ## Categories
 
 | Disposition | Test definitions |
 |---|---:|
-| Export added | 275 |
-| External payload artifacts required | 45 |
+| Export added | 306 |
+| External payload artifacts required (S3/GCS, out of scope) | 14 |
 | Deliberate deadlock/debug/eviction/process-state behavior | 13 |
 | Activation/flags/failure/lifecycle configuration work | 11 |
 | Observed replay failure: mutable process globals | 7 |
-| No completed workflow task | 7 |
+| No completed workflow task | 8 |
 | Inventory correction: no workflow actually created | 6 |
 | Multiple implementations under one workflow type | 5 |
 | Collector does not discover schedule-started executions | 4 |
@@ -48,10 +59,9 @@ with `--workflow-environment time-skipping-v2`.
 | Parameter-specific workflow registries required | 3 |
 | Intentional replay nondeterminism | 2 |
 | Multiple sandbox policies within one test | 1 |
-| Partially exported | 1 |
 | Replayer substitutes a codec-bound activity task queue | 1 |
 
-## Remaining and partial tests
+## Remaining tests
 
 ### Collector does not discover schedule-started executions
 
@@ -92,37 +102,6 @@ with `--workflow-environment time-skipping-v2`.
 - `tests/contrib/aws/s3driver/test_s3driver_worker.py::test_s3_driver_parent_child_independent_key_namespaces` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
 - `tests/contrib/aws/s3driver/test_s3driver_worker.py::test_s3_store_failure_surfaces_in_workflow_history` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
 - `tests/contrib/gcp/gcsdriver/test_gcsdriver_integration.py::test_gcs_workflow_round_trip` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_input_offloaded_and_retrieved` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_sync_result_offloaded_and_retrieved` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_input_reference_encoded_with_codec` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_result_reference_encoded_with_codec` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_transient_retrieve_failure_recovers` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_transient_store_failure_recovers` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_extstore.py::test_nexus_operation_store_failure_fails_operation` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/nexus/test_temporal_system_nexus.py::test_external_workflow_handle_signal_with_start_workflow_uses_system_nexus` — This configuration also offloads payloads to a per-test InMemoryTestDriver; the history does not preserve those payload objects.
-- `tests/worker/test_extstore.py::test_extstore_activity_input_no_retrieve` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_activity_result_no_store` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_worker_missing_driver` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_payload_not_found_fails_workflow` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_replay_extstore_history_fails_without_extstore` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_replay_extstore_history_succeeds_with_correct_extstore` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_reference_payloads_codec_encoded_in_history` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_reference_payloads_use_payload_serialization_context` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_replay_extstore_history_fails_with_empty_driver` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_replay_extstore_activity_result_fails_without_extstore` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_chained_activities` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_tmprl1104_no_extstore` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_tmprl1104_with_extstore_download` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_tmprl1104_with_extstore_upload` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_tmprl1104_with_extstore_download_and_upload` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_metadata_start_workflow` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_metadata_signal_with_start` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_metadata_signal_workflow` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_metadata_child_workflow` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_metadata_activity_scheduling` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_metadata_signal_external_workflow` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_store_and_select_contexts_carry_ambient_namespace` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
-- `tests/worker/test_extstore.py::test_extstore_continue_as_new_result_stored_under_current_run` — Replay needs the external payload objects and a reproducible storage driver, not just history JSON; cloud-driver tests also require optional dependencies/emulators.
 
 ### Multiple sandbox policies within one test
 
@@ -162,6 +141,8 @@ with `--workflow-environment time-skipping-v2`.
 
 ### No completed workflow task
 
+- `tests/worker/test_extstore.py::test_extstore_worker_missing_driver` — The worker cannot decode the stored workflow input without a driver; collection confirmed that no workflow task completes.
+
 - `tests/test_runtime.py::test_runtime_task_fail_log_forwarding` — Validated collection produced no replayable history: execution/worker validation or repeated intentional workflow-task failures prevent a completed workflow task.
 - `tests/testing/test_workflow.py::test_search_attributes_on_dev_server` — Starts an unregistered string-named workflow only to inspect search attributes; no worker processes a completed workflow task.
 - `tests/worker/test_payload_size_limits.py::test_oversized_payload_fails_task_with_error_log` — Validated collection produced no replayable history: execution/worker validation or repeated intentional workflow-task failures prevent a completed workflow task.
@@ -175,10 +156,6 @@ with `--workflow-environment time-skipping-v2`.
 - `tests/worker/test_worker.py::test_worker_deployment_dynamic_workflow_with_pinned_versioning` — workflow_class is parametrized over dynamic implementations; export needs per-parameter factories that preserve the selected dynamic definition.
 - `tests/worker/test_worker.py::test_worker_deployment_dynamic_workflow_with_auto_upgrade_versioning` — workflow_class is parametrized over dynamic implementations; export needs per-parameter factories that preserve the selected dynamic definition.
 - `tests/worker/test_workflow.py::test_update_in_first_wft_sees_workflow_init` — The worker class varies across workflow-init implementations under one test; factories must be selected per parameter/implementation.
-
-### Partially exported
-
-- `tests/test_serialization_context.py::test_payload_conversion_calls_follow_expected_sequence_and_contexts` — Non-storage parameter is exported; the storage-enabled parameter requires external payload artifacts.
 
 ### Replayer substitutes a codec-bound activity task queue
 
@@ -391,7 +368,7 @@ with `--workflow-environment time-skipping-v2`.
 | `tests/test_runtime.py::test_different_runtimes` | 1 |
 | `tests/test_runtime.py::test_prometheus_histogram_bucket_overrides` | 1 |
 | `tests/test_runtime.py::test_opentelemetry_histogram_bucket_overrides` | 1 |
-| `tests/test_serialization_context.py::test_payload_conversion_calls_follow_expected_sequence_and_contexts` | 2 |
+| `tests/test_serialization_context.py::test_payload_conversion_calls_follow_expected_sequence_and_contexts` | 6 |
 | `tests/test_serialization_context.py::test_heartbeat_details_payload_conversion` | 1 |
 | `tests/test_serialization_context.py::test_local_activity_payload_conversion` | 1 |
 | `tests/test_serialization_context.py::test_async_activity_completion_payload_conversion` | 2 |
@@ -485,3 +462,33 @@ with `--workflow-environment time-skipping-v2`.
 | `tests/worker/workflow_sandbox/test_runner.py::test_workflow_sandbox_import_errors` | 1 |
 | `tests/worker/workflow_sandbox/test_runner.py::test_workflow_sandbox_import_suppress_warnings` | 1 |
 | `tests/worker/workflow_sandbox/test_runner.py::test_workflow_sandbox_passthrough_from_import_of_sibling_module` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_input_offloaded_and_retrieved` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_input_reference_encoded_with_codec` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_result_reference_encoded_with_codec` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_store_failure_fails_operation` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_sync_result_offloaded_and_retrieved` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_transient_retrieve_failure_recovers` | 1 |
+| `tests/nexus/test_temporal_extstore.py::test_nexus_operation_transient_store_failure_recovers` | 1 |
+| `tests/nexus/test_temporal_system_nexus.py::test_external_workflow_handle_signal_with_start_workflow_uses_system_nexus` | 2 |
+| `tests/worker/test_extstore.py::test_extstore_activity_input_no_retrieve` | 1 |
+| `tests/worker/test_extstore.py::test_extstore_activity_result_no_store` | 1 |
+| `tests/worker/test_extstore.py::test_extstore_chained_activities` | 1 |
+| `tests/worker/test_extstore.py::test_extstore_continue_as_new_result_stored_under_current_run` | 2 |
+| `tests/worker/test_extstore.py::test_extstore_payload_not_found_fails_workflow` | 1 |
+| `tests/worker/test_extstore.py::test_extstore_reference_payloads_codec_encoded_in_history` | 1 |
+| `tests/worker/test_extstore.py::test_extstore_reference_payloads_use_payload_serialization_context` | 1 |
+| `tests/worker/test_extstore.py::test_replay_extstore_activity_result_fails_without_extstore` | 1 |
+| `tests/worker/test_extstore.py::test_replay_extstore_history_fails_with_empty_driver` | 1 |
+| `tests/worker/test_extstore.py::test_replay_extstore_history_fails_without_extstore` | 1 |
+| `tests/worker/test_extstore.py::test_replay_extstore_history_succeeds_with_correct_extstore` | 1 |
+| `tests/worker/test_extstore.py::test_store_and_select_contexts_carry_ambient_namespace` | 1 |
+| `tests/worker/test_extstore.py::test_store_metadata_activity_scheduling` | 1 |
+| `tests/worker/test_extstore.py::test_store_metadata_child_workflow` | 2 |
+| `tests/worker/test_extstore.py::test_store_metadata_signal_external_workflow` | 2 |
+| `tests/worker/test_extstore.py::test_store_metadata_signal_with_start` | 1 |
+| `tests/worker/test_extstore.py::test_store_metadata_signal_workflow` | 1 |
+| `tests/worker/test_extstore.py::test_store_metadata_start_workflow` | 1 |
+| `tests/worker/test_extstore.py::test_tmprl1104_no_extstore` | 1 |
+| `tests/worker/test_extstore.py::test_tmprl1104_with_extstore_download` | 1 |
+| `tests/worker/test_extstore.py::test_tmprl1104_with_extstore_download_and_upload` | 1 |
+| `tests/worker/test_extstore.py::test_tmprl1104_with_extstore_upload` | 1 |
