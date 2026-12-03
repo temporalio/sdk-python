@@ -21,6 +21,7 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
     LANG_USED_FLAGS_FIELD_NUMBER: builtins.int
     SDK_NAME_FIELD_NUMBER: builtins.int
     SDK_VERSION_FIELD_NUMBER: builtins.int
+    PENDING_LOCAL_ACTIVITY_SEQS_FIELD_NUMBER: builtins.int
     sdk_name: builtins.str
     """Name of the SDK that processed the task. This is usually something like "temporal-go" and is
     usually the same as client-name gRPC header. This should only be set if its value changed
@@ -71,6 +72,22 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
             aip.dev/not-precedent: These really shouldn't have negative values. --)
         """
 
+    @property
+    def pending_local_activity_seqs(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.int]:
+        """Sequence numbers of the local activities that this workflow task scheduled and that had no
+        result when the task completed. Set only in that case. On replay, the SDK gives each of these
+        local activities the origin that it had when this task scheduled it, so all its attempts keep
+        the same origin. The origin uses the `started_event_id` of the workflow task completion before
+        this one, so this field doesn't repeat it.
+
+        Experimental. Might change in the future.
+
+        (-- api-linter: core::0141::forbidden-types=disabled
+            aip.dev/not-precedent: Sequence numbers are never negative. --)
+        """
+
     def __init__(
         self,
         *,
@@ -78,6 +95,8 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
         lang_used_flags: collections.abc.Iterable[builtins.int] | None = ...,
         sdk_name: builtins.str = ...,
         sdk_version: builtins.str = ...,
+        pending_local_activity_seqs: collections.abc.Iterable[builtins.int]
+        | None = ...,
     ) -> None: ...
     def ClearField(
         self,
@@ -86,6 +105,8 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
             b"core_used_flags",
             "lang_used_flags",
             b"lang_used_flags",
+            "pending_local_activity_seqs",
+            b"pending_local_activity_seqs",
             "sdk_name",
             b"sdk_name",
             "sdk_version",

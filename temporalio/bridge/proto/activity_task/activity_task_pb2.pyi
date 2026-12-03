@@ -271,7 +271,9 @@ class Start(google.protobuf.message.Message):
     def local_activity_origin(
         self,
     ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
-        """Local Activity Stream writes keep their scheduling identity across retries."""
+        """For a local activity, its origin. All its attempts have the same origin, also attempts that
+        Lang schedules again after a timer-backed backoff. Unset for other activities.
+        """
 
     def __init__(
         self,

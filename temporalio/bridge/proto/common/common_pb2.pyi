@@ -70,14 +70,18 @@ global___VersioningIntent = VersioningIntent
 
 @typing.final
 class LocalActivityOrigin(google.protobuf.message.Message):
-    """Timer-backed retries keep the original Producer identity even when the execution id changes."""
+    """Identifies one local activity in its workflow run, over all its attempts. A timer-backed backoff
+    schedules the next attempt as a new local activity, but that attempt keeps this origin.
+    """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
     ACTIVITY_ID_FIELD_NUMBER: builtins.int
     workflow_task_id: builtins.int
+    """The `previous_started_event_id` of the workflow task that scheduled the first attempt."""
     activity_id: builtins.str
+    """The activity id of the first attempt."""
     def __init__(
         self,
         *,

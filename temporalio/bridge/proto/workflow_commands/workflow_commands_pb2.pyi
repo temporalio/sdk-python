@@ -723,7 +723,9 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
     def local_activity_origin(
         self,
     ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
-        """A timer-backed retry echoes the origin from DoBackoff. Leave unset on the first schedule."""
+        """Pass the `local_activity_origin` from `DoBackoff` if this LA is scheduled because of a
+        timer-backed backoff attempt.
+        """
 
     def __init__(
         self,

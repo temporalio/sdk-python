@@ -136,36 +136,6 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
 global___LocalActivityMarkerData = LocalActivityMarkerData
 
 @typing.final
-class PendingLocalActivityOrigins(google.protobuf.message.Message):
-    """A worker can lose outstanding Local Activities after the scheduling Workflow Task completes."""
-
-    DESCRIPTOR: google.protobuf.descriptor.Descriptor
-
-    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
-    SEQS_FIELD_NUMBER: builtins.int
-    workflow_task_id: builtins.int
-    @property
-    def seqs(
-        self,
-    ) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[
-        builtins.int
-    ]: ...
-    def __init__(
-        self,
-        *,
-        workflow_task_id: builtins.int = ...,
-        seqs: collections.abc.Iterable[builtins.int] | None = ...,
-    ) -> None: ...
-    def ClearField(
-        self,
-        field_name: typing.Literal[
-            "seqs", b"seqs", "workflow_task_id", b"workflow_task_id"
-        ],
-    ) -> None: ...
-
-global___PendingLocalActivityOrigins = PendingLocalActivityOrigins
-
-@typing.final
 class PatchedMarkerData(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 

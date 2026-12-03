@@ -271,7 +271,9 @@ class DoBackoff(google.protobuf.message.Message):
     def local_activity_origin(
         self,
     ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
-        """Pass this origin to the retry so the timer cannot change its Producer identity."""
+        """The origin of this local activity. Lang must pass it to the retry that it schedules after
+        the backoff, so all attempts keep the same origin.
+        """
 
     def __init__(
         self,
