@@ -1959,16 +1959,16 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 
 @typing.final
 class AppendToStream(google.protobuf.message.Message):
-    """Appends Records as the Workflow Producer and returns ResolveStreamAppend. A retry of a task
-    whose append has no result in History can write the batch again. Core sends appends to each
-    Stream in command order.
+    """Appends Records as the Workflow Producer and resolves with `ResolveStreamAppend`. Appends to one
+    Stream go out in command order. A task retry can write a batch again if History has no result for
+    it.
 
-    An empty Store name selects the runtime under the empty name, or the only runtime if there
-    is no such entry. Invalid seq or Stream references, missing runtimes and a Store outage at
-    the task heartbeat fail the Workflow Task. Invalid batches return a failed job.
+    With no Store name, the append uses the runtime under the empty name, else the only runtime. A
+    bad seq or Stream ref, a missing runtime, or a Store outage at the task heartbeat fails the
+    Workflow Task. An invalid batch resolves with a failure.
 
-    Lang must accept results for appends it no longer awaits. The terminal Workflow command drops
-    unresolved appends. Replay matches seq and Stream and uses the result in History.
+    Lang must accept results for appends that it no longer awaits. The terminal Workflow command
+    drops unresolved appends. Replay matches on seq and Stream and returns the result in History.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor

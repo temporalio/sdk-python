@@ -159,8 +159,8 @@ global___PatchedMarkerData = PatchedMarkerData
 
 @typing.final
 class StreamAppendMarkerData(google.protobuf.message.Message):
-    """The data of a `core_stream_append` marker, as JSON with `bytes` fields in lower-case hex. An
-    empty marker keeps a task with an open append apart from the next task when chunking is on.
+    """JSON data of a `core_stream_append` marker. Its `bytes` fields are Base64. An empty marker
+    separates a task that has an open append from the next task when chunking is on.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -258,11 +258,11 @@ class StreamAppendResult(google.protobuf.message.Message):
     seq: builtins.int
     stream_id: builtins.str
     store: builtins.str
-    """The name of the Store that the append used. For a ref with no Store name, it is the empty
-    name if the Worker has a Stream runtime under it, else the name of its only runtime.
+    """The Store that the append used. A ref with no Store name uses the runtime under the empty name,
+    else the only runtime.
     """
     activation_index: builtins.int
-    """The index of the activation, within its Workflow Task, in which Workflow code got the result."""
+    """The activation, counted within its Workflow Task, that delivered the result."""
     @property
     def appended(self) -> global___StreamAppendOffsets: ...
     @property
@@ -333,18 +333,18 @@ global___StreamAppendOffsets = StreamAppendOffsets
 
 @typing.final
 class StreamFailure(google.protobuf.message.Message):
-    """Why a Stream call failed. Core builds the failure that Workflow code gets from these two."""
+    """Why a Stream call failed. Core builds the failure for Workflow code from these two fields."""
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     REASON_FIELD_NUMBER: builtins.int
     MESSAGE_FIELD_NUMBER: builtins.int
     reason: builtins.str
-    """The name of the `temporalio.api.enums.v1.StreamErrorReason`, such as
-    `STREAM_ERROR_REASON_FENCED`. History stores the name, so a reason must never change its name.
+    """A `temporalio.api.enums.v1.StreamErrorReason` name, such as `STREAM_ERROR_REASON_FENCED`. History
+    stores it, so a reason can never be renamed.
     """
     message: builtins.str
-    """The message of the failure, of at most 4096 bytes."""
+    """The failure message, at most 4096 bytes."""
     def __init__(
         self,
         *,

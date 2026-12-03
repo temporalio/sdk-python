@@ -65,13 +65,12 @@ class WorkflowActivation(google.protobuf.message.Message):
      in that same activation (prime example: cancelling not-wait-for-cancel activities). So, we do
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
-    * Stream results go with the local activity resolutions, for the same reason. Core records a
-     Stream result in a `core_stream_append` marker, which History has after the
-     `WorkflowTaskCompleted` event of its task. A replay must give the result before it reaches
-     that event, so it scans ahead in History for the marker, as for a local activity marker. Each
-     result in the marker has the index of the activation that got it, so the replay gives it in
-     that same activation. In one activation, the Stream results go first, in `seq` order, and then
-     the local activity resolutions. A task with a Stream marker retains its recorded groups.
+    * Stream results share this slot with local activity resolutions, for the same reason. Both
+     are recorded in markers that replay scans ahead for. Each marker entry has the index of the
+     activation that delivered it. Both kinds share that index, so replay delivers every result
+     in its original activation. Within one activation, Stream results go first in `seq` order,
+     then local activity resolutions. A task with a Stream marker replays in its recorded
+     activations.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -1666,10 +1665,7 @@ global___RemoveFromCache = RemoveFromCache
 
 @typing.final
 class ResolveStreamAppend(google.protobuf.message.Message):
-    """Core delivers the result in the next activation, or in the next task when the Store answers
-    during completion. Stream and Local Activity markers share an activation index. Replay
-    preserves the recorded activation groups for tasks that contain a Stream marker.
-    """
+    """The result of an `AppendToStream` command."""
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
@@ -1682,8 +1678,8 @@ class ResolveStreamAppend(google.protobuf.message.Message):
     def appended(self) -> global___StreamAppended: ...
     @property
     def failed(self) -> temporalio.api.failure.v1.message_pb2.Failure:
-        """An `ApplicationFailureInfo` of the type `stream_<reason>`, such as `stream_fenced`, with
-        `non_retryable` set. Its details have one `binary/protobuf` payload of a
+        """An `ApplicationFailureInfo` of type `stream_<reason>`, such as `stream_fenced`, with
+        `non_retryable` set. Its details are one `binary/protobuf` payload of a
         `temporalio.api.stream.v1.StreamErrorDetails`.
         """
 
