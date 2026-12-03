@@ -55,6 +55,9 @@ class _BatchOperationTypeEnumTypeWrapper(
     BATCH_OPERATION_TYPE_TERMINATE_ACTIVITY: _BatchOperationType.ValueType  # 10
     BATCH_OPERATION_TYPE_CANCEL_ACTIVITY: _BatchOperationType.ValueType  # 11
     BATCH_OPERATION_TYPE_DELETE_ACTIVITY: _BatchOperationType.ValueType  # 12
+    BATCH_OPERATION_TYPE_TERMINATE_NEXUS_OPERATION: _BatchOperationType.ValueType  # 19
+    BATCH_OPERATION_TYPE_CANCEL_NEXUS_OPERATION: _BatchOperationType.ValueType  # 20
+    BATCH_OPERATION_TYPE_DELETE_NEXUS_OPERATION: _BatchOperationType.ValueType  # 21
 
 class BatchOperationType(
     _BatchOperationType, metaclass=_BatchOperationTypeEnumTypeWrapper
@@ -87,6 +90,9 @@ BATCH_OPERATION_TYPE_RESET_ACTIVITY: BatchOperationType.ValueType  # 9
 BATCH_OPERATION_TYPE_TERMINATE_ACTIVITY: BatchOperationType.ValueType  # 10
 BATCH_OPERATION_TYPE_CANCEL_ACTIVITY: BatchOperationType.ValueType  # 11
 BATCH_OPERATION_TYPE_DELETE_ACTIVITY: BatchOperationType.ValueType  # 12
+BATCH_OPERATION_TYPE_TERMINATE_NEXUS_OPERATION: BatchOperationType.ValueType  # 19
+BATCH_OPERATION_TYPE_CANCEL_NEXUS_OPERATION: BatchOperationType.ValueType  # 20
+BATCH_OPERATION_TYPE_DELETE_NEXUS_OPERATION: BatchOperationType.ValueType  # 21
 global___BatchOperationType = BatchOperationType
 
 class _BatchOperationState:

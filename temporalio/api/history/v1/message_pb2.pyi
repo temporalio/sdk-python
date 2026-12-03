@@ -24,6 +24,7 @@ import temporalio.api.nexus.v1.message_pb2
 import temporalio.api.sdk.v1.event_group_marker_pb2
 import temporalio.api.sdk.v1.task_complete_metadata_pb2
 import temporalio.api.sdk.v1.user_metadata_pb2
+import temporalio.api.session.v1.message_pb2
 import temporalio.api.taskqueue.v1.message_pb2
 import temporalio.api.update.v1.message_pb2
 import temporalio.api.workflow.v1.message_pb2
@@ -78,6 +79,7 @@ class WorkflowExecutionStartedEventAttributes(google.protobuf.message.Message):
     TIME_SKIPPING_CONFIG_FIELD_NUMBER: builtins.int
     TIME_SKIPPING_STATE_PROPAGATION_FIELD_NUMBER: builtins.int
     PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
+    INHERITED_SESSION_INFO_FIELD_NUMBER: builtins.int
     parent_workflow_namespace: builtins.str
     """If this workflow is a child, the namespace our parent lives in.
     SDKs and UI tools should use `parent_workflow_namespace` field but server must use `parent_workflow_namespace_id` only.
@@ -344,6 +346,17 @@ class WorkflowExecutionStartedEventAttributes(google.protobuf.message.Message):
     ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
         """Serialization context propagated from the Nexus caller that started this workflow."""
 
+    @property
+    def inherited_session_info(
+        self,
+    ) -> temporalio.api.session.v1.message_pb2.SessionInfo:
+        """Session info this run inherited from the previous run (continue-as-new or retry), so the server
+        can rebuild it from history. Nil when the previous run was not bound or this run is on a different
+        task queue. Child workflows never inherit it.
+        Used internally by the server; SDKs should not read or interpret this field.
+        EXPERIMENTAL. Subject to redesign or removal.
+        """
+
     def __init__(
         self,
         *,
@@ -406,6 +419,8 @@ class WorkflowExecutionStartedEventAttributes(google.protobuf.message.Message):
         | None = ...,
         propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
         | None = ...,
+        inherited_session_info: temporalio.api.session.v1.message_pb2.SessionInfo
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -422,6 +437,8 @@ class WorkflowExecutionStartedEventAttributes(google.protobuf.message.Message):
             b"inherited_auto_upgrade_info",
             "inherited_pinned_version",
             b"inherited_pinned_version",
+            "inherited_session_info",
+            b"inherited_session_info",
             "input",
             b"input",
             "last_completion_result",
@@ -495,6 +512,8 @@ class WorkflowExecutionStartedEventAttributes(google.protobuf.message.Message):
             b"inherited_build_id",
             "inherited_pinned_version",
             b"inherited_pinned_version",
+            "inherited_session_info",
+            b"inherited_session_info",
             "initiator",
             b"initiator",
             "input",
@@ -948,6 +967,7 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
     HISTORY_SIZE_BYTES_FIELD_NUMBER: builtins.int
     WORKER_VERSION_FIELD_NUMBER: builtins.int
     BUILD_ID_REDIRECT_COUNTER_FIELD_NUMBER: builtins.int
+    SESSION_INFO_FIELD_NUMBER: builtins.int
     scheduled_event_id: builtins.int
     """The id of the `WORKFLOW_TASK_SCHEDULED` event this task corresponds to"""
     identity: builtins.str
@@ -993,6 +1013,14 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
         Deprecated. This field should be cleaned up when versioning-2 API is removed. [cleanup-experimental-wv]
         """
 
+    @property
+    def session_info(self) -> temporalio.api.session.v1.message_pb2.SessionInfo:
+        """Session info of this workflow as of this task start, so the server can rebuild it from history (for
+        example on reset). Nil when the workflow is not bound to a worker.
+        Used internally by the server; SDKs should not read or interpret this field.
+        EXPERIMENTAL. Subject to redesign or removal.
+        """
+
     def __init__(
         self,
         *,
@@ -1009,9 +1037,13 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
         worker_version: temporalio.api.common.v1.message_pb2.WorkerVersionStamp
         | None = ...,
         build_id_redirect_counter: builtins.int = ...,
+        session_info: temporalio.api.session.v1.message_pb2.SessionInfo | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["worker_version", b"worker_version"]
+        self,
+        field_name: typing.Literal[
+            "session_info", b"session_info", "worker_version", b"worker_version"
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -1026,6 +1058,8 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
             b"request_id",
             "scheduled_event_id",
             b"scheduled_event_id",
+            "session_info",
+            b"session_info",
             "suggest_continue_as_new",
             b"suggest_continue_as_new",
             "suggest_continue_as_new_reasons",
@@ -1332,6 +1366,7 @@ class ActivityTaskScheduledEventAttributes(google.protobuf.message.Message):
     RETRY_POLICY_FIELD_NUMBER: builtins.int
     USE_WORKFLOW_BUILD_ID_FIELD_NUMBER: builtins.int
     PRIORITY_FIELD_NUMBER: builtins.int
+    SESSION_OPTIONS_FIELD_NUMBER: builtins.int
     activity_id: builtins.str
     """The worker/user assigned identifier for the activity"""
     workflow_task_completed_event_id: builtins.int
@@ -1396,6 +1431,14 @@ class ActivityTaskScheduledEventAttributes(google.protobuf.message.Message):
         present, they inherit the values from the workflow.
         """
 
+    @property
+    def session_options(
+        self,
+    ) -> temporalio.api.session.v1.message_pb2.ActivitySessionOptions:
+        """Preserves the scheduling command's session routing options so activity state
+        can be reconstructed from history.
+        """
+
     def __init__(
         self,
         *,
@@ -1412,6 +1455,8 @@ class ActivityTaskScheduledEventAttributes(google.protobuf.message.Message):
         retry_policy: temporalio.api.common.v1.message_pb2.RetryPolicy | None = ...,
         use_workflow_build_id: builtins.bool = ...,
         priority: temporalio.api.common.v1.message_pb2.Priority | None = ...,
+        session_options: temporalio.api.session.v1.message_pb2.ActivitySessionOptions
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1432,6 +1477,8 @@ class ActivityTaskScheduledEventAttributes(google.protobuf.message.Message):
             b"schedule_to_close_timeout",
             "schedule_to_start_timeout",
             b"schedule_to_start_timeout",
+            "session_options",
+            b"session_options",
             "start_to_close_timeout",
             b"start_to_close_timeout",
             "task_queue",
@@ -1459,6 +1506,8 @@ class ActivityTaskScheduledEventAttributes(google.protobuf.message.Message):
             b"schedule_to_close_timeout",
             "schedule_to_start_timeout",
             b"schedule_to_start_timeout",
+            "session_options",
+            b"session_options",
             "start_to_close_timeout",
             b"start_to_close_timeout",
             "task_queue",
