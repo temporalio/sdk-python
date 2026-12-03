@@ -177,10 +177,10 @@ class Info:
     """Workflow Task that dispatched this Local Activity. Stream Producers use it."""
 
     _scheduled_event_id: int = 0
-    """Allow Stream writes when the task token has no scheduling event ID."""
+    """ID of the Activity's scheduled event. Zero if Core couldn't read it."""
 
     _local_activity_origin: tuple[int, str] | None = None
-    """Keep the original task and Activity IDs when a retry gets a new sequence number."""
+    """Workflow Task id and Activity id from the first schedule. Retries keep them."""
 
     @property
     def in_workflow(self) -> bool:
