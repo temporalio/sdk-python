@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from temporalio.api.streamservice.v1 import (
     AppendRecordsRequest,
@@ -224,11 +224,6 @@ class StreamConfig:
     greater than or equal to one.
     """
 
-    _by_name: dict[str, StreamStore] = field(
-        init=False, repr=False, compare=False, default_factory=dict
-    )
-    """Snapshot Store names so later name changes can't change routing."""
-
     def __post_init__(self) -> None:
         """Validate the Stores and the limits.
 
@@ -249,17 +244,16 @@ class StreamConfig:
                 "StreamConfig.store_selector must be specified if multiple Stores "
                 "are registered."
             )
-        by_name: dict[str, StreamStore] = {}
+        names: set[str] = set()
         for store in self.stores:
             name = store.name()
             if not name:
                 raise ValueError(
                     "StreamConfig.stores contains a Store with an empty name."
                 )
-            if name in by_name:
+            if name in names:
                 raise ValueError(
                     f"StreamConfig.stores contains multiple Stores with name '{name}'. "
                     "Each Store must have a unique name."
                 )
-            by_name[name] = store
-        object.__setattr__(self, "_by_name", by_name)
+            names.add(name)
