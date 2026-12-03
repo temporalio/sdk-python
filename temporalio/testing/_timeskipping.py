@@ -41,9 +41,10 @@ __all__ = [
 class FastForwardInterruptedError(RuntimeError):
     """A fast-forward was interrupted by its target ending first.
 
-    Raised when a workflow completes before its fast-forward reaches the
-    target time, and when a schedule stops acting — it passed its
-    ``end_at`` or ran out of ``remaining_actions`` — partway through one.
+    Raised when a workflow ends (completed, failed, timed out or terminated)
+    before its fast-forward reaches the target time, and when a schedule
+    stops acting — it passed its ``end_at`` or ran out of
+    ``remaining_actions`` — partway through one.
 
     .. warning::
        This API is experimental and unstable.
