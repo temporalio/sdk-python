@@ -229,9 +229,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
-            "$GITHUB_WORKSPACE/tests/history/replay.py" \
+            "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" wheel-replay \
             "$GITHUB_WORKSPACE/history-corpus/python" \
-            --repository "$GITHUB_WORKSPACE" --jobs 4
+            --version "$VERSION" --jobs 4
         timeout-minutes: 10
       - name: Export local-server histories with the release wheel
         run: |
@@ -256,9 +256,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
-            "$GITHUB_WORKSPACE/tests/history/replay.py" \
+            "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" wheel-replay \
             "$GITHUB_WORKSPACE/build/release-histories" \
-            --repository "$GITHUB_WORKSPACE" --jobs 4
+            --version "$VERSION" --jobs 4
         timeout-minutes: 10
       - name: Upload validated release histories
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -113,6 +113,25 @@ def wheel_tests(version: str, arguments: list[str]) -> int:
     return int(pytest.main(arguments))
 
 
+def wheel_replay(version: str, directory: Path, jobs: int) -> int:
+    verify_wheel(version)
+    sys.path.insert(0, str(REPOSITORY))
+    replay = importlib.import_module("tests.history.replay")
+    original = sys.argv
+    sys.argv = [
+        str(REPOSITORY / "tests/history/replay.py"),
+        str(directory.resolve()),
+        "--repository",
+        str(REPOSITORY),
+        "--jobs",
+        str(jobs),
+    ]
+    try:
+        return int(replay.main())
+    finally:
+        sys.argv = original
+
+
 def append_cases(source: Path, destination: Path, version: str, revision: str) -> int:
     pending = []
     for manifest_path, manifest in cases(
@@ -207,6 +226,10 @@ def main() -> int:
     wheel.add_argument("arguments", nargs=argparse.REMAINDER)
     verify = commands.add_parser("verify-wheel")
     verify.add_argument("--version", required=True)
+    replay = commands.add_parser("wheel-replay")
+    replay.add_argument("directory", type=Path)
+    replay.add_argument("--version", required=True)
+    replay.add_argument("--jobs", type=int, default=4)
     append = commands.add_parser("append")
     append.add_argument("source", type=Path)
     append.add_argument("destination", type=Path)
@@ -235,6 +258,8 @@ def main() -> int:
         )
     elif args.command == "verify-wheel":
         verify_wheel(args.version)
+    elif args.command == "wheel-replay":
+        return wheel_replay(args.version, args.directory, args.jobs)
     elif args.command == "append":
         print(
             f"Added {append_cases(args.source, args.destination, args.version, args.source_revision)} files"

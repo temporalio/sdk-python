@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 from history_ci import SHA, append_cases
@@ -13,7 +14,13 @@ from history_ci import SHA, append_cases
 def run(
     *command: str, cwd: Path, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=cwd, check=check, capture_output=True, text=True)
+    try:
+        return subprocess.run(
+            command, cwd=cwd, check=check, capture_output=True, text=True
+        )
+    except subprocess.CalledProcessError as error:
+        print(error.stderr, file=sys.stderr)
+        raise
 
 
 def publish(

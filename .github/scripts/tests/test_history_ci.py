@@ -79,9 +79,9 @@ class HistoryWorkflowTests(unittest.TestCase):
             history_ci.cases(self.root / "empty")
 
     def test_check_rejects_wrong_version_revision_and_identity(self):
-        for kwargs in ({"version": "1.0.0"}, {"revision": "c" * 40}):
+        for version, revision in (("1.0.0", None), (None, "c" * 40)):
             with self.assertRaises(ValueError):
-                history_ci.cases(self.source, **kwargs)
+                history_ci.cases(self.source, version=version, revision=revision)
         self.change_manifest(self.local, fingerprint="3" * 64)
         with self.assertRaisesRegex(ValueError, "identity"):
             history_ci.cases(self.source)
@@ -215,7 +215,7 @@ class HistoryWorkflowTests(unittest.TestCase):
     def test_wheel_is_loaded_before_checkout_becomes_importable(self):
         original = list(sys.path)
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), original))
-        order = []
+        order: list[str] = []
 
         def pytest_module(name):
             self.assertEqual(order, ["verified"])
@@ -238,6 +238,28 @@ class HistoryWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 history_ci.wheel_tests(VERSION, ["-m", "export_history"]), 0
             )
+
+    def test_wheel_replay_uses_verified_wheel_and_restores_arguments(self):
+        original_path = list(sys.path)
+        original_argv = list(sys.argv)
+        self.addCleanup(lambda: sys.path.__setitem__(slice(None), original_path))
+
+        def replay_main():
+            self.assertEqual(sys.argv[1], str(self.source.resolve()))
+            self.assertEqual(sys.argv[-2:], ["--jobs", "2"])
+            return 1
+
+        with (
+            patch.object(history_ci, "verify_wheel") as verify,
+            patch.object(
+                history_ci.importlib,
+                "import_module",
+                return_value=SimpleNamespace(main=replay_main),
+            ),
+        ):
+            self.assertEqual(history_ci.wheel_replay(VERSION, self.source, 2), 1)
+            verify.assert_called_once_with(VERSION)
+        self.assertEqual(sys.argv, original_argv)
 
     def test_publication_reuses_pr_and_is_noop_after_merge(self):
         remote = self.root / "remote.git"

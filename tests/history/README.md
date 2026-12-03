@@ -172,6 +172,8 @@ To update the approved corpus, replace `corpus-ref` with the full commit SHA of
 the reviewed `temporalio/sdk-history-corpus` snapshot and open an SDK PR. CI
 validates the new pin before it is merged. Corpus default-branch changes do not
 automatically change SDK CI inputs.
+If branch protection enumerates required checks, add `Replay approved history
+corpus` to that list.
 
 The release workflow's `history_cases` job installs a verified release wheel,
 runs export-enabled tests in both environments, and replays both the pinned
