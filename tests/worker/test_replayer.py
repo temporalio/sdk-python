@@ -29,6 +29,14 @@ from tests.worker.test_workflow import (
     SignalsActivitiesTimersUpdatesTracingWorkflow,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_say_hello_replayer() -> Replayer:
+    return Replayer(workflows=[SayHelloWorkflow])
+
+
 
 @activity.defn
 async def say_hello(name: str) -> str:
@@ -81,6 +89,7 @@ class SayHelloWorkflow:
         return self._waiting
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="Skipping for < 3.12")
 async def test_replayer_workflow_complete(client: Client) -> None:
     # This test skips for versions < 3.12 because this is flaky due to CPython reimport issue:
@@ -113,6 +122,7 @@ async def test_replayer_workflow_complete_json() -> None:
     )
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_incomplete(client: Client) -> None:
     # Run workflow to wait point
     async with new_say_hello_worker(client) as worker:
@@ -135,6 +145,7 @@ async def test_replayer_workflow_incomplete(client: Client) -> None:
     )
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_failed(client: Client) -> None:
     # Run workflow to failure completion
     async with new_say_hello_worker(client) as worker:
@@ -264,6 +275,7 @@ class SayHelloWorkflowDifferent:
         pass
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_not_registered(client: Client) -> None:
     # Run workflow to completion
     async with new_say_hello_worker(client) as worker:

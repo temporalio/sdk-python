@@ -29,6 +29,20 @@ from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 from tests.helpers import new_worker
 from tests.worker.test_worker import never_run_activity
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_simple_plugin_interceptor_duplication_when_used_on_client_and_worker_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[HelloWorkflow], plugins=[temporalio.plugin.SimplePlugin('history-interceptor', interceptors=[CombinedClientWorkerInterceptor()])])
+
+def make_simple_plugin_no_duplication_in_interceptor_chain_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[HelloWorkflow], plugins=[temporalio.plugin.SimplePlugin('history-interceptor', interceptors=[CombinedClientWorkerInterceptor()])])
+
+def make_simple_plugin_no_duplication_when_interceptor_in_both_client_and_worker_params_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[HelloWorkflow], plugins=[temporalio.plugin.SimplePlugin('history-interceptor', interceptors=[CombinedClientWorkerInterceptor()])])
+
+
 
 class TestClientInterceptor(temporalio.client.Interceptor):
     __test__ = False
@@ -472,6 +486,7 @@ async def test_simple_plugin_worker_interceptor_only_used_on_worker(
     assert interceptor.worker_intercepted, "Worker interceptor should have been used"
 
 
+@pytest.mark.export_history(replay_factory=make_simple_plugin_interceptor_duplication_when_used_on_client_and_worker_replayer)
 async def test_simple_plugin_interceptor_duplication_when_used_on_client_and_worker(
     client: Client,
 ) -> None:
@@ -532,6 +547,7 @@ async def test_simple_plugin_interceptor_duplication_when_used_on_client_and_wor
         )
 
 
+@pytest.mark.export_history(replay_factory=make_simple_plugin_no_duplication_when_interceptor_in_both_client_and_worker_params_replayer)
 async def test_simple_plugin_no_duplication_when_interceptor_in_both_client_and_worker_params(
     client: Client,
 ) -> None:
@@ -576,6 +592,7 @@ async def test_simple_plugin_no_duplication_when_interceptor_in_both_client_and_
         )
 
 
+@pytest.mark.export_history(replay_factory=make_simple_plugin_no_duplication_in_interceptor_chain_replayer)
 async def test_simple_plugin_no_duplication_in_interceptor_chain(
     client: Client,
 ) -> None:

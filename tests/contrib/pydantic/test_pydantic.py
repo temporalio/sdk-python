@@ -41,11 +41,47 @@ from tests.contrib.pydantic.workflows import (
     clone_objects,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_clone_objects_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CloneObjectsWorkflow], data_converter=pydantic_data_converter)
+
+def make_complex_custom_type_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ComplexCustomTypeWorkflow], data_converter=pydantic_data_converter)
+
+def make_complex_custom_union_type_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ComplexCustomUnionTypeWorkflow], data_converter=pydantic_data_converter)
+
+def make_datetime_usage_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DatetimeUsageWorkflow], data_converter=pydantic_data_converter)
+
+def make_instantiate_models_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[InstantiateModelsWorkflow], data_converter=pydantic_data_converter)
+
+def make_no_type_annotations_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[NoTypeAnnotationsWorkflow], data_converter=pydantic_data_converter)
+
+def make_pydantic_model_usage_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[PydanticModelUsageWorkflow], data_converter=pydantic_data_converter)
+
+def make_pydantic_model_with_strict_field_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[PydanticModelWithStrictFieldWorkflow], data_converter=pydantic_data_converter)
+
+def make_round_trip_misc_objects_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[RoundTripMiscObjectsWorkflow], data_converter=pydantic_data_converter)
+
+def make_round_trip_pydantic_objects_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[RoundTripPydanticObjectsWorkflow], data_converter=pydantic_data_converter)
+
+
 
 async def test_instantiation_outside_sandbox():
     make_list_of_pydantic_objects()
 
 
+@pytest.mark.export_history(replay_factory=make_instantiate_models_workflow_history_replayer)
 async def test_instantiation_inside_sandbox(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -64,6 +100,7 @@ async def test_instantiation_inside_sandbox(client: Client):
         )
 
 
+@pytest.mark.export_history(replay_factory=make_round_trip_pydantic_objects_workflow_history_replayer)
 @pytest.mark.parametrize("typed", [True, False])
 async def test_round_trip_pydantic_objects(client: Client, typed: bool):
     new_config = client.config()
@@ -100,6 +137,7 @@ async def test_round_trip_pydantic_objects(client: Client, typed: bool):
         o._check_instance()
 
 
+@pytest.mark.export_history(replay_factory=make_round_trip_misc_objects_workflow_history_replayer)
 async def test_round_trip_misc_objects(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -135,6 +173,7 @@ async def test_clone_objects_outside_sandbox():
     clone_objects(make_list_of_pydantic_objects())
 
 
+@pytest.mark.export_history(replay_factory=make_clone_objects_workflow_history_replayer)
 async def test_clone_objects_in_sandbox(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -159,6 +198,7 @@ async def test_clone_objects_in_sandbox(client: Client):
         o._check_instance()
 
 
+@pytest.mark.export_history(replay_factory=make_complex_custom_type_workflow_history_replayer)
 async def test_complex_custom_type(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -189,6 +229,7 @@ async def test_complex_custom_type(client: Client):
         o._check_instance()
 
 
+@pytest.mark.export_history(replay_factory=make_complex_custom_union_type_workflow_history_replayer)
 async def test_complex_custom_union_type(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -233,6 +274,7 @@ async def test_complex_custom_union_type(client: Client):
         o2._check_instance()  # type: ignore
 
 
+@pytest.mark.export_history(replay_factory=make_pydantic_model_usage_workflow_history_replayer)
 async def test_pydantic_model_usage_in_workflow(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -251,6 +293,7 @@ async def test_pydantic_model_usage_in_workflow(client: Client):
         )
 
 
+@pytest.mark.export_history(replay_factory=make_datetime_usage_workflow_history_replayer)
 async def test_datetime_usage_in_workflow(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -277,6 +320,7 @@ def test_pydantic_model_with_strict_field_outside_sandbox():
     )
 
 
+@pytest.mark.export_history(replay_factory=make_pydantic_model_with_strict_field_workflow_history_replayer)
 async def test_pydantic_model_with_strict_field_inside_sandbox(client: Client):
     client_config = client.config()
     client_config["data_converter"] = pydantic_data_converter
@@ -299,6 +343,7 @@ async def test_pydantic_model_with_strict_field_inside_sandbox(client: Client):
         assert result == orig
 
 
+@pytest.mark.export_history(replay_factory=make_no_type_annotations_workflow_history_replayer)
 async def test_no_type_annotations(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter
@@ -318,6 +363,7 @@ async def test_no_type_annotations(client: Client):
     assert result == [7]
 
 
+@pytest.mark.export_history(replay_factory=make_no_type_annotations_workflow_history_replayer)
 async def test_validation_error(client: Client):
     new_config = client.config()
     new_config["data_converter"] = pydantic_data_converter

@@ -30,6 +30,14 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from tests.helpers import assert_eq_eventually, assert_eventually
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_event_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[EventWorkflow])
+
+
 
 @activity.defn
 async def increment(input: int) -> int:
@@ -654,6 +662,7 @@ async def async_activity(input: ActivityInput) -> int:
     activity.raise_complete_async()
 
 
+@pytest.mark.export_history(replay_factory=make_event_workflow_history_replayer)
 async def test_manual_completion(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip(
@@ -696,6 +705,7 @@ async def test_manual_completion(client: Client, env: WorkflowEnvironment):
         assert desc.status == ActivityExecutionStatus.COMPLETED
 
 
+@pytest.mark.export_history(replay_factory=make_event_workflow_history_replayer)
 async def test_manual_cancellation(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip(
@@ -752,6 +762,7 @@ async def test_manual_cancellation(client: Client, env: WorkflowEnvironment):
         assert desc.status == ActivityExecutionStatus.CANCELED
 
 
+@pytest.mark.export_history(replay_factory=make_event_workflow_history_replayer)
 async def test_manual_failure(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip(
@@ -825,6 +836,7 @@ async def activity_for_testing_heartbeat(input: ActivityInput) -> str:
         raise AssertionError(f"Unexpected attempt number: {info.attempt}")
 
 
+@pytest.mark.export_history(replay_factory=make_event_workflow_history_replayer)
 async def test_manual_heartbeat(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip(
@@ -1089,6 +1101,7 @@ async def test_retry_policy(client: Client, env: WorkflowEnvironment):
     assert desc.retry_policy.maximum_attempts == 3
 
 
+@pytest.mark.export_history(replay_factory=make_event_workflow_history_replayer)
 async def test_terminate(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip(

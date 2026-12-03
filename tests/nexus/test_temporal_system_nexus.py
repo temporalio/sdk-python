@@ -33,6 +33,14 @@ from temporalio.worker import (
 from temporalio.worker._workflow_instance import UnsandboxedWorkflowRunner
 from tests.test_extstore import InMemoryTestDriver
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ExternalHandleSignalWithStartWorkflowCaller], data_converter=temporalio.converter.DataConverter(payload_codec=RejectOuterSystemNexusCodec(), external_storage=temporalio.converter.ExternalStorage(drivers=[InMemoryTestDriver()], payload_size_threshold=1)), workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(), interceptors=[TracingWorkflowInterceptor()])
+
+
 interceptor_traces: list[tuple[str, object]] = []
 
 
@@ -350,6 +358,7 @@ def test_system_nexus_proto_roundtrip(message_type: type[Message]) -> None:
     assert roundtripped == proto_value
 
 
+@pytest.mark.export_history(replay_factory=make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer)
 async def test_external_workflow_handle_signal_with_start_workflow_uses_system_nexus(
     env: WorkflowEnvironment,
 ):

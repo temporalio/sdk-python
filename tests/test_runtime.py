@@ -28,6 +28,14 @@ from tests.helpers import (
     find_free_port,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_hello_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[HelloWorkflow])
+
+
 
 @workflow.defn
 class HelloWorkflow:
@@ -36,6 +44,7 @@ class HelloWorkflow:
         return f"Hello, {name}!"
 
 
+@pytest.mark.export_history(replay_factory=make_hello_workflow_history_replayer)
 async def test_different_runtimes(client: Client):
     # Create two workers in separate runtimes and run workflows on them.
     # Confirm they each have different Prometheus addresses.
@@ -198,6 +207,7 @@ async def test_runtime_task_fail_log_forwarding(client: Client):
         assert record.temporal_log.fields["run_id"] == handle.result_run_id  # type: ignore
 
 
+@pytest.mark.export_history(replay_factory=make_hello_workflow_history_replayer)
 async def test_prometheus_histogram_bucket_overrides(client: Client):
     # Set up a Prometheus configuration with custom histogram bucket overrides
     prom_addr = f"127.0.0.1:{find_free_port()}"

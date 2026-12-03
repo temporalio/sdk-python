@@ -11,6 +11,14 @@ from temporalio.client import Client
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_client_updates_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ClientTestCallerWorkflow])
+
+
 
 @nexusrpc.service
 class ClientTestService:
@@ -42,6 +50,7 @@ class ClientTestCallerWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_client_updates_replayer)
 async def test_nexus_client_updates_when_worker_client_changes(
     env: WorkflowEnvironment,
 ):

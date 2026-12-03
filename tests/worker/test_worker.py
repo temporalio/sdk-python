@@ -69,6 +69,20 @@ from tests.helpers import (
 from tests.helpers.fork import _ForkTestResult, _TestFork
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_worker_lifecycle_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WaitOnSignalWorkflow, SimpleWorkflow, CustomSlotSupplierWorkflow, TestClientUpdateWorkflow])
+
+def make_no_versioning_annotation_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[NoVersioningAnnotationWorkflow])
+
+def make_deployment_versioning_workflow_v1_auto_upgrade_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DeploymentVersioningWorkflowV1AutoUpgrade])
+
+
 
 def test_load_default_worker_binary_id():
     # Just run it twice and confirm it didn't change
@@ -249,6 +263,7 @@ async def test_worker_validate_fail(client: Client, env: WorkflowEnvironment):
     assert str(err.value).startswith("Worker validation failed")
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_resource_based_worker(client: Client):
     tuner = WorkerTuner.create_resource_based(
         target_memory_usage=0.5,
@@ -272,6 +287,7 @@ async def test_can_run_resource_based_worker(client: Client):
         await wf1.result()
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_composite_tuner_worker(client: Client):
     resource_based_options = ResourceBasedTunerConfig(0.5, 0.5)
     tuner = WorkerTuner.create_composite(
@@ -399,6 +415,7 @@ class CustomSlotSupplierWorkflow:
         workflow.logger.info(f"Signal: {value}")
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_custom_slot_supplier(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip("Nexus tests don't work under Java test server")
@@ -512,6 +529,7 @@ class SimpleWorkflow:
         return "hi"
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_throwing_slot_supplier(client: Client):
     """Ensures a (mostly) broken slot supplier doesn't hose everything up"""
 
@@ -969,6 +987,7 @@ async def test_workflows_must_have_versioning_behavior_when_feature_turned_on(
     assert "must specify a versioning behavior" in str(exc_info.value)
 
 
+@pytest.mark.export_history(replay_factory=make_no_versioning_annotation_workflow_history_replayer)
 async def test_workflows_can_use_default_versioning_behavior(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1011,6 +1030,7 @@ async def test_workflows_can_use_default_versioning_behavior(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_no_versioning_annotation_workflow_history_replayer)
 async def test_worker_deployment_config_without_versioning(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1068,6 +1088,7 @@ async def test_deployment_config_rejects_versioning_behavior_without_versioning(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_deployment_versioning_workflow_v1_auto_upgrade_history_replayer)
 async def test_workflows_can_use_versioning_override(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1117,6 +1138,7 @@ async def test_workflows_can_use_versioning_override(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_autoscaling_polling_worker(client: Client):
     # Create new runtime with Prom server
     prom_addr = f"127.0.0.1:{find_free_port()}"
@@ -1378,6 +1400,7 @@ class TestForkUseWorker(_TestFork):
         self.run(mp_fork_ctx)
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_activity_client_updates_when_worker_client_changes(client: Client):
     """Test that activities get the updated client when worker.client is changed."""
     # Create a second client (simulating a new client after cert rotation)
