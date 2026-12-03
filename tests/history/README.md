@@ -121,6 +121,8 @@ Equivalent xdist publications use a private, Git-ignored `.equivalence/` cache.
 Complete data is published before its claim; an interrupted or stale cache may
 leave an extra representative but cannot suppress the only surviving case.
 Existing published cases are never automatically removed.
+Cases listed in the SDK's expected-replay-failure policy are not used as baseline
+representatives for fresh cases.
 
 To inspect possible duplicates without changing the corpus:
 

@@ -321,7 +321,11 @@ class Corpus:
             previous = self.directory / (claim / "case").read_text()
             if not previous.resolve().is_relative_to(self.directory):
                 raise ValueError(f"Invalid equivalence cache entry: {claim}")
-            if previous.is_dir():
+            if (
+                previous.is_dir()
+                and (previous / "manifest.json").relative_to(self.directory).as_posix()
+                not in self._dedup.excluded
+            ):
                 self._dedup.add(equivalence_key, previous / "manifest.json")
                 if added and previous != destination:
                     shutil.rmtree(destination)

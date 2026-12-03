@@ -520,3 +520,25 @@ def test_publication_plan_leaves_validated_cases_intact(
     assert before == {
         p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()
     }
+
+
+def test_expected_failures_are_not_baseline_representatives(
+    repository: Path, tmp_path: Path
+):
+    from tests.history.corpus import Corpus
+    from tests.history.dedup import Index
+
+    output = tmp_path / "corpus"
+    assert Corpus(output, repository).add(**options())
+    case = next(output.glob("*/*/*/manifest.json"))
+    policy = repository / "tests/history/expected-failures.json"
+    policy.parent.mkdir()
+    policy.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "expected_failures": [{"case": case.relative_to(output).as_posix()}],
+            }
+        )
+    )
+    assert not Index(repository, [output]).cases

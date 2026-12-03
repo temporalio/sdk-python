@@ -495,8 +495,17 @@ class Index:
     def __init__(self, repository: Path, directories: list[Path]) -> None:
         self.equivalence = Equivalence(repository)
         self.cases: dict[str, Path] = {}
+        policy = repository / "tests/history/expected-failures.json"
+        self.excluded: set[str] = set()
+        if policy.exists():
+            rules = json.loads(policy.read_text())
+            self.excluded = {entry["case"] for entry in rules["expected_failures"]}
         for directory in directories:
             for path in sorted(directory.glob("*/*/*/manifest.json")):
+                # Never replace fresh coverage with a known-incompatible source
+                # snapshot, even when that exception targets another runtime.
+                if path.relative_to(directory).as_posix() in self.excluded:
+                    continue
                 key = self.equivalence.recorded(path)
                 if key is not None:
                     self.cases.setdefault(key, path)
