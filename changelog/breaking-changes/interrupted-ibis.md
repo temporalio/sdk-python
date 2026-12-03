@@ -1,1 +1,0 @@
-**Experimental**: `WorkflowEnvironment.fast_forward` and `TimeSkipper.fast_forward` now raise `temporalio.testing.FastForwardInterruptedError` when the workflow or schedule ends before the fast-forward reaches its target time, instead of returning `False`.
