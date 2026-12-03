@@ -48,6 +48,17 @@ from tests.nexus.test_standalone_operations import (
     _RecordingInterceptor,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_callback_codec_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[EchoHandlerWorkflow, BlockingHandlerWorkflow, FailingHandlerWorkflow], data_converter=temporalio.converter.DataConverter(payload_codec=PrefixCodec()))
+
+def make_callback_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[EchoHandlerWorkflow, BlockingHandlerWorkflow, FailingHandlerWorkflow, RecordCompletionWorkflow])
+
+
 
 @dataclasses.dataclass
 class NotificationValue:
@@ -649,6 +660,7 @@ async def _callback_workers(
             await env.delete_nexus_endpoint(endpoint)
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 async def test_completion_callback_delivers_success(
     client: Client, env: WorkflowEnvironment
@@ -690,6 +702,7 @@ async def test_completion_callback_delivers_success(
         assert request.result == OnCompleteRequestResultSuccess(EchoOutput("hello"))
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 async def test_completion_callback_delivers_failure(
     client: Client, env: WorkflowEnvironment
@@ -736,6 +749,7 @@ async def test_completion_callback_delivers_failure(
         assert error.non_retryable
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize("outcome", ["cancel", "terminate"])
 async def test_completion_callback_delivers_cancellation_and_termination(
@@ -795,6 +809,7 @@ async def test_completion_callback_delivers_cancellation_and_termination(
             assert request.result.value.message == "callback test termination"
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 async def test_multiple_completion_callbacks_on_operation(
     client: Client, env: WorkflowEnvironment
@@ -843,6 +858,7 @@ async def test_multiple_completion_callbacks_on_operation(
             assert request.result == OnCompleteRequestResultSuccess(EchoOutput("hello"))
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 async def test_raw_value_completion_handler_for_multiple_operations(
     client: Client, env: WorkflowEnvironment
@@ -916,6 +932,7 @@ async def test_raw_value_completion_handler_for_multiple_operations(
             assert result == expected_results[label]
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 async def test_temporal_operation_completion_handler_starts_activity(
     client: Client, env: WorkflowEnvironment
@@ -961,6 +978,7 @@ async def test_temporal_operation_completion_handler_starts_activity(
         assert await activity_handle.result() == notifications.OnCompleteResponse()
 
 
+@pytest.mark.export_history(replay_factory=make_callback_history_replayer)
 @pytest.mark.requires_local_server
 async def test_temporal_operation_completion_handler_starts_workflow(
     client: Client, env: WorkflowEnvironment
@@ -1011,6 +1029,7 @@ async def test_temporal_operation_completion_handler_starts_workflow(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_callback_codec_history_replayer)
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize("success", [True, False])
 async def test_completion_callback_by_name_with_codec(
@@ -1085,6 +1104,7 @@ async def test_completion_callback_by_name_with_codec(
             assert error.details == ("detail",)
 
 
+@pytest.mark.export_history(replay_factory=make_callback_codec_history_replayer)
 @pytest.mark.requires_local_server
 async def test_completion_callback_typed_handler_with_codec(
     client: Client, env: WorkflowEnvironment

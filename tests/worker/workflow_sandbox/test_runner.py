@@ -46,6 +46,51 @@ _ = os.name
 # This used to fail because our __init__ couldn't handle metaclass init
 import zipfile  # noqa: E402
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_workflow_sandbox_access_stack_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[AccessStackWorkflow])
+
+def make_workflow_sandbox_assert_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[InSandboxWorkflow])
+
+def make_workflow_sandbox_bad_asyncio_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[BadAsyncioWorkflow])
+
+def make_workflow_sandbox_import_all_warnings_replayer() -> temporalio.worker.Replayer:
+    restrictions = dataclasses.replace(SandboxRestrictions.default, passthrough_modules=SandboxRestrictions.passthrough_modules_default | {__name__}, import_notification_policy=SandboxImportNotificationPolicy.WARN_ON_DYNAMIC_IMPORT | SandboxImportNotificationPolicy.WARN_ON_UNINTENTIONAL_PASSTHROUGH)
+    return temporalio.worker.Replayer(workflows=[LazyImportWorkflow], interceptors=[_TestInterceptor()], workflow_runner=SandboxedWorkflowRunner(restrictions))
+
+def make_workflow_sandbox_import_default_warnings_replayer() -> temporalio.worker.Replayer:
+    restrictions = dataclasses.replace(SandboxRestrictions.default, passthrough_modules=SandboxRestrictions.passthrough_modules_default | {__name__})
+    return temporalio.worker.Replayer(workflows=[LazyImportWorkflow], workflow_runner=SandboxedWorkflowRunner(restrictions))
+
+def make_workflow_sandbox_import_errors_replayer() -> temporalio.worker.Replayer:
+    restrictions = dataclasses.replace(SandboxRestrictions.default, passthrough_modules=SandboxRestrictions.passthrough_modules_default | {__name__}, import_notification_policy=SandboxImportNotificationPolicy.WARN_ON_DYNAMIC_IMPORT | SandboxImportNotificationPolicy.RAISE_ON_UNINTENTIONAL_PASSTHROUGH)
+    return temporalio.worker.Replayer(workflows=[LazyImportWorkflow], workflow_runner=SandboxedWorkflowRunner(restrictions))
+
+def make_workflow_sandbox_import_suppress_warnings_replayer() -> temporalio.worker.Replayer:
+    restrictions = dataclasses.replace(SandboxRestrictions.default, passthrough_modules=SandboxRestrictions.passthrough_modules_default | {__name__})
+    return temporalio.worker.Replayer(workflows=[SupressWarningsLazyImportWorkflow], workflow_runner=SandboxedWorkflowRunner(restrictions))
+
+def make_workflow_sandbox_instance_check_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[InstanceCheckWorkflow])
+
+def make_workflow_sandbox_known_issues_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[KnownIssuesWorkflow])
+
+def make_workflow_sandbox_operator_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DateOperatorWorkflow])
+
+def make_workflow_sandbox_task_group_warning_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UnsupportedTaskGroupWorkflow])
+
+def make_workflow_sandbox_with_proto_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UseProtoWorkflow])
+
+
 
 class MyZipFile(zipfile.ZipFile):
     pass
@@ -295,6 +340,7 @@ class DateOperatorWorkflow:
         return (date(2010, 1, 20) - date(2010, 1, 1)).days
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_operator_replayer)
 async def test_workflow_sandbox_operator(client: Client):
     # Just confirm a simpler operator works
     async with new_worker(client, DateOperatorWorkflow) as worker:
@@ -320,6 +366,7 @@ class InSandboxWorkflow:
         assert workflow.unsafe.in_sandbox()
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_assert_replayer)
 async def test_workflow_sandbox_assert(client: Client):
     async with new_worker(client, InSandboxWorkflow) as worker:
         assert not global_in_sandbox
@@ -338,6 +385,7 @@ class AccessStackWorkflow:
         return inspect.stack()[0].function
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_access_stack_replayer)
 async def test_workflow_sandbox_access_stack(client: Client):
     async with new_worker(client, AccessStackWorkflow) as worker:
         assert "run" == await client.execute_workflow(
@@ -382,6 +430,7 @@ class InstanceCheckWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_instance_check_replayer)
 async def test_workflow_sandbox_instance_check(client: Client):
     async with new_worker(
         client, InstanceCheckWorkflow, activities=[instance_check_activity]
@@ -402,6 +451,7 @@ class UseProtoWorkflow:
         return param
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_with_proto_replayer)
 async def test_workflow_sandbox_with_proto(client: Client):
     async with new_worker(client, UseProtoWorkflow) as worker:
         param = SomeMessage()
@@ -435,6 +485,7 @@ class KnownIssuesWorkflow:
             assert "Restriction state not present" in str(err)
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_known_issues_replayer)
 async def test_workflow_sandbox_known_issues(client: Client):
     async with new_worker(client, KnownIssuesWorkflow) as worker:
         await client.execute_workflow(
@@ -466,6 +517,7 @@ class BadAsyncioWorkflow:
         return ret
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_bad_asyncio_replayer)
 async def test_workflow_sandbox_bad_asyncio(client: Client):
     async with new_worker(client, BadAsyncioWorkflow) as worker:
         # We currently warn on this
@@ -493,6 +545,7 @@ class UnsupportedTaskGroupWorkflow:
         return task.result()
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_task_group_warning_replayer)
 async def test_workflow_sandbox_task_group_warning(client: Client):
     async with new_worker(client, UnsupportedTaskGroupWorkflow) as worker:
         with pytest.warns(
@@ -565,6 +618,7 @@ class LazyImportWorkflow:
             ) from err
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_import_default_warnings_replayer)
 async def test_workflow_sandbox_import_default_warnings(client: Client):
     restrictions = dataclasses.replace(
         SandboxRestrictions.default,
@@ -615,6 +669,7 @@ async def test_workflow_sandbox_import_workflow_without_warning():
     )
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_import_all_warnings_replayer)
 async def test_workflow_sandbox_import_all_warnings(client: Client):
     restrictions = dataclasses.replace(
         SandboxRestrictions.default,
@@ -649,6 +704,7 @@ async def test_workflow_sandbox_import_all_warnings(client: Client):
             )
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_import_errors_replayer)
 async def test_workflow_sandbox_import_errors(client: Client):
     restrictions = dataclasses.replace(
         SandboxRestrictions.default,
@@ -693,6 +749,7 @@ class SupressWarningsLazyImportWorkflow:
                 raise ApplicationError("No warnings were expected")
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_sandbox_import_suppress_warnings_replayer)
 async def test_workflow_sandbox_import_suppress_warnings(client: Client):
     restrictions = dataclasses.replace(
         SandboxRestrictions.default,

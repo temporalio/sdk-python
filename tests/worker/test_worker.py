@@ -71,6 +71,23 @@ from tests.helpers import (
 from tests.helpers.fork import _ForkTestResult, _TestFork
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_worker_lifecycle_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WaitOnSignalWorkflow, SimpleWorkflow, CustomSlotSupplierWorkflow, HeartbeatingFanOutWorkflow, TestClientUpdateWorkflow])
+
+def make_child_versioning_override_parent_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ChildVersioningOverrideParent, ChildVersioningOverrideWorkflow])
+
+def make_no_versioning_annotation_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[NoVersioningAnnotationWorkflow])
+
+def make_deployment_versioning_workflow_v1_auto_upgrade_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DeploymentVersioningWorkflowV1AutoUpgrade])
+
+
 
 def test_load_default_worker_binary_id():
     # Just run it twice and confirm it didn't change
@@ -267,6 +284,7 @@ class WaitOnSignalWorkflow:
         workflow.logger.info(f"Signal: {value}")
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_worker_run_while_running_raises_already_started(client: Client):
     async with new_worker(
         client, WaitOnSignalWorkflow, activities=[say_hello]
@@ -302,6 +320,7 @@ async def test_worker_run_after_shutdown_raises_already_started(client: Client):
         await worker.run()
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_worker_run_before_validation_finishes_raises_already_started(
     client: Client, monkeypatch: pytest.MonkeyPatch
 ):
@@ -393,6 +412,7 @@ async def test_worker_validate_fail_does_not_hang_shutdown(
         await asyncio.wait_for(run_in_context(), 10)
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_resource_based_worker(client: Client):
     tuner = WorkerTuner.create_resource_based(
         target_memory_usage=0.5,
@@ -416,6 +436,7 @@ async def test_can_run_resource_based_worker(client: Client):
         await wf1.result()
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_composite_tuner_worker(client: Client):
     resource_based_options = ResourceBasedTunerConfig(0.5, 0.5)
     tuner = WorkerTuner.create_composite(
@@ -548,6 +569,7 @@ class CustomSlotSupplierWorkflow:
         workflow.logger.info(f"Signal: {value}")
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 @pytest.mark.requires_local_server
 async def test_custom_slot_supplier(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
@@ -678,6 +700,7 @@ class SimpleWorkflow:
         return "hi"
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_throwing_slot_supplier(client: Client):
     """Ensures a (mostly) broken slot supplier doesn't hose everything up"""
 
@@ -780,6 +803,7 @@ class HeartbeatingFanOutWorkflow:
         await asyncio.gather(*(run_one() for _ in range(total)))
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_custom_slot_supplier_with_heartbeating_activities(client: Client):
     """Regression test for the GIL <-> core-mutex deadlock (#1642).
 
@@ -1237,6 +1261,7 @@ async def test_workflows_must_have_versioning_behavior_when_feature_turned_on(
     assert "must specify a versioning behavior" in str(exc_info.value)
 
 
+@pytest.mark.export_history(replay_factory=make_no_versioning_annotation_workflow_history_replayer)
 async def test_workflows_can_use_default_versioning_behavior(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1279,6 +1304,7 @@ async def test_workflows_can_use_default_versioning_behavior(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_no_versioning_annotation_workflow_history_replayer)
 async def test_worker_deployment_config_without_versioning(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1336,6 +1362,7 @@ async def test_deployment_config_rejects_versioning_behavior_without_versioning(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_deployment_versioning_workflow_v1_auto_upgrade_history_replayer)
 async def test_workflows_can_use_versioning_override(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1449,6 +1476,7 @@ class ChildVersioningOverrideWorkflow:
         self.finish = True
 
 
+@pytest.mark.export_history(replay_factory=make_child_versioning_override_parent_history_replayer)
 @pytest.mark.parametrize("use_execute", [False, True], ids=["start", "execute"])
 @pytest.mark.parametrize(
     "override_kind, child_behavior, expected_final_build_id",
@@ -1534,6 +1562,7 @@ async def test_child_workflows_can_use_versioning_override(
         assert await child.result() == expected_final_build_id
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_can_run_autoscaling_polling_worker(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1805,6 +1834,7 @@ class TestForkUseWorker(_TestFork):
         self.run(mp_fork_ctx)
 
 
+@pytest.mark.export_history(replay_factory=make_worker_lifecycle_replayer)
 async def test_activity_client_updates_when_worker_client_changes(
     client: Client, env: WorkflowEnvironment
 ):

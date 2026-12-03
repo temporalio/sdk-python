@@ -29,6 +29,16 @@ from temporalio.contrib.opentelemetry import ReplaySafeMeterProvider
 from temporalio.worker import UnsandboxedWorkflowRunner
 from tests.helpers import assert_eventually, new_worker
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_replay_safe_meter_provider_records_query_during_replay_replayer() -> temporalio.worker.Replayer:
+    provider = ReplaySafeMeterProvider(SdkMeterProvider())
+    opentelemetry.metrics.set_meter_provider(provider)
+    return temporalio.worker.Replayer(workflows=[QueryDuringReplayWorkflow], workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner())
+
+
 
 def _metric_data_points(reader: InMemoryMetricReader) -> dict[str, list]:
     points: dict[str, list] = {}
@@ -304,6 +314,7 @@ class QueryDuringReplayWorkflow:
         return workflow.unsafe.is_replaying()
 
 
+@pytest.mark.export_history(replay_factory=make_replay_safe_meter_provider_records_query_during_replay_replayer)
 async def test_replay_safe_meter_provider_records_query_during_replay(
     client: Client,
     reset_otel_meter_provider,  # type: ignore[reportUnusedParameter]

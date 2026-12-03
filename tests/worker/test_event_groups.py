@@ -47,6 +47,38 @@ from tests.helpers import (
 )
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_event_group_scopes_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ScopeBaselineWorkflow, NoopChildWorkflow, NestedScopesWorkflow, ReenteredScopeWorkflow, ConcurrentScopesWorkflow, DetachedTaskScopeWorkflow, OutsiderTaskScopeWorkflow, ThrowingScopeWorkflow])
+
+def make_event_group_activities_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[TimerCommandsWorkflow, AsyncioTimerCommandsWorkflow, ActivityCommandsWorkflow, LocalActivityCommandsWorkflow])
+
+def make_event_group_handlers_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[StaticSignalHandlerWorkflow, RuntimeSignalHandlerWorkflow, BufferedSignalWorkflow, CatchAllSignalWorkflow, StaticUpdateHandlerWorkflow, RuntimeUpdateHandlerWorkflow, CatchAllUpdateWorkflow])
+
+def make_event_group_workflows_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ChildWorkflowCommandsWorkflow, NoopChildWorkflow, SleepChildWorkflow, ExternalWorkflowCommandsWorkflow, ChildWorkflowSignalCommandsWorkflow, WaitForSignalChildWorkflow, ContinueAsNewCommandsWorkflow])
+
+def make_event_group_labels_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UserProvidedIdsWorkflow, LabelPayloadWorkflow, AggregationWorkflow, EmptyIdAndLabelWorkflow])
+
+def make_event_group_codec_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[LabelPayloadWorkflow], data_converter=temporalio.converter.DataConverter(payload_codec=_WrappingPayloadCodec()))
+
+def make_event_group_converter_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[LabelPayloadWorkflow], data_converter=temporalio.converter.DataConverter(payload_converter_class=_CustomPayloadConverter))
+
+def make_event_group_metadata_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[MetadataCommandsWorkflow])
+
+def make_event_group_nexus_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[NexusCommandsWorkflow])
+
+
 _ACT_TIMEOUT = timedelta(seconds=10)
 
 
@@ -78,6 +110,7 @@ class UserProvidedIdsWorkflow:
         await _activity("activity-not-c", [not_c])
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_labels_replayer)
 async def test_user_provided_label_ids(client: Client, env: WorkflowEnvironment):
     _require_event_groups_server(env)
 
@@ -180,6 +213,7 @@ class _WrappingPayloadCodec(PayloadCodec):
         return decoded
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_labels_replayer)
 async def test_label_payload_is_json_plain(client: Client, env: WorkflowEnvironment):
     _require_event_groups_server(env)
 
@@ -208,6 +242,7 @@ async def test_label_payload_is_json_plain(client: Client, env: WorkflowEnvironm
         assert not _label_payload_set(activity_a, "aaa")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_converter_replayer)
 async def test_label_payload_uses_default_converter_not_worker_converter(
     env: WorkflowEnvironment,
 ):
@@ -244,6 +279,7 @@ async def test_label_payload_uses_default_converter_not_worker_converter(
         assert not _label_payload_set(activity_a, "aaa")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_codec_replayer)
 async def test_label_payload_is_codec_encoded_but_ids_are_not(
     env: WorkflowEnvironment,
 ):
@@ -299,6 +335,7 @@ class ScopeBaselineWorkflow:
             )
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_commands_in_a_scope_carry_its_marker(
     client: Client, env: WorkflowEnvironment
 ):
@@ -344,6 +381,7 @@ class NestedScopesWorkflow:
         await _activity("outside")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_nesting_scopes_composes(client: Client, env: WorkflowEnvironment):
     _require_event_groups_server(env)
 
@@ -385,6 +423,7 @@ class ReenteredScopeWorkflow:
         await _activity("outside")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_reentering_a_group_nests_correctly(
     client: Client, env: WorkflowEnvironment
 ):
@@ -444,6 +483,7 @@ class ConcurrentScopesWorkflow:
         await _activity("outside")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_a_group_can_be_scoped_from_two_concurrent_branches(
     client: Client, env: WorkflowEnvironment
 ):
@@ -503,6 +543,7 @@ class DetachedTaskScopeWorkflow:
         await _activity("outside")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_a_task_started_inside_a_scope_keeps_it_after_exit(
     client: Client, env: WorkflowEnvironment
 ):
@@ -549,6 +590,7 @@ class OutsiderTaskScopeWorkflow:
             await running
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_a_task_created_outside_a_scope_does_not_inherit_it(
     client: Client, env: WorkflowEnvironment
 ):
@@ -592,6 +634,7 @@ class ThrowingScopeWorkflow:
             await _activity("a-after")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_scopes_replayer)
 async def test_a_scope_unwinds_cleanly_when_its_body_throws(
     client: Client, env: WorkflowEnvironment
 ):
@@ -666,6 +709,7 @@ class StaticSignalHandlerWorkflow:
         self._done = True
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_static_signal_handler_implicit_group(
     client: Client, env: WorkflowEnvironment
 ):
@@ -719,6 +763,7 @@ class RuntimeSignalHandlerWorkflow:
         await _activity("from-main-after-signal")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_runtime_signal_handler_implicit_group(
     client: Client, env: WorkflowEnvironment
 ):
@@ -775,6 +820,7 @@ class BufferedSignalWorkflow:
         self._unblocked = True
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_buffered_signal_keeps_its_original_implicit_marker(
     client: Client, env: WorkflowEnvironment
 ):
@@ -816,6 +862,7 @@ class CatchAllSignalWorkflow:
         self._done = True
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_catch_all_signal_handler_implicit_group(
     client: Client, env: WorkflowEnvironment
 ):
@@ -858,6 +905,7 @@ class StaticUpdateHandlerWorkflow:
         self._done = True
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_static_update_handler_implicit_group(
     client: Client, env: WorkflowEnvironment
 ):
@@ -914,6 +962,7 @@ class RuntimeUpdateHandlerWorkflow:
         await _activity("from-main-after-update")
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_runtime_update_handler_implicit_group(
     client: Client, env: WorkflowEnvironment
 ):
@@ -974,6 +1023,7 @@ class CatchAllUpdateWorkflow:
         self._done = True
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_handlers_replayer)
 async def test_catch_all_update_handler_implicit_group(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1030,6 +1080,7 @@ class AggregationWorkflow:
             await _activity("same-id-scope-and-direct", [b2])
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_labels_replayer)
 async def test_markers_dedupe_by_id(client: Client, env: WorkflowEnvironment):
     _require_event_groups_server(env)
 
@@ -1099,6 +1150,7 @@ class TimerCommandsWorkflow:
             await _swallow(long)
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_activities_replayer)
 async def test_timer_commands_carry_markers(client: Client, env: WorkflowEnvironment):
     _require_event_groups_server(env)
 
@@ -1155,6 +1207,7 @@ class AsyncioTimerCommandsWorkflow:
         await _swallow(sleep_task)
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_activities_replayer)
 async def test_asyncio_sleep_and_call_later_carry_ambient_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1212,6 +1265,7 @@ class ActivityCommandsWorkflow:
             )
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_activities_replayer)
 async def test_activity_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1295,6 +1349,7 @@ class LocalActivityCommandsWorkflow:
             )
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_activities_replayer)
 async def test_local_activity_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1369,6 +1424,7 @@ class ChildWorkflowCommandsWorkflow:
             )
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_workflows_replayer)
 async def test_child_workflow_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1455,6 +1511,7 @@ class NexusCommandsWorkflow:
             await _swallow(running)
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_nexus_replayer)
 @pytest.mark.requires_local_server
 async def test_nexus_operation_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
@@ -1518,6 +1575,7 @@ class ExternalWorkflowCommandsWorkflow:
                 pass
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_workflows_replayer)
 async def test_external_workflow_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1568,6 +1626,7 @@ class ChildWorkflowSignalCommandsWorkflow:
         await child
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_workflows_replayer)
 async def test_child_workflow_signal_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1622,6 +1681,7 @@ class MetadataCommandsWorkflow:
             workflow.deprecate_patch("my-patch-2", event_groups=[direct])
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_metadata_replayer)
 @pytest.mark.requires_local_server
 async def test_metadata_commands_carry_markers(
     client: Client, env: WorkflowEnvironment
@@ -1675,6 +1735,7 @@ class ContinueAsNewCommandsWorkflow:
             workflow.continue_as_new(True, event_groups=[direct])
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_workflows_replayer)
 async def test_continue_as_new_carries_markers(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1726,6 +1787,7 @@ class EmptyIdAndLabelWorkflow:
         return errors
 
 
+@pytest.mark.export_history(replay_factory=make_event_group_labels_replayer)
 async def test_event_group_rejects_empty_id_and_label(
     client: Client, env: WorkflowEnvironment
 ):

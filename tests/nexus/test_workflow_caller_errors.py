@@ -48,6 +48,41 @@ from temporalio.worker._nexus import _NexusPayloadSerializer
 from tests.helpers import LogCapturer, assert_eq_eventually
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_schedule_to_start_timeout_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ScheduleToStartTimeoutTestCallerWorkflow])
+
+def make_start_to_close_timeout_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[StartToCloseTimeoutTestCallerWorkflow])
+
+def make_cancellation_timeout_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CancellationTimeoutTestCallerWorkflow])
+
+def make_start_timeout_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[StartTimeoutTestCallerWorkflow])
+
+def make_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CallerWorkflow])
+
+def make_nexus_operation_fails_without_retry_on_codec_input_validation_failure_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CallerWorkflow])
+
+def make_nexus_operation_fails_without_retry_on_converter_failure_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CallerWorkflow])
+
+def make_nexus_operation_fails_without_retry_on_converter_input_validation_failure_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CallerWorkflow])
+
+def make_nexus_operation_retried_on_codec_decode_failure_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[CallerWorkflow])
+
+def make_r_p_c_error_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[RPCErrorCallerWorkflow])
+
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
 pytestmark = pytest.mark.requires_local_server
@@ -169,6 +204,7 @@ class RPCErrorCallerWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 @pytest.mark.parametrize(
     "operation_name",
     [
@@ -215,6 +251,7 @@ async def test_nexus_operation_is_retried(
         await assert_eq_eventually(2, times_called)
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 @pytest.mark.parametrize(
     ["operation_name", "handler_error_type", "handler_error_message"],
     [
@@ -322,6 +359,7 @@ class StartTimeoutTestCallerWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_start_timeout_test_caller_workflow_history_replayer)
 async def test_error_raised_by_timeout_of_nexus_start_operation(
     client: Client, env: WorkflowEnvironment
 ):
@@ -404,6 +442,7 @@ class ScheduleToStartTimeoutTestCallerWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_schedule_to_start_timeout_test_caller_workflow_history_replayer)
 async def test_error_raised_by_schedule_to_start_timeout_of_nexus_operation(
     client: Client, env: WorkflowEnvironment
 ):
@@ -480,6 +519,7 @@ class StartToCloseTimeoutTestCallerWorkflow:
         await op_handle
 
 
+@pytest.mark.export_history(replay_factory=make_start_to_close_timeout_test_caller_workflow_history_replayer)
 async def test_error_raised_by_start_to_close_timeout_of_nexus_operation(
     client: Client, env: WorkflowEnvironment
 ):
@@ -561,6 +601,7 @@ class CancellationTimeoutTestCallerWorkflow:
         await op_handle
 
 
+@pytest.mark.export_history(replay_factory=make_cancellation_timeout_test_caller_workflow_history_replayer)
 async def test_error_raised_by_timeout_of_nexus_cancel_operation(
     client: Client, env: WorkflowEnvironment
 ):
@@ -599,6 +640,7 @@ async def test_error_raised_by_timeout_of_nexus_cancel_operation(
 # RPCError tests
 
 
+@pytest.mark.export_history(replay_factory=make_r_p_c_error_caller_workflow_history_replayer)
 @pytest.mark.parametrize(
     ["status_code", "expected_handler_error_type"],
     [
@@ -654,6 +696,7 @@ async def test_rpc_error_fails_without_retry(
             pytest.fail("Expected WorkflowFailureError")
 
 
+@pytest.mark.export_history(replay_factory=make_r_p_c_error_caller_workflow_history_replayer)
 @pytest.mark.parametrize(
     "status_code",
     [
@@ -748,6 +791,7 @@ class FailingFromPayloadsConverter(DefaultPayloadConverter):
         raise RuntimeError("Intentional payload converter failure")
 
 
+@pytest.mark.export_history(replay_factory=make_nexus_operation_retried_on_codec_decode_failure_replayer)
 async def test_nexus_operation_retried_on_codec_decode_failure(
     client: Client, env: WorkflowEnvironment
 ):
@@ -792,6 +836,7 @@ async def test_nexus_operation_retried_on_codec_decode_failure(
         assert codec.decode_count == 2
 
 
+@pytest.mark.export_history(replay_factory=make_nexus_operation_fails_without_retry_on_converter_failure_replayer)
 async def test_nexus_operation_fails_without_retry_on_converter_failure(
     client: Client, env: WorkflowEnvironment
 ):
@@ -999,6 +1044,7 @@ async def test_retryable_converter_input_payload_validation_failure_keeps_generi
     assert cause.message == _PAYLOAD_VALIDATION_FAILURE_MESSAGE
 
 
+@pytest.mark.export_history(replay_factory=make_nexus_operation_fails_without_retry_on_codec_input_validation_failure_replayer)
 async def test_nexus_operation_fails_without_retry_on_codec_input_validation_failure(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1058,6 +1104,7 @@ async def test_nexus_operation_fails_without_retry_on_codec_input_validation_fai
         assert cause.details == (_PAYLOAD_VALIDATION_FAILURE_DETAILS,)
 
 
+@pytest.mark.export_history(replay_factory=make_nexus_operation_fails_without_retry_on_converter_input_validation_failure_replayer)
 async def test_nexus_operation_fails_without_retry_on_converter_input_validation_failure(
     client: Client, env: WorkflowEnvironment
 ):

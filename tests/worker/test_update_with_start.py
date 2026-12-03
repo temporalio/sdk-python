@@ -39,6 +39,26 @@ from tests.helpers import (
     new_worker,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_update_with_start_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WorkflowForUpdateWithStartTest])
+
+def make_update_attachment_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WorkflowWithUpdate])
+
+def make_update_interceptor_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UpdateWithStartInterceptorWorkflow])
+
+def make_update_with_start_does_not_encode_shared_interceptor_header_twice_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[UpdateWithStartInterceptorWorkflow], data_converter=temporalio.converter.DataConverter(payload_codec=HeaderSharingCodec()), header_codec_behavior=HeaderCodecBehavior.CODEC, interceptors=[HeaderSharingWorkerInterceptor()])
+
+def make_update_start_payloads_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WorkflowCanReturnDataClass, NoParamWorkflow, OneParamWorkflow, TwoParamWorkflow])
+
+
 
 @activity.defn
 async def activity_called_by_update() -> None:
@@ -77,6 +97,7 @@ class WorkflowForUpdateWithStartTest:
         self.received_done_signal = True
 
 
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 async def test_with_start_workflow_operation_cannot_be_reused(client: Client):
     async with new_worker(client, WorkflowForUpdateWithStartTest) as worker:
         start_op = WithStartWorkflowOperation(
@@ -117,6 +138,7 @@ class TestUpdateWithStart:
     task_queue: str  # type: ignore[reportUninitializedInstanceVariable]
     update_id = "test-uws-up-id"
 
+    @pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
     @pytest.mark.parametrize(
         "wait_for_stage",
         [WorkflowUpdateStage.ACCEPTED, WorkflowUpdateStage.COMPLETED],
@@ -140,6 +162,7 @@ class TestUpdateWithStart:
             ExpectErrorWhenWorkflowExists.YES,
         )
 
+    @pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
     @pytest.mark.parametrize(
         "wait_for_stage",
         [WorkflowUpdateStage.ACCEPTED, WorkflowUpdateStage.COMPLETED],
@@ -163,6 +186,7 @@ class TestUpdateWithStart:
             ExpectErrorWhenWorkflowExists.NO,
         )
 
+    @pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
     @pytest.mark.parametrize(
         "wait_for_stage",
         [WorkflowUpdateStage.ACCEPTED, WorkflowUpdateStage.COMPLETED],
@@ -330,6 +354,7 @@ class TestUpdateWithStart:
             assert await update_handle.result() == "update-result-1"
 
 
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 async def test_update_with_start_sets_first_execution_run_id(
     client: Client, env: WorkflowEnvironment
 ):
@@ -409,6 +434,7 @@ async def test_update_with_start_sets_first_execution_run_id(
         assert (await start_op_4.workflow_handle()).first_execution_run_id is not None
 
 
+@pytest.mark.export_history(replay_factory=make_update_with_start_replayer)
 async def test_update_with_start_workflow_already_started_error(
     client: Client, env: WorkflowEnvironment
 ):
@@ -555,6 +581,7 @@ class UpdateWithStartInterceptorWorkflow:
         return arg
 
 
+@pytest.mark.export_history(replay_factory=make_update_interceptor_replayer)
 async def test_update_with_start_client_outbound_interceptor(
     client: Client, env: WorkflowEnvironment
 ):
@@ -586,6 +613,7 @@ async def test_update_with_start_client_outbound_interceptor(
 
 
 # Verify fix for https://github.com/temporalio/sdk-python/issues/1769
+@pytest.mark.export_history(replay_factory=make_update_with_start_does_not_encode_shared_interceptor_header_twice_replayer)
 async def test_update_with_start_does_not_encode_shared_interceptor_header_twice(
     client: Client,
     env: WorkflowEnvironment,
@@ -670,6 +698,7 @@ class WorkflowCanReturnDataClass:
         return DataClass2(a=arg, b="update-result")
 
 
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_workflow_and_update_can_return_dataclass(client: Client):
     async with new_worker(client, WorkflowCanReturnDataClass) as worker:
 
@@ -780,6 +809,7 @@ class TwoParamWorkflow:
         return UpdateResult(result=arg1 + "-" + arg2)
 
 
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_update_with_start_no_param(client: Client):
     async with new_worker(client, NoParamWorkflow) as worker:
         # No-params typed
@@ -817,6 +847,7 @@ async def test_update_with_start_no_param(client: Client):
         assert await wf_handle.result() == WorkflowResult(result="workflow-result")
 
 
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_update_with_start_one_param(client: Client):
     async with new_worker(client, OneParamWorkflow) as worker:
         # One-param typed
@@ -858,6 +889,7 @@ async def test_update_with_start_one_param(client: Client):
         assert await wf_handle.result() == WorkflowResult(result="workflow-arg")
 
 
+@pytest.mark.export_history(replay_factory=make_update_start_payloads_replayer)
 async def test_update_with_start_two_param(client: Client):
     async with new_worker(client, TwoParamWorkflow) as worker:
         # Two-params typed
@@ -982,6 +1014,7 @@ class WorkflowWithUpdate:
         self._unblock_update.set()
 
 
+@pytest.mark.export_history(replay_factory=make_update_attachment_replayer)
 @pytest.mark.parametrize(
     "workflow_behavior_name",
     [ExecutionBehavior.COMPLETES.name, ExecutionBehavior.BLOCKS.name],
@@ -1061,6 +1094,7 @@ async def test_update_with_start_always_attaches_to_completed_update(
         assert update_result_1 == update_result_2
 
 
+@pytest.mark.export_history(replay_factory=make_update_attachment_replayer)
 @pytest.mark.parametrize(
     "id_conflict_policy_name",
     [
@@ -1133,6 +1167,7 @@ async def test_update_with_start_attaches_to_non_completed_update_in_running_wor
         assert (await update_handle_1.result()) == (await update_handle_2.result())
 
 
+@pytest.mark.export_history(replay_factory=make_update_attachment_replayer)
 @pytest.mark.parametrize(
     "id_conflict_policy_name",
     [

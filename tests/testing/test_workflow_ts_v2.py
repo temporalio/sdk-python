@@ -15,7 +15,16 @@ from tests.testing.test_workflow import (
     assert_timestamp_from_now,
 )
 
+import pytest
+import temporalio.converter
+import temporalio.worker
 
+def make_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[SleepWorkflow])
+
+
+
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_basic_v2(ts_env: WorkflowEnvironment):
     """Time-skip a very long sleep."""
     async with new_worker(ts_env.client, SleepWorkflow) as worker:
@@ -31,6 +40,7 @@ async def test_workflow_env_time_skipping_basic_v2(ts_env: WorkflowEnvironment):
         await assert_time_was_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_manual_v2(ts_env: WorkflowEnvironment):
     """Start a very long sleep, then fast forward the first 1000s."""
     async with new_worker(ts_env.client, SleepWorkflow) as worker:
@@ -51,6 +61,7 @@ async def test_workflow_env_time_skipping_manual_v2(ts_env: WorkflowEnvironment)
         await handle.cancel()
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_disabled_v2(ts_env: WorkflowEnvironment):
     """With and without per-workflow auto-skip."""
     async with new_worker(ts_env.client, SleepWorkflow) as worker:
@@ -82,6 +93,7 @@ async def test_workflow_env_time_skipping_disabled_v2(ts_env: WorkflowEnvironmen
         await assert_time_was_not_skipped(handle)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_basic_via_update_v2(
     ts_env: WorkflowEnvironment,
 ):

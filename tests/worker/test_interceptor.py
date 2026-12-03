@@ -37,6 +37,17 @@ from temporalio.worker import (
 )
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+import pytest
+import temporalio.converter
+import temporalio.worker
+
+def make_worker_interceptor_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ExpectCancelNexusWorkflow, InterceptedWorkflow], interceptors=[TracingWorkerInterceptor()])
+
+def make_workflow_instance_access_from_interceptor_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[WorkflowInstanceAccessWorkflow], interceptors=[WorkflowInstanceAccessInterceptor()])
+
+
 interceptor_traces: list[tuple[str, Any]] = []
 
 
@@ -269,6 +280,7 @@ class InterceptedWorkflow:
             raise ApplicationError("Invalid update")
 
 
+@pytest.mark.export_history(replay_factory=make_worker_interceptor_replayer)
 @pytest.mark.requires_local_server
 async def test_worker_interceptor(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
@@ -402,6 +414,7 @@ class WorkflowInstanceAccessWorkflow:
         return id(self)
 
 
+@pytest.mark.export_history(replay_factory=make_workflow_instance_access_from_interceptor_replayer)
 async def test_workflow_instance_access_from_interceptor(client: Client):
     task_queue = f"task_queue_{uuid.uuid4()}"
     async with Worker(
