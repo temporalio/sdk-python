@@ -2484,6 +2484,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
     def _cancellation_wins_over_result(
         self, completed_cancellation_flag: _WorkflowLogicFlag | None
     ) -> bool:
+        """Decide whether a task cancellation wins over a result that is ready.
+
+        The caller uses this when its task is cancelled after the operation
+        result is already available. True means the caller must raise the
+        cancellation. False means the caller sends the cancel request and can
+        still return the result, which is the legacy behavior.
+
+        Flag 2 and flag 4 always give the cancellation priority. Otherwise,
+        ``completed_cancellation_flag`` (flag 1 for activities) gives it
+        priority. On a new workflow task this call records that flag. On replay
+        the flag applies only if history holds it.
+        """
         if self._single_batch_flag or self._apply_jobs_first_flag:
             return True
         if completed_cancellation_flag is None or (
