@@ -173,13 +173,8 @@ class Info:
         This API is experimental and unstable.
     """
 
-    workflow_task: WorkflowTaskAttempt | None = None
-    """Workflow Task attempt that dispatched this Local Activity execution.
-    ``None`` for other Activities.
-
-    .. warning::
-        This API is experimental and unstable.
-    """
+    _workflow_task: WorkflowTaskAttempt | None = None
+    """Keep the dispatch attempt available to Local Activity Stream Producers."""
 
     @property
     def in_workflow(self) -> bool:

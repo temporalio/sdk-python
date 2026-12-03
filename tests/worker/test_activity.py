@@ -2212,7 +2212,7 @@ async def test_local_activities_with_no_remote_activities_option(client: Client)
 
 @activity.defn
 async def capture_workflow_task() -> activity.WorkflowTaskAttempt | None:
-    return activity.info().workflow_task
+    return activity.info()._workflow_task
 
 
 @workflow.defn(sandboxed=False)

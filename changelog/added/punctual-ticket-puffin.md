@@ -1,1 +1,1 @@
-Add `activity.Info.workflow_task` so Local Activities can distinguish executions across Workflow Task attempts.
+Add Local Activity task metadata for experimental Stream Producers.
