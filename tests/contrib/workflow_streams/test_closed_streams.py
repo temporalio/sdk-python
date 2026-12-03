@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import temporalio.worker
 from temporalio import workflow
 from temporalio.client import (
     Client,
@@ -38,6 +39,19 @@ from temporalio.converter import DataConverter
 from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 from tests.helpers import assert_eq_eventually, new_worker
+
+
+def make_closed_stream_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ClosedStreamWorkflow],
+    )
+
+
+def make_closed_stream_workflow_1_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ClosedStreamWorkflow, LegacyClosedStreamWorkflow],
+    )
+
 
 POLL = "__temporal_workflow_stream_poll"
 WIRE_ABC = "ChgKCGVuY29kaW5nEgxiaW5hcnkvcGxhaW4SA2FiYw=="
@@ -375,6 +389,7 @@ class ClosedStreamWorkflow:
             raise ApplicationError("closed stream failure")
 
 
+@pytest.mark.export_history(replay_factory=make_closed_stream_workflow_history_replayer)
 @pytest.mark.parametrize("status", TERMINAL_STATUSES)
 async def test_workflow_streams_read_after_terminal_cold_replay(
     client: Client, status: WorkflowExecutionStatus
@@ -413,6 +428,7 @@ async def test_workflow_streams_read_after_terminal_cold_replay(
         assert (await handle.fetch_history()).events == before.events
 
 
+@pytest.mark.export_history(replay_factory=make_closed_stream_workflow_history_replayer)
 @pytest.mark.parametrize(
     "arg,topics,offset,expected",
     [
@@ -452,6 +468,7 @@ async def test_workflow_streams_closed_retention_and_pagination(
         ]
 
 
+@pytest.mark.export_history(replay_factory=make_closed_stream_workflow_history_replayer)
 @pytest.mark.filterwarnings(
     "ignore::temporalio.workflow.UnfinishedUpdateHandlersWarning"
 )
@@ -496,6 +513,7 @@ async def test_workflow_streams_accepted_poll_drains_unread_tail(
             ]
 
 
+@pytest.mark.export_history(replay_factory=make_closed_stream_workflow_history_replayer)
 async def test_workflow_streams_query_is_immediate_while_draining(
     client: Client,
 ) -> None:
@@ -543,6 +561,7 @@ async def test_workflow_streams_closed_codec_and_raw_conversion(client: Client) 
         assert typed == raw == [b"\x00", b"\x01", b"\x02"]
 
 
+@pytest.mark.export_history(replay_factory=make_closed_stream_workflow_history_replayer)
 async def test_workflow_streams_closed_explicit_run_after_workflow_id_reuse(
     client: Client,
 ) -> None:
@@ -583,6 +602,9 @@ class LegacyClosedStreamWorkflow:
         pass
 
 
+@pytest.mark.export_history(
+    replay_factory=make_closed_stream_workflow_1_history_replayer
+)
 async def test_workflow_streams_missing_query_and_configured_query_rejection(
     client: Client,
 ) -> None:

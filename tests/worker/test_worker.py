@@ -74,6 +74,30 @@ from tests.helpers.fork import _ForkTestResult, _TestFork
 from tests.helpers.nexus import make_nexus_endpoint_name
 
 
+def make_no_versioning_annotation_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[NoVersioningAnnotationWorkflow],
+    )
+
+
+def make_deployment_versioning_workflow_v1_auto_upgrade_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[DeploymentVersioningWorkflowV1AutoUpgrade],
+    )
+
+
+def make_child_versioning_override_parent_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ChildVersioningOverrideParent, ChildVersioningOverrideWorkflow],
+    )
+
+
 def make_worker_lifecycle_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[
@@ -1270,6 +1294,9 @@ async def test_workflows_must_have_versioning_behavior_when_feature_turned_on(
     assert "must specify a versioning behavior" in str(exc_info.value)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_no_versioning_annotation_workflow_history_replayer
+)
 async def test_workflows_can_use_default_versioning_behavior(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1315,6 +1342,9 @@ async def test_workflows_can_use_default_versioning_behavior(
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_no_versioning_annotation_workflow_history_replayer
+)
 async def test_worker_deployment_config_without_versioning(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1372,6 +1402,9 @@ async def test_deployment_config_rejects_versioning_behavior_without_versioning(
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_deployment_versioning_workflow_v1_auto_upgrade_history_replayer
+)
 async def test_workflows_can_use_versioning_override(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1488,6 +1521,9 @@ class ChildVersioningOverrideWorkflow:
         self.finish = True
 
 
+@pytest.mark.export_history(
+    replay_factory=make_child_versioning_override_parent_history_replayer
+)
 @pytest.mark.parametrize("use_execute", [False, True], ids=["start", "execute"])
 @pytest.mark.parametrize(
     "override_kind, child_behavior, expected_final_build_id",

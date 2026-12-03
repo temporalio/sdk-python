@@ -22,6 +22,7 @@ from nexusrpc.handler import (
 )
 
 import temporalio.api.enums.v1
+import temporalio.worker
 from temporalio import nexus, workflow
 from temporalio.client import (
     CancelNexusOperationInput,
@@ -73,6 +74,12 @@ from tests.helpers.nexus import (
 
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
+def make_blocking_handler_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BlockingHandlerWorkflow, EchoHandlerWorkflow],
+    )
+
+
 pytestmark = pytest.mark.requires_local_server
 
 
@@ -238,6 +245,9 @@ async def test_start_sync_operation_and_get_result(
         assert result is second_result
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_start_async_operation_and_poll_result(
     client: Client, env: WorkflowEnvironment
 ):
@@ -272,6 +282,9 @@ async def test_start_async_operation_and_poll_result(
         assert result.value == "async-hello"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_started_workflow_has_link_to_standalone_nexus_operation(
     client: Client, env: WorkflowEnvironment
 ):
@@ -459,6 +472,9 @@ async def test_errors(client: Client, env: WorkflowEnvironment):
         assert isinstance(err.value.__cause__.__cause__, ApplicationError)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_describe_operation(client: Client, env: WorkflowEnvironment):
     """Start op, get result first, then describe, verify fields populated."""
     if env.supports_time_skipping_v1:
@@ -506,6 +522,9 @@ async def test_describe_operation(client: Client, env: WorkflowEnvironment):
         assert summary == StandaloneTestService.echo_async.name
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_cancel_operation(client: Client, env: WorkflowEnvironment):
     """Start blocking async op, cancel it, verify awaiting result raises NexusOperationFailureError
     from a CancelledError.
@@ -548,6 +567,9 @@ async def test_cancel_operation(client: Client, env: WorkflowEnvironment):
         assert isinstance(err.value.__cause__, CancelledError)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_terminate_operation(client: Client, env: WorkflowEnvironment):
     """Start blocking async op, terminate it, verify awaiting the result raises NexusOperationFailureError
     from a TerminatedError.
@@ -590,6 +612,9 @@ async def test_terminate_operation(client: Client, env: WorkflowEnvironment):
         assert isinstance(err.value.__cause__, TerminatedError)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_list_operations(client: Client, env: WorkflowEnvironment):
     """Start multiple ops, list them, verify iteration yields correct results."""
     if env.supports_time_skipping_v1:
@@ -638,6 +663,9 @@ async def test_list_operations(client: Client, env: WorkflowEnvironment):
         await assert_eventually(check_ids)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_count_operations(client: Client, env: WorkflowEnvironment):
     """Start ops, count, verify count."""
     if env.supports_time_skipping_v1:
@@ -681,6 +709,9 @@ async def test_count_operations(client: Client, env: WorkflowEnvironment):
         await assert_eventually(check_count)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_get_nexus_operation_handle(client: Client, env: WorkflowEnvironment):
     """Start op, get result, then get handle by ID and get result again."""
     if env.supports_time_skipping_v1:
@@ -726,6 +757,9 @@ async def test_get_nexus_operation_handle(client: Client, env: WorkflowEnvironme
         assert result.value == "handle-test"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_id_conflict_policy_use_existing(
     client: Client, env: WorkflowEnvironment
 ):
@@ -793,6 +827,9 @@ async def test_id_conflict_policy_use_existing(
         assert first_result.value == second_result.value
 
 
+@pytest.mark.export_history(
+    replay_factory=make_blocking_handler_workflow_history_replayer
+)
 async def test_id_conflict_policy_fail(client: Client, env: WorkflowEnvironment):
     """Start op, re-start with FAIL, verify raises NexusOperationAlreadyStartedError."""
     if env.supports_time_skipping_v1:

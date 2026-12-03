@@ -1,43 +1,37 @@
-import inspect
-from collections.abc import Callable
+import ast
+import importlib
+from collections.abc import Callable, Iterator
+from pathlib import Path
 
 import pytest
 
 import temporalio.worker
 import temporalio.workflow
-from tests import test_client
 from tests.history.corpus import factory_reference
-from tests.worker import (
-    test_activity,
-    test_event_groups,
-    test_replayer,
-    test_update_with_start,
-    test_worker,
-    test_workflow,
-    test_workflow_flags,
-)
+
+
+def _replay_factories() -> Iterator[Callable[[], temporalio.worker.Replayer]]:
+    tests_root = Path(__file__).parents[1]
+    for path in sorted(tests_root.rglob("test_*.py")):
+        names = [
+            node.name
+            for node in ast.parse(path.read_text()).body
+            if isinstance(node, ast.FunctionDef)
+            and node.name.startswith("make_")
+            and node.name.endswith("_replayer")
+        ]
+        if names:
+            module = importlib.import_module(
+                "tests." + ".".join(path.relative_to(tests_root).with_suffix("").parts)
+            )
+            for name in names:
+                yield getattr(module, name)
 
 
 @pytest.mark.parametrize(
     "factory",
-    [
-        function
-        for module in (
-            test_client,
-            test_activity,
-            test_event_groups,
-            test_replayer,
-            test_update_with_start,
-            test_worker,
-            test_workflow,
-            test_workflow_flags,
-        )
-        for name, function in inspect.getmembers(module, inspect.isfunction)
-        if function.__module__ == module.__name__
-        and name.startswith("make_")
-        and name.endswith("_replayer")
-    ],
-    ids=lambda factory: factory.__name__,
+    list(_replay_factories()),
+    ids=lambda factory: f"{factory.__module__}:{factory.__name__}",
 )
 def test_declared_replay_factory(
     factory: Callable[[], temporalio.worker.Replayer],

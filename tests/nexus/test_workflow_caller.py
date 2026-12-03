@@ -29,6 +29,7 @@ from nexusrpc.handler._decorators import operation_handler
 import temporalio.api
 import temporalio.api.enums.v1
 import temporalio.nexus._operation_handlers
+import temporalio.worker
 from temporalio import nexus, workflow
 from temporalio.client import (
     Client,
@@ -77,6 +78,88 @@ from tests.helpers.nexus import (
 # -----------------------------------------------------------------------------
 # Test definition
 #
+
+
+def make_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow, HandlerWorkflow],
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def make_nexus_info_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[NexusInfoCallerWorkflow],
+    )
+
+
+def make_header_echo_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[HeaderEchoWorkflow, WorkflowRunHeaderTestCallerWorkflow],
+    )
+
+
+def make_handler_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[HandlerWorkflow, UntypedCallerWorkflow],
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def make_service_interface_and_impl_caller_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ServiceInterfaceAndImplCallerWorkflow],
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def make_echo_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            EchoWorkflow,
+            WorkflowCallingNexusOperationThatExecutesWorkflowBeforeStartingBackingWorkflow,
+        ],
+    )
+
+
+def make_execute_nexus_operation_with_summary_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ExecuteNexusOperationWithSummaryWorkflow],
+    )
+
+
+def make_overload_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            OverloadTestCallerWorkflow,
+            OverloadTestHandlerWorkflow,
+            OverloadTestHandlerWorkflowNoParam,
+        ],
+    )
+
+
+def make_custom_metrics_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CustomMetricsWorkflow],
+    )
+
+
+def make_cancel_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CancelTestCallerWorkflow],
+    )
+
+
+def make_cancel_deadline_caller_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CancelDeadlineCallerWorkflow],
+    )
 
 
 class CallerReference(IntEnum):
@@ -668,6 +751,7 @@ class WorkflowRunHeaderTestCallerWorkflow:
 #
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 async def test_sync_operation_happy_path(client: Client, env: WorkflowEnvironment):
     task_queue = str(uuid.uuid4())
     async with Worker(
@@ -722,6 +806,9 @@ class NexusInfoCallerWorkflow:
         return await nexus_client.execute_operation(NexusInfoService.get_info, None)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_info_caller_workflow_history_replayer
+)
 async def test_nexus_info_includes_namespace(client: Client, env: WorkflowEnvironment):
     task_queue = str(uuid.uuid4())
     async with Worker(
@@ -747,6 +834,7 @@ async def test_nexus_info_includes_namespace(client: Client, env: WorkflowEnviro
         assert result["operation"] == "get_info"
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 async def test_workflow_run_operation_happy_path(
     client: Client, env: WorkflowEnvironment
 ):
@@ -945,6 +1033,7 @@ async def test_start_operation_headers(
         assert result.received_headers.get("x-interceptor-added") == "interceptor-value"
 
 
+@pytest.mark.export_history(replay_factory=make_header_echo_workflow_history_replayer)
 async def test_workflow_run_operation_headers(
     client: Client,
     env: WorkflowEnvironment,
@@ -1022,6 +1111,7 @@ async def test_cancel_operation_headers(
         assert received.get("x-interceptor-added") == "cancel-interceptor-value"
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 @pytest.mark.parametrize("exception_in_operation_start", [False, True])
 @pytest.mark.parametrize("request_cancel", [False, True])
 @pytest.mark.parametrize(
@@ -1096,6 +1186,7 @@ async def test_sync_response(
             assert result.op_output.value == "sync response"
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 @pytest.mark.parametrize("exception_in_operation_start", [False, True])
 @pytest.mark.parametrize("request_cancel", [False, True])
 @pytest.mark.parametrize(
@@ -1260,6 +1351,7 @@ async def _start_wf_and_nexus_op(
     return caller_wf_handle, handler_wf_handle
 
 
+@pytest.mark.export_history(replay_factory=make_handler_workflow_history_replayer)
 @pytest.mark.parametrize("exception_in_operation_start", [False, True])
 @pytest.mark.parametrize(
     "op_definition_type", [OpDefinitionType.SHORTHAND, OpDefinitionType.LONGHAND]
@@ -1431,6 +1523,9 @@ class ServiceInterfaceAndImplCallerWorkflow:
         return await nexus_client.execute_operation(service_cls.op, None)  # type: ignore
 
 
+@pytest.mark.export_history(
+    replay_factory=make_service_interface_and_impl_caller_workflow_history_replayer
+)
 async def test_service_interface_and_implementation_names(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1558,6 +1653,7 @@ class WorkflowCallingNexusOperationThatExecutesWorkflowBeforeStartingBackingWork
         )
 
 
+@pytest.mark.export_history(replay_factory=make_echo_workflow_history_replayer)
 async def test_workflow_run_operation_can_execute_workflow_before_starting_backing_workflow(
     client: Client,
     env: WorkflowEnvironment,
@@ -1614,6 +1710,9 @@ class ExecuteNexusOperationWithSummaryWorkflow:
         return op_result
 
 
+@pytest.mark.export_history(
+    replay_factory=make_execute_nexus_operation_with_summary_workflow_history_replayer
+)
 async def test_nexus_operation_summary(
     client: Client,
     env: WorkflowEnvironment,
@@ -1891,6 +1990,9 @@ class OverloadTestCallerWorkflow:
             raise ValueError(f"Unknown op: {op}")
 
 
+@pytest.mark.export_history(
+    replay_factory=make_overload_test_caller_workflow_history_replayer
+)
 @pytest.mark.parametrize(
     "op",
     [
@@ -1971,6 +2073,9 @@ class CustomMetricsWorkflow:
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_custom_metrics_workflow_history_replayer
+)
 async def test_workflow_caller_custom_metrics(client: Client, env: WorkflowEnvironment):
     task_queue = str(uuid.uuid4())
     endpoint_name = make_nexus_endpoint_name(task_queue)
@@ -2043,6 +2148,9 @@ async def test_workflow_caller_custom_metrics(client: Client, env: WorkflowEnvir
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_custom_metrics_workflow_history_replayer
+)
 async def test_workflow_caller_buffered_metrics(
     client: Client, env: WorkflowEnvironment
 ):
@@ -2218,6 +2326,9 @@ class TestAsyncAndNonAsyncCancel:
         def non_async_cancel_op(self) -> OperationHandler[None, str]:
             return TestAsyncAndNonAsyncCancel.OpWithNonAsyncCancel(self.non_async_evt)
 
+    @pytest.mark.export_history(
+        replay_factory=make_cancel_test_caller_workflow_history_replayer
+    )
     @pytest.mark.parametrize("use_async_cancel", [True, False])
     async def test_task_executor_operation_cancel_method(
         self, client: Client, env: WorkflowEnvironment, use_async_cancel: bool
@@ -2266,6 +2377,9 @@ class TestAsyncAndNonAsyncCancel:
             assert result == "cancelled_successfully"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_cancel_deadline_caller_workflow_history_replayer
+)
 async def test_request_deadline_is_accessible_in_operation(
     client: Client,
     env: WorkflowEnvironment,

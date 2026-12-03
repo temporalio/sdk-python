@@ -21,6 +21,7 @@ from nexusrpc.handler import (
     sync_operation,
 )
 
+import temporalio.worker
 from temporalio import nexus, workflow
 from temporalio.api.common.v1 import Payload
 from temporalio.client import Client
@@ -32,8 +33,15 @@ from tests.helpers.nexus import (
     make_nexus_endpoint_name,
 )
 
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
+def make_shutdown_test_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ShutdownTestCallerWorkflow],
+    )
+
+
 pytestmark = pytest.mark.requires_local_server
 
 
@@ -179,6 +187,9 @@ class ShutdownTestCallerWorkflow:
                 )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_shutdown_test_caller_workflow_history_replayer
+)
 async def test_nexus_worker_shutdown(env: WorkflowEnvironment):
     """Test that Nexus operations are cancelled when worker shuts down without graceful timeout."""
     if env.supports_time_skipping_v1:
@@ -234,6 +245,9 @@ async def test_nexus_worker_shutdown(env: WorkflowEnvironment):
             assert result == "Properly cancelled"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_shutdown_test_caller_workflow_history_replayer
+)
 async def test_nexus_worker_shutdown_graceful(env: WorkflowEnvironment):
     """Test that async Nexus operations complete gracefully during shutdown."""
     if env.supports_time_skipping_v1:
@@ -290,6 +304,9 @@ async def test_nexus_worker_shutdown_graceful(env: WorkflowEnvironment):
             assert result == "Worker graceful shutdown"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_shutdown_test_caller_workflow_history_replayer
+)
 async def test_sync_nexus_operation_worker_shutdown_graceful(env: WorkflowEnvironment):
     """Test that sync (ThreadPoolExecutor) Nexus operations complete gracefully during shutdown."""
     if env.supports_time_skipping_v1:
@@ -350,6 +367,9 @@ async def test_sync_nexus_operation_worker_shutdown_graceful(env: WorkflowEnviro
             assert result == "Worker graceful shutdown sync"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_shutdown_test_caller_workflow_history_replayer
+)
 async def test_is_worker_shutdown(env: WorkflowEnvironment):
     """Test that is_worker_shutdown returns correct values."""
     if env.supports_time_skipping_v1:

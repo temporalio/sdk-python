@@ -289,6 +289,7 @@ class SayHelloWorkflowDifferent:
         pass
 
 
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_workflow_not_registered(client: Client) -> None:
     # Run workflow to completion
     async with new_say_hello_worker(client) as worker:
@@ -309,6 +310,7 @@ async def test_replayer_workflow_not_registered(client: Client) -> None:
 
 
 @pytest.mark.requires_local_server
+@pytest.mark.export_history(replay_factory=make_say_hello_replayer)
 async def test_replayer_multiple_from_client(
     client: Client, env: WorkflowEnvironment
 ) -> None:

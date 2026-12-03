@@ -161,6 +161,87 @@ from tests.helpers.metrics import PromMetricMatcher
 from tests.helpers.time_skipping import skip_if_time_skipping_v1_unsupported
 
 
+def make_task_fail_once_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[TaskFailOnceWorkflow],
+    )
+
+
+def make_long_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[LongSleepWorkflow, StackTraceWorkflow],
+    )
+
+
+def make_external_stack_trace_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ExternalStackTraceWorkflow],
+    )
+
+
+def make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[CancelSignalAndTimerFiredInSameTaskWorkflow],
+    )
+
+
+def make_update_handlers_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[UpdateHandlersWorkflow],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+    )
+
+
+def make_ticking_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[TickingWorkflow],
+    )
+
+
+def make_workflow_dynamic_config_fn_failure_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[WorkflowDynamicConfigFnFailure],
+    )
+
+
+def make_simple_local_activity_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[SimpleLocalActivityWorkflow],
+    )
+
+
+def make_activity_heartbeat_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ActivityHeartbeatWorkflow],
+    )
+
+
+def make_activity_heartbeat_pause_unpause_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ActivityHeartbeatPauseUnpauseWorkflow],
+    )
+
+
+def make_external_activity_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ExternalActivityWorkflow],
+    )
+
+
+def make_disable_logger_sandbox_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[DisableLoggerSandbox],
+    )
+
+
 def make_workflow_activities_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[
@@ -3522,6 +3603,9 @@ class TaskFailOnceWorkflow:
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_task_fail_once_workflow_history_replayer
+)
 async def test_workflow_logging_task_fail(client: Client):
     with LogCapturer().logs_captured(
         activity.logger.base_logger, temporalio.worker._workflow_instance.logger
@@ -3581,6 +3665,7 @@ class StackTraceWorkflow:
         return self._status
 
 
+@pytest.mark.export_history(replay_factory=make_long_sleep_workflow_history_replayer)
 async def test_workflow_stack_trace(client: Client):
     async with new_worker(
         client, StackTraceWorkflow, LongSleepWorkflow, activities=[wait_cancel]
@@ -3603,6 +3688,7 @@ async def test_workflow_stack_trace(client: Client):
         assert "never_completing_coroutine" in trace
 
 
+@pytest.mark.export_history(replay_factory=make_long_sleep_workflow_history_replayer)
 async def test_workflow_enhanced_stack_trace(client: Client):
     """Expected format of __enhanced_stack_trace:
 
@@ -3674,6 +3760,9 @@ async def test_workflow_enhanced_stack_trace(client: Client):
         assert trace.sdk.version == __version__
 
 
+@pytest.mark.export_history(
+    replay_factory=make_external_stack_trace_workflow_history_replayer
+)
 async def test_workflow_external_enhanced_stack_trace(client: Client):
     async with new_worker(
         client,
@@ -5289,6 +5378,9 @@ class CancelSignalAndTimerFiredInSameTaskWorkflow:
         self.timer_task.cancel()
 
 
+@pytest.mark.export_history(
+    replay_factory=make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer
+)
 async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v1():
     skip_if_time_skipping_v1_unsupported()
 
@@ -5333,6 +5425,9 @@ async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v1():
             await result_task
 
 
+@pytest.mark.export_history(
+    replay_factory=make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer
+)
 async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v2(
     env: WorkflowEnvironment,
 ):
@@ -6600,6 +6695,9 @@ async def test_workflow_update_rejected_does_not_evaluate_conditions(client: Cli
         await handle.result()
 
 
+@pytest.mark.export_history(
+    replay_factory=make_update_handlers_workflow_history_replayer
+)
 async def test_workflow_update_task_fails(client: Client):
     # Need to not sandbox so behavior can change based on globals
     async with new_worker(
@@ -6678,6 +6776,9 @@ async def test_workflow_update_async_validator_dynamic_rejected(client: Client):
     ]
 
 
+@pytest.mark.export_history(
+    replay_factory=make_update_handlers_workflow_history_replayer
+)
 async def test_workflow_update_continue_as_new_fails_task(client: Client):
     # Continue-as-new is a control-flow BaseException. From an update handler
     # it must fail the workflow task, then retry the update rather than letting
@@ -7430,6 +7531,7 @@ class TickingWorkflow:
             await asyncio.sleep(0.1)
 
 
+@pytest.mark.export_history(replay_factory=make_ticking_workflow_history_replayer)
 @pytest.mark.requires_local_server
 async def test_workflow_replace_worker_client(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
@@ -10017,6 +10119,9 @@ class WorkflowDynamicConfigFnFailure:
         raise RuntimeError("Should never actually run")
 
 
+@pytest.mark.export_history(
+    replay_factory=make_workflow_dynamic_config_fn_failure_history_replayer
+)
 async def test_workflow_dynamic_config_failure(client: Client):
     async with new_worker(client, WorkflowDynamicConfigFnFailure) as worker:
         handle = await client.start_workflow(
@@ -10099,6 +10204,9 @@ async def test_activity_benign_error_not_logged(client: Client):
             assert capturer.find_log("Completing activity as failed") != None
 
 
+@pytest.mark.export_history(
+    replay_factory=make_simple_local_activity_workflow_history_replayer
+)
 async def test_workflow_missing_local_activity(client: Client):
     async with new_worker(
         client, SimpleLocalActivityWorkflow, activities=[custom_error_activity]
@@ -10116,6 +10224,9 @@ async def test_workflow_missing_local_activity(client: Client):
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_simple_local_activity_workflow_history_replayer
+)
 async def test_workflow_missing_local_activity_but_dynamic(client: Client):
     async with new_worker(
         client,
@@ -10132,6 +10243,9 @@ async def test_workflow_missing_local_activity_but_dynamic(client: Client):
         assert res == "say_hello"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_simple_local_activity_workflow_history_replayer
+)
 async def test_workflow_missing_local_activity_no_activities(client: Client):
     async with new_worker(
         client,
@@ -10221,6 +10335,9 @@ class ActivityHeartbeatWorkflow:
         return result
 
 
+@pytest.mark.export_history(
+    replay_factory=make_activity_heartbeat_workflow_history_replayer
+)
 async def test_activity_pause_cancellation_details(
     client: Client, env: WorkflowEnvironment
 ):
@@ -10302,6 +10419,9 @@ class ActivityHeartbeatPauseUnpauseWorkflow:
         return results
 
 
+@pytest.mark.export_history(
+    replay_factory=make_activity_heartbeat_pause_unpause_workflow_history_replayer
+)
 async def test_activity_pause_unpause(client: Client, env: WorkflowEnvironment):
     if env.supports_time_skipping_v1:
         pytest.skip("Time-skipping server does not support pause API yet")
@@ -10398,6 +10518,9 @@ class ExternalActivityWorkflow:
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_external_activity_workflow_history_replayer
+)
 async def test_external_activity_cancellation_details(
     client: Client, env: WorkflowEnvironment
 ):
@@ -10497,6 +10620,9 @@ async def test_quick_activity_swallows_cancellation(client: Client):
             assert cause.message == "Workflow cancelled"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_task_fail_once_workflow_history_replayer
+)
 async def test_workflow_logging_trace_identifier(client: Client):
     with LogCapturer().logs_captured(
         temporalio.worker._workflow_instance.logger
@@ -10966,6 +11092,7 @@ class CustomLogHandler(logging.Handler):
         import httpx  # type: ignore[reportUnusedImport] # noqa
 
 
+@pytest.mark.export_history(replay_factory=make_disable_logger_sandbox_history_replayer)
 async def test_disable_logger_sandbox(
     client: Client,
 ):

@@ -20,6 +20,7 @@ import temporalio.api.common.v1
 import temporalio.api.nexus.v1
 import temporalio.api.operatorservice.v1
 import temporalio.api.workflowservice.v1
+import temporalio.worker
 from temporalio import activity, nexus, workflow
 from temporalio.client import (
     Client,
@@ -49,6 +50,154 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from tests.helpers import assert_eq_eventually, new_worker
 from tests.helpers.nexus import make_nexus_endpoint_name
+
+
+def make_activity_publish_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ActivityPublishWorkflow],
+    )
+
+
+def make_structured_publish_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[StructuredPublishWorkflow],
+    )
+
+
+def make_topic_handle_publish_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[TopicHandlePublishWorkflow],
+    )
+
+
+def make_topic_handle_uniqueness_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[TopicHandleUniquenessWorkflow],
+    )
+
+
+def make_multi_topic_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[MultiTopicWorkflow],
+    )
+
+
+def make_workflow_side_publish_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[WorkflowSidePublishWorkflow],
+    )
+
+
+def make_truncate_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[TruncateWorkflow],
+    )
+
+
+def make_truncate_race_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[TruncateRaceWorkflow],
+    )
+
+
+def make_interleaved_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[InterleavedWorkflow],
+    )
+
+
+def make_priority_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[PriorityWorkflow],
+    )
+
+
+def make_basic_workflow_stream_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[BasicWorkflowStreamWorkflow],
+    )
+
+
+def make_cancel_subscription_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CancelSubscriptionWorkflow],
+    )
+
+
+def make_flush_on_exit_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[FlushOnExitWorkflow],
+    )
+
+
+def make_max_batch_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[MaxBatchWorkflow],
+    )
+
+
+def make_double_init_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[DoubleInitWorkflow],
+    )
+
+
+def make_late_workflow_stream_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[LateWorkflowStreamWorkflow],
+    )
+
+
+def make_t_t_l_test_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[TTLTestWorkflow],
+    )
+
+
+def make_continue_as_new_typed_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ContinueAsNewTypedWorkflow],
+    )
+
+
+def make_continue_as_new_helper_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ContinueAsNewHelperWorkflow],
+    )
+
+
+def make_draining_gate_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[DrainingGateWorkflow],
+    )
+
+
+def make_broker_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BrokerWorkflow, SubscriberWorkflow],
+    )
+
+
+def make_broker_workflow_21_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BrokerWorkflow],
+    )
+
+
+def make_nexus_broker_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[NexusBrokerWorkflow, NexusCallerWorkflow],
+    )
 
 
 def _wire_bytes(data: bytes) -> str:
@@ -541,6 +690,9 @@ async def collect_items(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.export_history(
+    replay_factory=make_activity_publish_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_activity_publish_and_subscribe(client: Client) -> None:
     """Activity publishes items, external client subscribes and receives them."""
@@ -572,6 +724,9 @@ async def test_activity_publish_and_subscribe(client: Client) -> None:
         await handle.signal(ActivityPublishWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_structured_publish_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_structured_type_round_trip(client: Client) -> None:
     """Workflow publishes dataclass values; subscriber decodes via result_type."""
@@ -595,6 +750,9 @@ async def test_structured_type_round_trip(client: Client) -> None:
         await handle.signal(StructuredPublishWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_structured_publish_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_subscribe_default_decode_and_raw_value(client: Client) -> None:
     """No ``result_type`` decodes via Any; ``result_type=RawValue`` yields a ``Payload``."""
@@ -644,6 +802,9 @@ async def test_subscribe_with_payload_result_type_rejected(client: Client) -> No
             pass
 
 
+@pytest.mark.export_history(
+    replay_factory=make_topic_handle_publish_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_topic_handle_workflow_side_publish_and_subscribe(
     client: Client,
@@ -715,6 +876,9 @@ class TopicHandleUniquenessWorkflow:
         return (self._idempotent_ok, self._error, self._payload_error)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_topic_handle_uniqueness_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_topic_handle_uniqueness_on_workflow_stream(client: Client) -> None:
     """Same-type rebind is idempotent; different-type rebind raises in @workflow.init.
@@ -807,6 +971,7 @@ async def test_topic_handle_payload_passthrough(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_multi_topic_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_topic_filtering(client: Client) -> None:
     """Publish to multiple topics, subscribe with filter."""
@@ -840,6 +1005,9 @@ async def test_topic_filtering(client: Client) -> None:
         await handle.signal(MultiTopicWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_workflow_side_publish_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_subscribe_from_offset_and_per_item_offsets(client: Client) -> None:
     """Subscribe from zero and non-zero offsets; each item carries its global offset."""
@@ -873,6 +1041,7 @@ async def test_subscribe_from_offset_and_per_item_offsets(client: Client) -> Non
         await handle.signal(WorkflowSidePublishWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_multi_topic_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_per_item_offsets_with_topic_filter(client: Client) -> None:
     """Per-item offsets are global (not per-topic) even when filtering."""
@@ -906,6 +1075,7 @@ async def test_per_item_offsets_with_topic_filter(client: Client) -> None:
         await handle.signal(MultiTopicWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_truncate_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_poll_truncated_offset_returns_application_error(client: Client) -> None:
     """Polling a truncated offset raises ApplicationError (not ValueError)
@@ -950,6 +1120,7 @@ async def test_poll_truncated_offset_returns_application_error(client: Client) -
         await handle.signal("close")
 
 
+@pytest.mark.export_history(replay_factory=make_truncate_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_truncate_past_end_raises_application_error(client: Client) -> None:
     """truncate() with an offset past the log end raises ApplicationError
@@ -980,6 +1151,7 @@ async def test_truncate_past_end_raises_application_error(client: Client) -> Non
         await handle.signal("close")
 
 
+@pytest.mark.export_history(replay_factory=make_truncate_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_subscribe_recovers_from_truncation(client: Client) -> None:
     """subscribe() auto-recovers when offset falls behind truncation."""
@@ -1017,6 +1189,7 @@ async def test_subscribe_recovers_from_truncation(client: Client) -> None:
         await handle.signal("close")
 
 
+@pytest.mark.export_history(replay_factory=make_truncate_race_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_truncate_during_waiting_poll_raises_truncated_offset(
     client: Client,
@@ -1073,6 +1246,7 @@ async def test_truncate_during_waiting_poll_raises_truncated_offset(
         await handle.signal(TruncateRaceWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_interleaved_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_workflow_and_activity_publish_interleaved(client: Client) -> None:
     """Workflow publishes status events around activity publishing."""
@@ -1109,6 +1283,7 @@ async def test_workflow_and_activity_publish_interleaved(client: Client) -> None
         await handle.signal(InterleavedWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_priority_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_priority_flush(client: Client) -> None:
     """Priority publish triggers immediate flush without waiting for timer."""
@@ -1136,6 +1311,9 @@ async def test_priority_flush(client: Client) -> None:
         await handle.signal(PriorityWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_iterator_cancellation(client: Client) -> None:
     """Cancelling a subscription iterator after it has yielded an item
@@ -1184,6 +1362,9 @@ async def test_iterator_cancellation(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_cancel_subscription_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_activity_subscription_propagates_cancellation(client: Client) -> None:
     subscriber = CancellableSubscriber()
@@ -1203,6 +1384,7 @@ async def test_activity_subscription_propagates_cancellation(client: Client) -> 
         assert await handle.result() == "subscription-cancelled"
 
 
+@pytest.mark.export_history(replay_factory=make_flush_on_exit_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_context_manager_flushes_on_exit(client: Client) -> None:
     """Context manager exit flushes all buffered items."""
@@ -1228,6 +1410,9 @@ async def test_context_manager_flushes_on_exit(client: Client) -> None:
         await handle.signal(FlushOnExitWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_explicit_flush_barrier(client: Client) -> None:
     """``await client.flush()`` is a synchronization point.
@@ -1278,6 +1463,9 @@ async def test_explicit_flush_barrier(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_concurrent_subscribers(client: Client) -> None:
     """Two subscribers on different topics make interleaved progress.
@@ -1355,6 +1543,7 @@ async def test_concurrent_subscribers(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_max_batch_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_max_batch_size(client: Client) -> None:
     """max_batch_size triggers auto-flush without waiting for timer."""
@@ -1397,6 +1586,7 @@ async def test_max_batch_size(client: Client) -> None:
         await handle.signal(MaxBatchWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_interleaved_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_replay_safety(client: Client) -> None:
     """Workflow stream broker survives workflow replay (max_cached_workflows=0)."""
@@ -1429,6 +1619,9 @@ async def test_replay_safety(client: Client) -> None:
         await handle.signal(InterleavedWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_flush_retry_preserves_items_after_failures(
     client: Client,
@@ -1481,6 +1674,9 @@ async def test_flush_retry_preserves_items_after_failures(
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [RPCStatusCode.UNAVAILABLE, RPCStatusCode.CANCELLED])
 async def test_background_flusher_retries_failed_signal(
@@ -1569,6 +1765,9 @@ async def test_background_flusher_propagates_message_too_large(
             await asyncio.wait_for(flusher, timeout=1)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_flush_raises_after_max_retry_duration(client: Client) -> None:
     """When max_retry_duration is exceeded, flush raises TimeoutError and the
@@ -1629,6 +1828,9 @@ async def test_flush_raises_after_max_retry_duration(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_dedup_rejects_duplicate_signal(client: Client) -> None:
     """Workflow deduplicates signals with the same publisher_id + sequence."""
@@ -1686,6 +1888,7 @@ async def test_dedup_rejects_duplicate_signal(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_double_init_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_double_init_raises(client: Client) -> None:
     """Instantiating WorkflowStream twice from @workflow.init raises RuntimeError.
@@ -1706,6 +1909,9 @@ async def test_double_init_raises(client: Client) -> None:
         await handle.signal(DoubleInitWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_late_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_workflow_stream_outside_init_raises(client: Client) -> None:
     """Constructing WorkflowStream outside @workflow.init raises RuntimeError.
@@ -1724,6 +1930,7 @@ async def test_workflow_stream_outside_init_raises(client: Client) -> None:
         assert "'run'" in result
 
 
+@pytest.mark.export_history(replay_factory=make_truncate_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_truncate_stream(client: Client) -> None:
     """WorkflowStream.truncate discards prefix and adjusts base_offset."""
@@ -1760,6 +1967,7 @@ async def test_truncate_stream(client: Client) -> None:
         await handle.signal("close")
 
 
+@pytest.mark.export_history(replay_factory=make_t_t_l_test_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_ttl_pruning_in_get_stream_state(client: Client) -> None:
     """WorkflowStream.get_state prunes publishers whose last-seen time exceeds the
@@ -2002,6 +2210,9 @@ class ContinueAsNewTypedWorkflow:
                 )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_continue_as_new_typed_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_continue_as_new_properly_typed(client: Client) -> None:
     """CAN preserves the log, global offsets, AND publisher dedup state
@@ -2132,6 +2343,9 @@ class ContinueAsNewHelperWorkflow:
                 )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_continue_as_new_helper_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_continue_as_new_helper(client: Client) -> None:
     """The ``WorkflowStream.continue_as_new`` helper preserves log and dedup state
@@ -2218,6 +2432,7 @@ class DrainingGateWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_draining_gate_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_subscribe_retries_while_draining(client: Client) -> None:
     """A poll rejected because the stream is draining for continue-as-new must
@@ -2351,6 +2566,7 @@ async def subscribe_to_broker(input: CrossWorkflowInput) -> list[str]:
     return items
 
 
+@pytest.mark.export_history(replay_factory=make_broker_workflow_history_replayer)
 @pytest.mark.asyncio
 async def test_cross_workflow_stream(client: Client) -> None:
     """Workflow B's activity subscribes to events published by Workflow A."""
@@ -2462,6 +2678,9 @@ async def standalone_from_within_activity_misuse() -> str:
     return ""
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_standalone_activity_publish(
     client: Client, env: WorkflowEnvironment
@@ -2506,6 +2725,7 @@ async def test_standalone_activity_publish(
         await broker_handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_broker_workflow_21_history_replayer)
 @pytest.mark.asyncio
 async def test_standalone_activity_subscribe(
     client: Client, env: WorkflowEnvironment
@@ -2669,6 +2889,9 @@ async def create_cross_namespace_endpoint(
     )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_poll_more_ready_when_response_exceeds_size_limit(
     client: Client,
@@ -2726,6 +2949,9 @@ async def test_poll_more_ready_when_response_exceeds_size_limit(
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_basic_workflow_stream_workflow_history_replayer
+)
 @pytest.mark.asyncio
 async def test_subscribe_iterates_through_more_ready(client: Client) -> None:
     """Subscriber correctly yields all items when polls are size-truncated."""
@@ -2758,6 +2984,7 @@ async def test_subscribe_iterates_through_more_ready(client: Client) -> None:
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
+@pytest.mark.export_history(replay_factory=make_nexus_broker_workflow_history_replayer)
 @pytest.mark.asyncio
 @pytest.mark.requires_local_server
 async def test_cross_namespace_nexus_stream(

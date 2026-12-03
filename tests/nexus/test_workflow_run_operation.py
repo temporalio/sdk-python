@@ -14,6 +14,7 @@ from nexusrpc.handler import (
 )
 from nexusrpc.handler._decorators import operation_handler
 
+import temporalio.worker
 from temporalio import nexus, workflow
 from temporalio.client import Client
 from temporalio.nexus import WorkflowRunOperationContext, workflow_run_operation
@@ -23,8 +24,21 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
+def make_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow, EchoWorkflow],
+    )
+
+
+def make_echo_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[EchoWorkflow, RequestDeadlineWorkflow],
+    )
+
+
 pytestmark = pytest.mark.requires_local_server
 
 
@@ -127,6 +141,7 @@ class CallerWorkflow:
         return await client.execute_operation("op", input, output_type=str)
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 @pytest.mark.parametrize(
     "service_handler_cls",
     [
@@ -161,6 +176,7 @@ async def test_workflow_run_operation(
         assert result == input_value
 
 
+@pytest.mark.export_history(replay_factory=make_echo_workflow_history_replayer)
 async def test_request_deadline_is_accessible_in_workflow_run_operation(
     client: Client,
     env: WorkflowEnvironment,
@@ -195,6 +211,7 @@ async def test_request_deadline_is_accessible_in_workflow_run_operation(
         assert deadline.tzinfo is timezone.utc, "request_deadline should be in utc"
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 async def test_workflow_run_operation_includes_token_in_callback(
     client: Client,
     env: WorkflowEnvironment,

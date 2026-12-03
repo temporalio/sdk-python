@@ -10,6 +10,7 @@ import nexusrpc.handler._decorators
 import pytest
 
 import temporalio.nexus._operation_handlers
+import temporalio.worker
 import temporalio.worker._workflow_instance
 from temporalio import exceptions, nexus, workflow
 from temporalio.api.enums.v1 import EventType
@@ -25,8 +26,15 @@ from temporalio.worker import Worker
 from tests.helpers import LogCapturer, assert_event_subsequence, assert_eventually
 from tests.helpers.nexus import make_nexus_endpoint_name
 
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
+def make_caller_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[CallerWorkflow, HandlerWorkflow],
+    )
+
+
 pytestmark = pytest.mark.requires_local_server
 
 
@@ -252,6 +260,7 @@ class CallerWorkflow:
             pytest.fail("Expected NexusOperationError")
 
 
+@pytest.mark.export_history(replay_factory=make_caller_workflow_history_replayer)
 @pytest.mark.parametrize(
     "cancellation_type_name",
     [
