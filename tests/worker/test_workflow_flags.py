@@ -17,6 +17,60 @@ from temporalio._workflow_context import _WorkflowLogicFlag
 from tests.helpers import assert_eq_eventually
 
 
+def make_datetime_memo_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[DatetimeMemoWorkflow], workflow_failure_exception_types=[Exception]
+    )
+
+
+def make_datetime_passthrough_replayer() -> temporalio.worker.Replayer:
+    restrictions = temporalio.worker.workflow_sandbox.SandboxRestrictions.default.with_passthrough_modules(
+        __name__
+    )
+    return temporalio.worker.Replayer(
+        workflows=[
+            DatetimeArgumentWorkflow,
+            DatetimeListWorkflow,
+            DatetimeDataclassWorkflow,
+        ],
+        workflow_runner=temporalio.worker.workflow_sandbox.SandboxedWorkflowRunner(
+            restrictions
+        ),
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def make_datetime_queries_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DatetimeQueryWorkflow])
+
+
+def make_datetime_sandboxed_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            DatetimeArgumentWorkflow,
+            DatetimeListWorkflow,
+            DatetimeDataclassWorkflow,
+        ],
+        workflow_failure_exception_types=[Exception],
+    )
+
+
+def make_datetime_signals_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[DatetimeSignalWorkflow])
+
+
+def make_datetime_unsandboxed_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[
+            DatetimeArgumentWorkflow,
+            DatetimeListWorkflow,
+            DatetimeDataclassWorkflow,
+        ],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        workflow_failure_exception_types=[Exception],
+    )
+
+
 @temporalio.workflow.defn
 class DatetimeArgumentWorkflow:
     @temporalio.workflow.run
@@ -43,7 +97,29 @@ class DatetimeListWorkflow:
         return values[0].isoformat()
 
 
-@pytest.mark.parametrize("runner", ["sandboxed", "passthrough", "unsandboxed"])
+@pytest.mark.parametrize(
+    "runner",
+    [
+        pytest.param(
+            "sandboxed",
+            marks=pytest.mark.export_history(
+                replay_factory=make_datetime_sandboxed_replayer
+            ),
+        ),
+        pytest.param(
+            "passthrough",
+            marks=pytest.mark.export_history(
+                replay_factory=make_datetime_passthrough_replayer
+            ),
+        ),
+        pytest.param(
+            "unsandboxed",
+            marks=pytest.mark.export_history(
+                replay_factory=make_datetime_unsandboxed_replayer
+            ),
+        ),
+    ],
+)
 @pytest.mark.parametrize("datetime_decoding_enabled", [False, True])
 @pytest.mark.parametrize("shape", ["bare", "list", "dataclass"])
 async def test_datetime_arguments_respect_workflow_flag(
@@ -143,6 +219,7 @@ class DatetimeSignalWorkflow:
         self.when = when.isoformat()
 
 
+@pytest.mark.export_history(replay_factory=make_datetime_signals_replayer)
 async def test_datetime_signal_records_workflow_flag(
     client: temporalio.client.Client,
 ) -> None:
@@ -254,6 +331,7 @@ class DatetimeMemoWorkflow:
 
 @pytest.mark.parametrize("read_after_signal", [False, True])
 @pytest.mark.parametrize("datetime_decoding_enabled", [False, True])
+@pytest.mark.export_history(replay_factory=make_datetime_memo_replayer)
 async def test_workflow_flag_applies_to_typed_memo(
     client: temporalio.client.Client,
     read_after_signal: bool,
@@ -334,6 +412,7 @@ class DatetimeQueryWorkflow:
         self.finished = True
 
 
+@pytest.mark.export_history(replay_factory=make_datetime_queries_replayer)
 async def test_enabled_datetime_flag_is_recorded_before_first_datetime_query(
     client: temporalio.client.Client,
 ) -> None:

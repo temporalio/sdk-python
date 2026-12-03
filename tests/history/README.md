@@ -1,0 +1,208 @@
+# Test history corpus
+
+This experimental test infrastructure collects replay cases into an accumulating
+local directory. The directory can live outside this checkout, including in a
+separate Git repository.
+
+## Opt in a test
+
+Declare an importable, zero-argument factory returning a `Replayer`, then pass the
+function directly to the marker:
+
+```python
+def make_replayer() -> Replayer:
+    return Replayer(workflows=[ParentWorkflow, ChildWorkflow])
+
+
+@pytest.mark.export_history(replay_factory=make_replayer)
+async def test_parent_child(client): ...
+```
+
+One factory must support every collected execution from that test, including
+children and continue-as-new, retry, and cron successors. Configure converters,
+interceptors, plugins, and workflow runners explicitly in the factory as needed.
+Factories cannot depend on live fixtures, closures, or lambdas. Secrets needed by
+a factory must come from the replay environment, never the corpus.
+Factories must be defined in the SDK's committed test sources.
+Factory modules must resolve from the SDK repository root. Keep their test
+directories importable as packages with `__init__.py`.
+
+Tests whose executions need incompatible replay configurations should not opt in.
+Only tests that pass setup, call, and teardown contribute cases. Histories may
+be staged in memory before their environment shuts down or an execution is
+deleted, but are discarded when the test fails or is skipped.
+
+## Collect
+
+```sh
+poe test --export-histories=/path/to/corpus
+# Or:
+TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
+```
+
+Explicit opt-ins cover workflow and activity behavior, client operations,
+Event Groups, update-with-start, Nexus, workflow streams, Pydantic, and
+time-skipping. Replay factories live in the test module that uses them, grouping
+related workflows with compatible converters, runners, and other settings.
+
+To collect opted-in tests:
+
+```sh
+poe test -m export_history --export-histories=/path/to/corpus
+```
+
+Opt-ins exclude tests that create no executions, deliberately cause
+nondeterminism or deadlocks, rely on mutable process-global workflow state,
+or switch between incompatible implementations/configurations for one
+workflow type. Such tests need a reproducible factory before their histories
+can join the corpus. Activities themselves are not executed during replay,
+so activity tests can share their workflow fixture's replay factory even when
+they register different activity implementations or executors.
+
+Commit the test markers, factories, and workflow implementations before collecting.
+Collection requires `tests/`, `scripts/`, `conftest.py`, `pyproject.toml`, and
+`uv.lock` to match `HEAD`, including staged changes and nonignored new files.
+The SDK implementation being tested may have working-tree changes.
+
+Collection observes successful start, signal-with-start, update-with-start, and
+reset RPCs made through Python SDK service clients during function-scoped fixture
+setup, the test body, and teardown. It fetches complete paginated histories and
+recursively follows recorded child starts and successor run IDs.
+
+Starts in broader-scoped fixture setup, subprocesses, or server-side schedules
+are outside this collection scope. Collection does not wait for abandoned
+children or background workflows to finish: an open execution contributes the
+history available at collection time, marked `closed: false`. Factories must
+support these prefixes too. Collection does not terminate workflows or change
+time-skipping behavior.
+Executions without a completed workflow task are omitted: they contain no
+durable workflow commands to replay. The runner explicitly skips such prefixes
+in existing corpora rather than waiting for a task that never ran.
+Directly stopping a bridge server, bypassing `WorkflowEnvironment.shutdown`, is
+not supported.
+
+Use the `--export-histories=...` spelling so pytest can discover the test
+configuration even when the destination already exists outside the checkout.
+The CLI option takes precedence over the environment variable. Normal runs do
+not collect histories or validate factories. Export failures fail the test run;
+they are not silently treated as missing coverage.
+
+## Corpus format
+
+```text
+corpus/
+  <producing-sdk-version>/
+    <recipe-id>/
+      <history-fingerprint>/
+        manifest.json
+        history.json
+```
+
+`history.json` is unmodified Temporal history JSON. `manifest.json` records:
+
+- Schema and normalization versions.
+- Producing SDK version and workflow environment.
+- Parametrized pytest test ID and replay factory import path.
+- Full SDK Git commit ID identifying the test sources (`source_revision`).
+- Namespace, workflow type, workflow ID, concrete run ID, and whether the execution
+  was closed.
+- The normalized history fingerprint.
+- For in-memory external storage, an optional `in_memory_storage` index mapping
+  driver names and original claim keys to payload files and SHA-256 checksums.
+
+### In-memory external storage
+
+Collection snapshots payloads from `InMemoryTestDriver` and its subclasses.
+The replay factory must construct the corresponding drivers with their original
+names and configure the test's converters, codecs, and storage thresholds.
+Histories keep their original external-storage references.
+
+Payloads are stored in `payloads/<sha256>.payload` within each case, as exact
+serialized `Payload` bytes. Identical objects within a case share one file, and
+Git deduplicates identical file contents across cases. The payload index contributes
+to the case fingerprint, so identical history JSON backed by different payloads
+does not collapse into one case.
+
+Before each history, replay restores its archived entries under the original keys
+in the factory's drivers. Reads and new writes then use those drivers normally.
+Restoration replaces the previous case's entries, including writes produced during
+replay, so cases may reuse claim keys within a shared factory session.
+Missing objects, checksum mismatches, conflicting captured claims, and missing
+factory drivers fail validation.
+
+S3 and GCS payload capture and restoration are not supported.
+
+Manifests use schema version 2. Test code is resolved from `source_revision` in
+the SDK repository.
+
+Repeated runs append distinct cases within the same SDK version, source commit,
+test case, factory, and workflow environment. Fingerprints normalize event
+timestamps, identities, server task IDs, workflow/run/namespace/request IDs, task
+queue names, auto-reset-point timestamps, recorded history byte-size counters,
+and the server's initial workflow-task backoff. Identifier relationships are
+preserved, and SDK flag lists are sorted.
+Payload contents and metadata, event ordering, event references, command
+durations, failures, worker version metadata, and SDK replay flag values are
+retained. Deduplication is conservative, not a proof of behavioral equivalence;
+workflows can observe some normalized values. Normalization rules are versioned.
+
+Each case is published as a complete immutable directory.
+There is no shared manifest to race over: local xdist workers can contribute to
+the same directory, and the first representative of a duplicate wins. Distinct
+checkouts or machines should collect locally, then combine their immutable
+directories in an aggregation step. Ignore `.staging-*` directories if a process
+was killed during export.
+
+This layout can be committed to a separate Git repository. Release tags there
+can preserve immutable corpus snapshots while subsequent commits grow the
+development corpus. This implementation does not manage that repository or
+publish release artifacts.
+
+## Replay
+
+With the candidate SDK available in the current Python environment:
+
+```sh
+uv run python -m tests.history.replay /path/to/corpus
+# Run up to four replay processes:
+uv run python -m tests.history.replay /path/to/corpus --jobs 4
+# To resolve commits from another local SDK repository:
+uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-python
+```
+
+This replays **every retained case**, including cases from older producing SDK
+versions. Run it against the producing SDK first to establish a baseline.
+
+`--jobs N` bounds concurrent child processes and defaults to `1`. Each source
+commit is extracted once, and each factory's histories stay together in one
+process to avoid repeating registration preparation. Work is balanced
+approximately by history and workflow-type counts; distinct commits never share
+an interpreter. Choose concurrency to fit CI CPU and memory limits. Output order
+is unspecified with multiple workers; any failed worker makes the overall
+command fail.
+
+The SDK repository must contain every recorded commit. The runner reads test
+sources from those Git commits into temporary directories, then starts worker
+interpreters for each commit. Each imports the candidate SDK first, loads the
+committed factories and workflow code, and replays histories independently. A parent's
+replay does not replay its children.
+Within each commit, cases sharing a factory use one factory invocation and one
+SDK replay iterator. This amortizes worker creation and sandbox registration
+across histories; workflow instances remain distinct. Factory-provided codecs,
+interceptors, plugins, and runners therefore have the same shared lifetime as
+when using the SDK's multi-history replay API.
+Loading/configuration failures are reported separately from replay failures;
+either produces a nonzero exit status. No Temporal server is required.
+Nondeterminism is reported per case and does not stop the remaining histories.
+If a replay stream itself fails, its unreported cases fail explicitly, and other
+factory groups are still checked.
+
+The default repository is the SDK checkout containing the runner. Git objects
+are read locally; fetch any missing commits before replay. Replay reads committed
+sources regardless of working-tree changes in that repository.
+
+Only replay trusted corpora: importing factories executes committed Python code.
+Dependencies required by old test modules must be available in the replay
+environment. The commit's dependency files document the producing dependencies.
+Source compatibility with later Python/SDK versions is not guaranteed, and load
+failures may require maintenance independently of replay determinism.

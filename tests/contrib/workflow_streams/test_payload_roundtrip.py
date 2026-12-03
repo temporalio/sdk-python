@@ -17,10 +17,25 @@ from dataclasses import dataclass, field
 
 import pytest
 
+import temporalio.worker
 from temporalio import workflow
 from temporalio.api.common.v1 import Payload
 from temporalio.client import Client
 from tests.helpers import new_worker
+
+
+def make_nested_payload_in_dataclass_fails_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[NestedPayloadWorkflow],
+    )
+
+
+def make_serialized_payload_fallback_round_trips_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[SerializedPayloadWorkflow],
+    )
 
 
 @dataclass
@@ -89,6 +104,9 @@ class SerializedPayloadWorkflow:
         await workflow.wait_condition(lambda: self._received is not None)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nested_payload_in_dataclass_fails_replayer
+)
 @pytest.mark.asyncio
 async def test_nested_payload_in_dataclass_fails(client: Client) -> None:
     """Confirm the load-bearing negative result: Payload inside dataclass doesn't serialize."""
@@ -107,6 +125,9 @@ async def test_nested_payload_in_dataclass_fails(client: Client) -> None:
         await handle.terminate()
 
 
+@pytest.mark.export_history(
+    replay_factory=make_serialized_payload_fallback_round_trips_replayer
+)
 @pytest.mark.asyncio
 async def test_serialized_payload_fallback_round_trips(client: Client) -> None:
     """Proto-serialize Payload -> base64 -> dataclass round-trips through signal."""
