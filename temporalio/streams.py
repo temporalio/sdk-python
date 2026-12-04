@@ -18,7 +18,8 @@ class StreamStore(ABC):
     Keep Records unchanged for as long as a Workflow History can replay them.
     Choose a retention policy that covers that period, including Workflow resets.
     If Records have expired, raise :py:class:`temporalio.exceptions.StreamError`
-    with :py:attr:`temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED`.
+    with ``STREAM_ERROR_REASON_EXPIRED`` from
+    :py:attr:`temporalio.api.enums.v1.StreamErrorReason`.
 
     Use :py:class:`temporalio.exceptions.StreamError` for Store errors. These docs
     omit the ``STREAM_ERROR_REASON_`` prefix from reason names. Other exceptions
