@@ -19,8 +19,12 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
      https://github.com/temporalio/sdk-python.git
    cd sdk-python
    rustup toolchain install 1.100 --profile minimal
-   RUSTUP_TOOLCHAIN=1.100 uv sync --locked --no-dev --python 3.11
+   uv sync --locked --no-dev --python 3.11
+   RUSTUP_TOOLCHAIN=1.100 VIRTUAL_ENV="$PWD/.venv" \
+     uvx --from 'maturin==1.15.0' maturin develop --uv
    ```
+
+   `uv sync` installs the Python dependencies; Maturin builds and installs the native bridge.
 
 3. Save this as `demo.py` in the SDK checkout and run `uv run --no-sync python demo.py`:
 
