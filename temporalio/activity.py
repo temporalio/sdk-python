@@ -92,6 +92,24 @@ def defn(
 
 
 @dataclass(frozen=True)
+class WorkflowTaskAttempt:
+    """One attempt of a Workflow Task.
+
+    .. warning::
+        This API is experimental and unstable.
+    """
+
+    started_event_id: int
+    """ID of the task's ``WorkflowTaskStarted`` event."""
+
+    attempt: int
+    """Attempt of the task."""
+
+    started_time: datetime | None
+    """When the server started the task. None if the server did not send it."""
+
+
+@dataclass(frozen=True)
 class Info:
     """Information about the running activity.
 
@@ -154,6 +172,9 @@ class Info:
     .. warning::
         This API is experimental and unstable.
     """
+
+    _workflow_task: WorkflowTaskAttempt | None = None
+    """Workflow Task that dispatched this Local Activity. Stream Producers use it."""
 
     @property
     def in_workflow(self) -> bool:
