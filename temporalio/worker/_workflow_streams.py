@@ -368,7 +368,7 @@ def _for_core(
 
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
-    stream_config: Callable[[], StreamConfig | None],
+    stream_config: Callable[[], temporalio.streams.StreamConfig | None],
     read_time: timedelta | None,
 ) -> temporalio.bridge.streams.WorkerStreams:
     """Resolve Store instances at call time so client replacement takes effect."""

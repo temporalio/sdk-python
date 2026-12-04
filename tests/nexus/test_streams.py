@@ -31,46 +31,15 @@ import temporalio.client
 import temporalio.client._stream_store
 import temporalio.contrib.streams
 import temporalio.converter
-import temporalio.nexus.system
+import temporalio.exceptions
+import temporalio.nexus.system._support
+import temporalio.nexus.system.stream_service
+import temporalio.nexus.system.stream_service.client
+import temporalio.service
+import temporalio.streams
+import temporalio.testing
+import temporalio.worker._workflow_streams
 import temporalio.workflow
-from temporalio.activity import WorkflowTaskAttempt
-from temporalio.api.common.v1 import Payload
-from temporalio.api.enums.v1 import StreamErrorReason, StreamIdConflictPolicy
-from temporalio.api.failure.v1 import Failure
-from temporalio.api.stream.v1 import (
-    AppendRecord,
-    ClientProducer,
-    Producer,
-    StreamErrorDetails,
-)
-from temporalio.client import (
-    Client,
-    NexusOperationHandle,
-    StreamConfig,
-    StreamSelectContext,
-)
-from temporalio.client._stream_store import (
-    _PRODUCER_IDS,  # pyright: ignore[reportPrivateUsage]
-    _call_store,  # pyright: ignore[reportPrivateUsage]
-    _check_request,  # pyright: ignore[reportPrivateUsage]
-    _store_request,  # pyright: ignore[reportPrivateUsage]
-)
-from temporalio.contrib.streams import as_producer, current_producer
-from temporalio.exceptions import ApplicationError, StreamError
-from temporalio.nexus.system import _support
-from temporalio.nexus.system.stream_service import (
-    ReadRecordsRequest,
-    ReadRecordsResponse,
-    StreamRecord,
-    StreamRef,
-)
-from temporalio.nexus.system.stream_service import (
-    StreamIdConflictPolicy as ConflictPolicy,
-)
-from temporalio.nexus.system.stream_service import models as stream_models
-from temporalio.nexus.system.stream_service.client import Stream as ClientStream
-from temporalio.service import ServiceClient
-from temporalio.testing import ActivityEnvironment, MemoryStreamStore
 from temporalio.types import ReturnType
 from tests.helpers.streams import (
     ContextCodec,
@@ -1351,20 +1320,47 @@ class _Turn:
 @pytest.mark.parametrize(
     ("hint", "ref", "body_type"),
     [
-        (StreamRef[int], StreamRef[int](id="count", store="a"), int),
-        (StreamRef[str], StreamRef[str](id="text"), str),
-        (StreamRef[_Turn], StreamRef[_Turn](id="turn", store="b"), _Turn),
-        (StreamRef, StreamRef(id="untyped"), object),
-        (StreamRef[int] | None, None, None),
-        (StreamRef[str] | None, StreamRef[str](id="optional"), str),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[int],
+            temporalio.nexus.system.stream_service.StreamRef[int](
+                id="count", store="a"
+            ),
+            int,
+        ),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[str],
+            temporalio.nexus.system.stream_service.StreamRef[str](id="text"),
+            str,
+        ),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[_Turn],
+            temporalio.nexus.system.stream_service.StreamRef[_Turn](
+                id="turn", store="b"
+            ),
+            _Turn,
+        ),
+        (
+            temporalio.nexus.system.stream_service.StreamRef,
+            temporalio.nexus.system.stream_service.StreamRef(id="untyped"),
+            object,
+        ),
+        (temporalio.nexus.system.stream_service.StreamRef[int] | None, None, None),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[str] | None,
+            temporalio.nexus.system.stream_service.StreamRef[str](id="optional"),
+            str,
+        ),
     ],
 )
 def test_a_stream_ref_keeps_its_body_type(
-    hint: Any, ref: StreamRef[Any] | None, body_type: type | None
+    hint: Any,
+    ref: temporalio.nexus.system.stream_service.StreamRef[Any] | None,
+    body_type: type | None,
 ) -> None:
     converter = temporalio.converter.DataConverter.default.payload_converter
-    client = Client(
-        Mock(spec=ServiceClient), stream_config=StreamConfig([FaultStore()])
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
     )
     [decoded] = converter.from_payloads(converter.to_payloads([ref]), [hint])
     assert decoded == ref
@@ -1375,22 +1371,28 @@ def test_a_stream_ref_keeps_its_body_type(
 
 @dataclasses.dataclass
 class _RefFields:
-    typed: StreamRef[_Turn]
-    untyped: StreamRef
-    nested: list[StreamRef[int] | None]
+    typed: temporalio.nexus.system.stream_service.StreamRef[_Turn]
+    untyped: temporalio.nexus.system.stream_service.StreamRef
+    nested: list[temporalio.nexus.system.stream_service.StreamRef[int] | None]
 
 
 def test_stream_ref_fields_keep_their_body_types_inside_lists() -> None:
     value = [
         _RefFields(
-            typed=StreamRef[_Turn](id="turn", store="a"),
-            untyped=StreamRef(id="untyped"),
-            nested=[StreamRef[int](id="count"), None],
+            typed=temporalio.nexus.system.stream_service.StreamRef[_Turn](
+                id="turn", store="a"
+            ),
+            untyped=temporalio.nexus.system.stream_service.StreamRef(id="untyped"),
+            nested=[
+                temporalio.nexus.system.stream_service.StreamRef[int](id="count"),
+                None,
+            ],
         )
     ]
     converter = temporalio.converter.DataConverter.default.payload_converter
-    client = Client(
-        Mock(spec=ServiceClient), stream_config=StreamConfig([FaultStore()])
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
     )
     [decoded] = converter.from_payloads(
         converter.to_payloads([value]), [list[_RefFields]]

@@ -47,7 +47,7 @@ Workflow code batches values in one Stream `append` call.
 `append(..., producer=...)` when resumed work must retain that Producer.
 
 A `WorkflowProducer` includes `workflow_task_id` so readers can distinguish
-retries from separate Workflow Tasks. Core sets it to the started event ID of the
+retries from separate Workflow Tasks. The SDK sets it to the started event ID of the
 last completed Workflow Task, or zero for the first task. Each retry has its own
 `attempt`.
 
@@ -70,14 +70,26 @@ A positive `rpc_timeout` caps client and Activity waits below the timeout. An
 Activity that heartbeats between Records needs a shorter `wait` than its
 heartbeat timeout, or a separate heartbeat task.
 
-Workflow reads can span Workflow Tasks. `stream_read_time` bounds how long a
-read keeps its task open. Each page adds a result to History. Short waits on an
-idle Stream can make History grow quickly. Store outages fail the Workflow Task
-without returning an error to Workflow code.
+## Workflow calls
 
-Live Workflow pages default to 256 Records and 4 MiB, with a 16 MiB cap. A live
-read fails if a Record exceeds the Worker's `max_record_bytes`. Replay preserves
-recorded successes under smaller limits.
+- Appends are at-least-once. A Workflow Task retry can write its batch again.
+- Store outages and missing Stores fail the Workflow Task. Workflow code cannot suppress those failures.
+- Create and describe calls use Local Activities and pass through Worker interceptors.
+- Await each call before the Workflow completes. Calls left pending can be dropped.
 
-Replay reads Records from the Store again. Retention must cover every replay
-and query. Values in Workflow state do not remove this Store dependency.
+## Workflow reads
+
+A waiting read can delay Signal handling until it returns or the Worker's
+`stream_read_time` expires. At that limit, `read_page` returns an empty page.
+Iterators can continue across Workflow Tasks. Each page adds a result to History,
+so short waits on an idle Stream can make History grow quickly.
+
+Live pages default to 256 Records and 4 MiB, with a 16 MiB byte cap. A live read
+fails if a Record exceeds `StreamConfig.max_record_bytes`. Replay preserves
+recorded successes if the limits decrease.
+
+Replay reads the original Records from the Store again and checks their contents.
+Retention must cover the Workflow's life and any later replay, query or reset.
+Values in Workflow state do not remove this Store dependency.
+
+A body that doesn't match the declared type fails the Workflow Task.

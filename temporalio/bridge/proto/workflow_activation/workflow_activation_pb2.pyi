@@ -1754,9 +1754,8 @@ global___StreamAppended = StreamAppended
 
 @typing.final
 class ResolveStreamRead(google.protobuf.message.Message):
-    """The result of a `ReadStream`. Each read gets exactly one, unless Core drops the read (see
-    `ReadStream`). The activation rules of `ResolveStreamAppend` apply to it too, with the
-    `core_stream_read` marker in place of the `core_stream_append` one.
+    """Each `ReadStream` gets one result unless Core drops it (see `ReadStream`).
+    Results use the ordering guarantees of `WorkflowActivation`.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
