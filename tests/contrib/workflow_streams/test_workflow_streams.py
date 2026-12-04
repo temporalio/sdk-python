@@ -1229,6 +1229,51 @@ async def test_context_manager_flushes_on_exit(client: Client) -> None:
 
 
 @pytest.mark.asyncio
+async def test_context_manager_exit_propagates_outer_cancellation(
+    client: Client,
+) -> None:
+    async with new_worker(client, BasicWorkflowStreamWorkflow) as worker:
+        handle = await client.start_workflow(
+            BasicWorkflowStreamWorkflow.run,
+            id=f"workflow-stream-exit-cancel-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        stream = WorkflowStreamClient(handle, batch_interval=timedelta(seconds=60))
+        real_signal = handle.signal
+        signal_started = asyncio.Event()
+        flusher_cancelled = asyncio.Event()
+
+        async def block_first_signal(*args: Any, **kwargs: Any) -> None:
+            if signal_started.is_set():
+                await real_signal(*args, **kwargs)
+                return
+
+            signal_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                flusher_cancelled.set()
+                await asyncio.Event().wait()
+
+        async def publish_and_exit() -> None:
+            async with stream:
+                stream.topic("events", type=bytes).publish(b"item", force_flush=True)
+                await signal_started.wait()
+
+        with patch.object(handle, "signal", side_effect=block_first_signal):
+            task = asyncio.create_task(publish_and_exit())
+            await asyncio.wait_for(flusher_cancelled.wait(), timeout=5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=5)
+
+        assert task.cancelled()
+
+        await handle.signal(BasicWorkflowStreamWorkflow.close)
+
+
+@pytest.mark.asyncio
 async def test_explicit_flush_barrier(client: Client) -> None:
     """``await client.flush()`` is a synchronization point.
 
