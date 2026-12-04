@@ -945,7 +945,9 @@ class PendingActivityInfo(google.protobuf.message.Message):
     @property
     def last_heartbeat_time(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
     @property
-    def last_started_time(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
+    def last_started_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
+        """Time the current attempt started, or the final attempt if the activity has closed; unset while waiting for a retry."""
+
     @property
     def scheduled_time(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
     @property

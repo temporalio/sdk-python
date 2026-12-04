@@ -515,6 +515,7 @@ class EchoOnCompleteHandler:
         _ctx: nexusrpc.handler.StartOperationContext,
         input: notifications.OnCompleteRequest[EchoOutput, CallbackContext],
     ) -> notifications.OnCompleteResponse:
+        assert input.source_context is not None
         self.requests[input.source_context.label] = input
         return notifications.OnCompleteResponse()
 
@@ -532,6 +533,7 @@ class RawOnCompleteHandler:
         _ctx: nexusrpc.handler.StartOperationContext,
         input: notifications.OnCompleteRequest[RawValue, CallbackContext],
     ) -> notifications.OnCompleteResponse:
+        assert input.source_context is not None
         self.requests[input.source_context.label] = input
         return notifications.OnCompleteResponse()
 
@@ -561,6 +563,7 @@ class ActivityOnCompleteHandler:
         input: notifications.OnCompleteRequest[EchoOutput, CallbackContext],
     ) -> nexus.TemporalOperationResult[notifications.OnCompleteResponse]:
         assert isinstance(input.result, OnCompleteRequestResultSuccess)
+        assert input.source_context is not None
         return await client.start_activity(
             self.record_completion,
             RecordCompletionInput(
@@ -593,6 +596,7 @@ class WorkflowOnCompleteHandler:
         input: notifications.OnCompleteRequest[EchoOutput, CallbackContext],
     ) -> nexus.TemporalOperationResult[notifications.OnCompleteResponse]:
         assert isinstance(input.result, OnCompleteRequestResultSuccess)
+        assert input.source_context is not None
         result = await client.start_workflow(
             RecordCompletionWorkflow.run,
             RecordCompletionInput(

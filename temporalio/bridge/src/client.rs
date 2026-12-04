@@ -412,6 +412,10 @@ fn crypto_provider() -> Arc<CryptoProvider> {
         }
         #[cfg(not(feature = "fips"))]
         {
+            // rustls 0.23.48 deprecates the ring provider for lacking
+            // post-quantum key exchange. Default builds still use ring to match
+            // the tls-ring feature.
+            #[allow(deprecated)]
             Arc::new(rustls::crypto::ring::default_provider())
         }
     })
