@@ -1226,6 +1226,7 @@ def _with_payload_cache_metrics(
         return data_converter._without_payload_cache()
     return data_converter._with_payload_cache(
         payload_cache,
+        namespace,
         runtime.metric_meter,
         runtime._metric_prefix,
         {"namespace": namespace, "task_queue": task_queue},

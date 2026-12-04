@@ -3076,6 +3076,7 @@ def _with_client_payload_cache(
     runtime = service_client.config.runtime or temporalio.runtime.Runtime.default()
     return data_converter._with_payload_cache(
         payload_cache,
+        namespace,
         runtime.metric_meter,
         runtime._metric_prefix,
         {"namespace": namespace},

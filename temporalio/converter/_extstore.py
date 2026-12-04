@@ -112,9 +112,13 @@ def _union_seconds(spans: list[tuple[float, float]]) -> float:
     return total + (span_end - span_start)
 
 
-def _claim_cache_key(driver_name: str, claim_data: Mapping[str, str]) -> str:
-    """Payload cache key for a stored payload's driver name and claim."""
-    key = _CACHE_KEY_PREFIX + _length_prefixed(driver_name)
+def _claim_cache_key(
+    namespace: str, driver_name: str, claim_data: Mapping[str, str]
+) -> str:
+    """Payload cache key for a stored payload's namespace, driver name, and claim."""
+    key = (
+        _CACHE_KEY_PREFIX + _length_prefixed(namespace) + _length_prefixed(driver_name)
+    )
     for claim_key in sorted(claim_data):
         key += _length_prefixed(claim_key) + _length_prefixed(claim_data[claim_key])
     return key
@@ -394,6 +398,14 @@ class ExternalStorage:
     for no cache.
     """
 
+    _payload_cache_namespace: str = dataclasses.field(
+        default="",
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    """Namespace bound with :attr:`_payload_cache`, included in every cache key."""
+
     _claim_converter: ClassVar[JSONProtoPayloadConverter] = JSONProtoPayloadConverter()
     _legacy_claim_converter: ClassVar[JSONPlainPayloadConverter] = (
         JSONPlainPayloadConverter(encoding=_REFERENCE_ENCODING.decode())
@@ -462,6 +474,9 @@ class ExternalStorage:
         object.__setattr__(result, "_store_context", self._store_context)
         object.__setattr__(result, "_select_context", self._select_context)
         object.__setattr__(result, "_payload_cache", self._payload_cache)
+        object.__setattr__(
+            result, "_payload_cache_namespace", self._payload_cache_namespace
+        )
         return result
 
     def _with_store_context(self, ctx: StorageDriverStoreContext) -> ExternalStorage:
@@ -478,18 +493,21 @@ class ExternalStorage:
     def _with_payload_cache(
         self,
         cache: PayloadCache,
+        namespace: str,
         metric_meter: temporalio.common.MetricMeter,
         metric_prefix: str,
         attributes: temporalio.common.MetricAttributes,
     ) -> ExternalStorage:
-        """Return an instance that uses ``cache``, recording cache metrics with
-        ``metric_meter`` and ``metric_prefix``, tagged with ``attributes``.
-        Returns this instance if it already uses ``cache`` with the same metrics.
+        """Return an instance that uses ``cache`` with keys for ``namespace``,
+        recording cache metrics with ``metric_meter`` and ``metric_prefix``, tagged
+        with ``attributes``. Returns this instance if it already uses ``cache`` with
+        the same namespace and metrics.
         """
         bound = self._payload_cache
         if (
             bound is not None
             and bound._cache is cache
+            and self._payload_cache_namespace == namespace
             and bound._metric_meter is metric_meter
             and bound._metric_prefix == metric_prefix
             and bound._attributes == attributes
@@ -501,6 +519,7 @@ class ExternalStorage:
             "_payload_cache",
             _MetricsPayloadCache(cache, metric_meter, metric_prefix, attributes),
         )
+        object.__setattr__(result, "_payload_cache_namespace", namespace)
         return result
 
     def _without_payload_cache(self) -> ExternalStorage:
@@ -519,7 +538,7 @@ class ExternalStorage:
             return None
         try:
             return await self._payload_cache.get(
-                _claim_cache_key(driver_name, claim_data)
+                _claim_cache_key(self._payload_cache_namespace, driver_name, claim_data)
             )
         except Exception:
             return None
@@ -534,7 +553,10 @@ class ExternalStorage:
         cached_payload.CopyFrom(payload)
         try:
             await self._payload_cache.set(
-                _claim_cache_key(driver_name, claim_data), cached_payload
+                _claim_cache_key(
+                    self._payload_cache_namespace, driver_name, claim_data
+                ),
+                cached_payload,
             )
         except Exception:
             pass

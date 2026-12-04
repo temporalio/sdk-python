@@ -227,18 +227,20 @@ class DataConverter(WithSerializationContext):
     def _with_payload_cache(
         self,
         cache: PayloadCache,
+        namespace: str,
         metric_meter: temporalio.common.MetricMeter,
         metric_prefix: str,
         attributes: temporalio.common.MetricAttributes,
     ) -> DataConverter:
-        """Return an instance whose :attr:`external_storage` uses ``cache``,
-        recording cache metrics with ``metric_meter`` and ``metric_prefix``, tagged
-        with ``attributes``. Returns this instance if nothing changes.
+        """Return an instance whose :attr:`external_storage` uses ``cache`` with
+        keys for ``namespace``, recording cache metrics with ``metric_meter`` and
+        ``metric_prefix``, tagged with ``attributes``. Returns this instance if
+        nothing changes.
         """
         if self.external_storage is None:
             return self
         external_storage = self.external_storage._with_payload_cache(
-            cache, metric_meter, metric_prefix, attributes
+            cache, namespace, metric_meter, metric_prefix, attributes
         )
         if external_storage is self.external_storage:
             return self
