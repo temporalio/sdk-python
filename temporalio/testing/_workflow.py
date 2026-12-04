@@ -25,6 +25,7 @@ import temporalio.converter
 import temporalio.exceptions
 import temporalio.runtime
 import temporalio.service
+import temporalio.streams
 import temporalio.worker
 from temporalio.testing._timeskipping import (
     SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
@@ -104,7 +105,7 @@ class WorkflowEnvironment:
         dev_server_download_ttl: timedelta | None = None,
         dev_server_startup_timeout: timedelta | None = None,
         ui_port: int | None = None,
-        stream_config: temporalio.client.StreamConfig | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> WorkflowEnvironment:
         """Start a full Temporal server locally, downloading if necessary.
 
@@ -222,7 +223,7 @@ class WorkflowEnvironment:
         test_server_extra_args: Sequence[str] = [],
         test_server_download_ttl: timedelta | None = None,
         test_server_startup_timeout: timedelta | None = None,
-        stream_config: temporalio.client.StreamConfig | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> WorkflowEnvironment:
         """Start a V1 time skipping workflow environment.
 
@@ -749,7 +750,7 @@ class _HasAServer(WorkflowEnvironment):
         dev_server_download_ttl: timedelta | None = None,
         dev_server_startup_timeout: timedelta | None = None,
         ui_port: int | None = None,
-        stream_config: temporalio.client.StreamConfig | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> tuple[
         temporalio.bridge.testing.EphemeralServer,
         temporalio.client.Client,
@@ -888,7 +889,7 @@ class _V1WorkflowEnvironment(_HasAServer):
         test_server_extra_args: Sequence[str],
         test_server_download_ttl: timedelta | None,
         test_server_startup_timeout: timedelta | None,
-        stream_config: temporalio.client.StreamConfig | None,
+        stream_config: temporalio.streams.StreamConfig | None,
     ) -> _V1WorkflowEnvironment:
         runtime = runtime or temporalio.runtime.Runtime.default()
         download_ttl_ms = None

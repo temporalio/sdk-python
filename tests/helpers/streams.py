@@ -9,37 +9,21 @@ from typing import Any, TypeVar
 
 from google.protobuf.message import Message
 
-from temporalio.api.common.v1 import Payload
-from temporalio.api.streamservice.v1 import (
-    AppendRecordsRequest,
-    AppendRecordsResponse,
-    CreateStreamRequest,
-    CreateStreamResponse,
-    DescribeStreamRequest,
-    DescribeStreamResponse,
-    ReadRecordsRequest,
-    ReadRecordsResponse,
-)
-from temporalio.client import (
-    Client,
-    StreamConfig,
-    StreamSelectContext,
-    StreamStore,
-)
-from temporalio.converter import (
-    DataConverter,
-    PayloadCodec,
-    SerializationContext,
-    WithSerializationContext,
-)
-from temporalio.testing import MemoryStreamStore
+import temporalio.api.common.v1
+import temporalio.api.streamservice.v1
+import temporalio.client
+import temporalio.converter
+import temporalio.streams
+import temporalio.testing
 
 _T = TypeVar("_T")
 
-CodecCall = tuple[str, SerializationContext | None, int]
+CodecCall = tuple[str, temporalio.converter.SerializationContext | None, int]
 
 
-class ContextCodec(PayloadCodec, WithSerializationContext):
+class ContextCodec(
+    temporalio.converter.PayloadCodec, temporalio.converter.WithSerializationContext
+):
     """Wraps each payload with the kind of its serialization context as a key, and
     refuses to unwrap a payload with another key. ``calls`` logs the context and the
     payload count of each call.
@@ -48,35 +32,46 @@ class ContextCodec(PayloadCodec, WithSerializationContext):
     def __init__(
         self,
         calls: list[CodecCall] | None = None,
-        context: SerializationContext | None = None,
+        context: temporalio.converter.SerializationContext | None = None,
     ) -> None:
         self.calls: list[CodecCall] = [] if calls is None else calls
         self._context = context
 
-    def with_context(self, context: SerializationContext) -> "ContextCodec":
+    def with_context(
+        self, context: temporalio.converter.SerializationContext
+    ) -> "ContextCodec":
         return ContextCodec(self.calls, context)
 
-    async def encode(self, payloads: Sequence[Payload]) -> list[Payload]:
+    async def encode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
         self.calls.append(("encode", self._context, len(payloads)))
         return [wrapped(payload, self._context) for payload in payloads]
 
-    async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+    async def decode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
         self.calls.append(("decode", self._context, len(payloads)))
-        decoded: list[Payload] = []
+        decoded: list[temporalio.api.common.v1.Payload] = []
         for payload in payloads:
             if payload.metadata.get("encoding") == b"test/wrapped":
-                key = wrapped(Payload(), self._context).metadata["context"]
+                key = wrapped(
+                    temporalio.api.common.v1.Payload(), self._context
+                ).metadata["context"]
                 assert payload.metadata["context"] == key, (
                     f"{payload} isn't for {key!r}"
                 )
-                payload = Payload.FromString(payload.data)
+                payload = temporalio.api.common.v1.Payload.FromString(payload.data)
             decoded.append(payload)
         return decoded
 
 
-def wrapped(payload: Payload, context: SerializationContext | None = None) -> Payload:
+def wrapped(
+    payload: temporalio.api.common.v1.Payload,
+    context: temporalio.converter.SerializationContext | None = None,
+) -> temporalio.api.common.v1.Payload:
     """Return ``payload`` as a :py:class:`ContextCodec` with ``context`` encodes it."""
-    return Payload(
+    return temporalio.api.common.v1.Payload(
         metadata={
             "encoding": b"test/wrapped",
             "context": type(context).__name__.encode(),
@@ -139,13 +134,13 @@ class Hold:
         return await call()
 
 
-class FaultStore(StreamStore):
+class FaultStore(temporalio.streams.StreamStore):
     """Stream Store around a :py:class:`MemoryStreamStore`, which logs each request
     and runs the next fault of its method, if one is queued.
     """
 
     def __init__(self, name: str = "memory", **options: Any) -> None:
-        self.memory = MemoryStreamStore(name=name, **options)
+        self.memory = temporalio.testing.MemoryStreamStore(name=name, **options)
         self.calls: list[tuple[Any, str | None]] = []
         """Each request, with its request id, which is ``None`` for a read and a
         describe."""
@@ -162,21 +157,29 @@ class FaultStore(StreamStore):
         return self.memory.name()
 
     async def create_stream(
-        self, request: CreateStreamRequest, *, request_id: str
-    ) -> CreateStreamResponse:
+        self,
+        request: temporalio.api.streamservice.v1.CreateStreamRequest,
+        *,
+        request_id: str,
+    ) -> temporalio.api.streamservice.v1.CreateStreamResponse:
         return await self._call("create_stream", request, request_id)
 
     async def append_records(
-        self, request: AppendRecordsRequest, *, request_id: str
-    ) -> AppendRecordsResponse:
+        self,
+        request: temporalio.api.streamservice.v1.AppendRecordsRequest,
+        *,
+        request_id: str,
+    ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         return await self._call("append_records", request, request_id)
 
-    async def read_records(self, request: ReadRecordsRequest) -> ReadRecordsResponse:
+    async def read_records(
+        self, request: temporalio.api.streamservice.v1.ReadRecordsRequest
+    ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
         return await self._call("read_records", request)
 
     async def describe_stream(
-        self, request: DescribeStreamRequest
-    ) -> DescribeStreamResponse:
+        self, request: temporalio.api.streamservice.v1.DescribeStreamRequest
+    ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
         return await self._call("describe_stream", request)
 
     async def _call(
@@ -195,22 +198,25 @@ class FaultStore(StreamStore):
 
 
 def stream_client(
-    client: Client,
-    *stores: StreamStore,
-    store_selector: Callable[[StreamSelectContext], StreamStore] | None = None,
-    data_converter: DataConverter | None = None,
+    client: temporalio.client.Client,
+    *stores: temporalio.streams.StreamStore,
+    store_selector: Callable[
+        [temporalio.streams.StreamSelectContext], temporalio.streams.StreamStore
+    ]
+    | None = None,
+    data_converter: temporalio.converter.DataConverter | None = None,
     **limits: int,
-) -> Client:
+) -> temporalio.client.Client:
     """Return a client on the connection of ``client`` with the given Stream Stores
     and limits.
     """
     config = client.config()
-    config["stream_config"] = StreamConfig(
+    config["stream_config"] = temporalio.streams.StreamConfig(
         stores, store_selector=store_selector, **limits
     )
     if data_converter:
         config["data_converter"] = data_converter
-    return Client(**config)
+    return temporalio.client.Client(**config)
 
 
 class _JumpingSelector(selectors.DefaultSelector):
