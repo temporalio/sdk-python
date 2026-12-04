@@ -784,7 +784,7 @@ class Callback(google.protobuf.message.Message):
 
             There are restrictions on the maxium payload size a single callback can carry, as well as the
             total sum of all source context payloads attached to an execution. See dynamic configuration:
-            "callback.nexusHandler.sourceContext.maxSize", "callback.nexusHandler.sourceContext.aggregateMaxSize".
+            "callback.nexusHandler.sourceContext.maxSize", "callback.totalMaxSizePerExecution".
             """
 
         def __init__(
@@ -1573,10 +1573,18 @@ class FastForwardConfig(google.protobuf.message.Message):
 
     ID_FIELD_NUMBER: builtins.int
     DURATION_FIELD_NUMBER: builtins.int
+    ENABLE_FAST_FORWARD_PROPAGATION_FIELD_NUMBER: builtins.int
     id: builtins.str
     """A client-supplied ID, required field, set alongside `duration`. It is used to poll for
     fast-forward completion via PollWorkflowExecutionTimeSkipping.
     The server performs no idempotency check on this ID; the client is responsible for managing it.
+    """
+    enable_fast_forward_propagation: builtins.bool
+    """By default, a fast-forward is confined to the current execution (including its chain of runs) and is not
+    propagated to other transitively related executions (e.g. child workflows, or workflows started by a schedule).
+    Set this to true to make the fast-forward target time apply to those related executions as well.
+    Note that different executions may complete the fast-forward at different physical times, so poll the
+    specific execution you are waiting on.
     """
     @property
     def duration(self) -> google.protobuf.duration_pb2.Duration:
@@ -1596,12 +1604,21 @@ class FastForwardConfig(google.protobuf.message.Message):
         *,
         id: builtins.str = ...,
         duration: google.protobuf.duration_pb2.Duration | None = ...,
+        enable_fast_forward_propagation: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self, field_name: typing.Literal["duration", b"duration"]
     ) -> builtins.bool: ...
     def ClearField(
-        self, field_name: typing.Literal["duration", b"duration", "id", b"id"]
+        self,
+        field_name: typing.Literal[
+            "duration",
+            b"duration",
+            "enable_fast_forward_propagation",
+            b"enable_fast_forward_propagation",
+            "id",
+            b"id",
+        ],
     ) -> None: ...
 
 global___FastForwardConfig = FastForwardConfig

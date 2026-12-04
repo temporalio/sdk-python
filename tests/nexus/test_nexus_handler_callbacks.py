@@ -25,7 +25,7 @@ from temporalio.client import (
     NexusOperationFailureError,
     WorkflowUpdateStage,
 )
-from temporalio.common import RawValue
+from temporalio.common import NexusOperationIDConflictPolicy, RawValue
 from temporalio.converter import PayloadCodec
 from temporalio.exceptions import ApplicationError, CancelledError, TerminatedError
 from temporalio.nexus import WorkflowRunOperationContext, workflow_run_operation
@@ -515,6 +515,7 @@ class EchoOnCompleteHandler:
         _ctx: nexusrpc.handler.StartOperationContext,
         input: notifications.OnCompleteRequest[EchoOutput, CallbackContext],
     ) -> notifications.OnCompleteResponse:
+        assert input.source_context is not None
         self.requests[input.source_context.label] = input
         return notifications.OnCompleteResponse()
 
@@ -532,6 +533,7 @@ class RawOnCompleteHandler:
         _ctx: nexusrpc.handler.StartOperationContext,
         input: notifications.OnCompleteRequest[RawValue, CallbackContext],
     ) -> notifications.OnCompleteResponse:
+        assert input.source_context is not None
         self.requests[input.source_context.label] = input
         return notifications.OnCompleteResponse()
 
@@ -561,6 +563,7 @@ class ActivityOnCompleteHandler:
         input: notifications.OnCompleteRequest[EchoOutput, CallbackContext],
     ) -> nexus.TemporalOperationResult[notifications.OnCompleteResponse]:
         assert isinstance(input.result, OnCompleteRequestResultSuccess)
+        assert input.source_context is not None
         return await client.start_activity(
             self.record_completion,
             RecordCompletionInput(
@@ -593,6 +596,7 @@ class WorkflowOnCompleteHandler:
         input: notifications.OnCompleteRequest[EchoOutput, CallbackContext],
     ) -> nexus.TemporalOperationResult[notifications.OnCompleteResponse]:
         assert isinstance(input.result, OnCompleteRequestResultSuccess)
+        assert input.source_context is not None
         result = await client.start_workflow(
             RecordCompletionWorkflow.run,
             RecordCompletionInput(
@@ -790,6 +794,59 @@ async def test_completion_callback_delivers_cancellation_and_termination(
         else:
             assert isinstance(request.result.value, TerminatedError)
             assert request.result.value.message == "callback test termination"
+
+
+@pytest.mark.requires_local_server
+async def test_use_existing_attaches_completion_callbacks(
+    client: Client, env: WorkflowEnvironment
+):
+    """A USE_EXISTING start attaches its callbacks to the already-running operation."""
+    if env.supports_time_skipping:
+        pytest.skip(
+            "Standalone Nexus Operation tests don't work with time-skipping server"
+        )
+    operation_handler = StandaloneTestServiceHandler()
+    completion_handler = EchoOnCompleteHandler()
+    blocking_input = f"use-existing-{uuid.uuid4()}"
+    operation_id = str(uuid.uuid4())
+    async with _callback_workers(
+        client, env, completion_handler, operation_handler
+    ) as (endpoint_name, completion_task_queue):
+        nexus_client = client.create_nexus_client(
+            service=StandaloneTestService, endpoint=endpoint_name
+        )
+        handles = [
+            await nexus_client.start_operation(
+                StandaloneTestService.blocking_async,
+                EchoInput(value=blocking_input),
+                id=operation_id,
+                id_conflict_policy=NexusOperationIDConflictPolicy.USE_EXISTING,
+                schedule_to_close_timeout=timedelta(seconds=30),
+                completion_callbacks=[
+                    nexus.create_completion_callback(
+                        operation=EchoOnCompleteHandler.on_complete,
+                        task_queue=completion_task_queue,
+                        source_context=CallbackContext(label=label),
+                    )
+                ],
+            )
+            for label in ("first", "second")
+        ]
+        assert handles[0].run_id == handles[1].run_id
+
+        await asyncio.wait_for(operation_handler.started_blocking.wait(), timeout=10)
+        await client.get_workflow_handle(
+            f"blocking_async-{blocking_input}"
+        ).start_update(
+            BlockingHandlerWorkflow.unblock,
+            wait_for_stage=WorkflowUpdateStage.COMPLETED,
+        )
+        assert await handles[1].result() == EchoOutput(value=blocking_input)
+
+        async def received_callbacks() -> None:
+            assert set(completion_handler.requests) == {"first", "second"}
+
+        await assert_eventually(received_callbacks)
 
 
 @pytest.mark.requires_local_server
