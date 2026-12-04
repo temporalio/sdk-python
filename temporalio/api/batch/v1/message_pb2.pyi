@@ -142,6 +142,32 @@ class BatchOperationTerminateActivities(google.protobuf.message.Message):
 global___BatchOperationTerminateActivities = BatchOperationTerminateActivities
 
 @typing.final
+class BatchOperationTerminateNexusOperations(google.protobuf.message.Message):
+    """BatchOperationTerminateNexusOperations sends terminate requests to a batch of Nexus operations.
+    Keep the parameter in sync with temporalio.api.workflowservice.v1.TerminateNexusOperationExecutionRequest.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    IDENTITY_FIELD_NUMBER: builtins.int
+    REASON_FIELD_NUMBER: builtins.int
+    identity: builtins.str
+    """The identity of the worker/client."""
+    reason: builtins.str
+    """Reason for requesting the termination, recorded in the operation's result failure outcome."""
+    def __init__(
+        self,
+        *,
+        identity: builtins.str = ...,
+        reason: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["identity", b"identity", "reason", b"reason"]
+    ) -> None: ...
+
+global___BatchOperationTerminateNexusOperations = BatchOperationTerminateNexusOperations
+
+@typing.final
 class BatchOperationSignal(google.protobuf.message.Message):
     """BatchOperationSignal sends signals to batch workflows.
     Keep the parameter in sync with temporalio.api.workflowservice.v1.SignalWorkflowExecutionRequest.
@@ -246,6 +272,32 @@ class BatchOperationCancelActivities(google.protobuf.message.Message):
 global___BatchOperationCancelActivities = BatchOperationCancelActivities
 
 @typing.final
+class BatchOperationCancelNexusOperations(google.protobuf.message.Message):
+    """BatchOperationCancelNexusOperations sends cancel requests to a batch of Nexus operations.
+    Keep the parameter in sync with temporalio.api.workflowservice.v1.RequestCancelNexusOperationExecutionRequest.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    IDENTITY_FIELD_NUMBER: builtins.int
+    REASON_FIELD_NUMBER: builtins.int
+    identity: builtins.str
+    """The identity of the worker/client."""
+    reason: builtins.str
+    """Reason for requesting the cancellation, recorded and available via the DescribeNexusOperationExecution API."""
+    def __init__(
+        self,
+        *,
+        identity: builtins.str = ...,
+        reason: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["identity", b"identity", "reason", b"reason"]
+    ) -> None: ...
+
+global___BatchOperationCancelNexusOperations = BatchOperationCancelNexusOperations
+
+@typing.final
 class BatchOperationDeletion(google.protobuf.message.Message):
     """BatchOperationDeletion sends deletion requests to batch workflows.
     Keep the parameter in sync with temporalio.api.workflowservice.v1.DeleteWorkflowExecutionRequest.
@@ -280,6 +332,20 @@ class BatchOperationDeleteActivities(google.protobuf.message.Message):
     ) -> None: ...
 
 global___BatchOperationDeleteActivities = BatchOperationDeleteActivities
+
+@typing.final
+class BatchOperationDeleteNexusOperations(google.protobuf.message.Message):
+    """BatchOperationDeleteNexusOperations sends deletion requests to a batch of Nexus operations.
+    Keep the parameter in sync with temporalio.api.workflowservice.v1.DeleteNexusOperationExecutionRequest.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    def __init__(
+        self,
+    ) -> None: ...
+
+global___BatchOperationDeleteNexusOperations = BatchOperationDeleteNexusOperations
 
 @typing.final
 class BatchOperationReset(google.protobuf.message.Message):

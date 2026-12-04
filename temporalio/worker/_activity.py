@@ -700,13 +700,27 @@ class _ActivityWorker:
             if not started_by_workflow
             else None,
             nexus_serialization_context=nexus_context,
+            _workflow_task=temporalio.activity.WorkflowTaskAttempt(
+                started_event_id=start.workflow_task.started_event_id,
+                attempt=start.workflow_task.attempt,
+                started_time=_proto_to_datetime(start.workflow_task.started_time)
+                if start.workflow_task.HasField("started_time")
+                else None,
+            )
+            if start.HasField("workflow_task")
+            else None,
         )
 
-        if self._encode_headers:
-            for payload in start.header_fields.values():
-                payload.CopyFrom(
-                    await data_converter._transform_inbound_payload(payload)
-                )
+        for payload in start.header_fields.values():
+            [reference] = await data_converter._decode_reference_payload_sequence(
+                [payload]
+            )
+            [retrieved] = await data_converter._external_retrieve_payload_sequence(
+                [reference]
+            )
+            if self._encode_headers:
+                [retrieved] = await data_converter._decode_payload_sequence([retrieved])
+            payload.CopyFrom(retrieved)
 
         running_activity.info = info
         input = ExecuteActivityInput(

@@ -117,7 +117,7 @@ from temporalio.runtime import (
     TelemetryConfig,
 )
 from temporalio.service import RPCError, RPCStatusCode, __version__
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import FastForwardInterruptedError, WorkflowEnvironment
 from temporalio.worker import (
     ExecuteWorkflowInput,
     HandleSignalInput,
@@ -4961,7 +4961,10 @@ async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v2(
         # If the ordering had been reversed (timer-fire delivered in its own
         # task before the signal), the workflow would reach `assert False`
         # and `handle.result()` would raise.
-        await env.fast_forward(handle, timedelta(hours=2))
+        #
+        # The workflow ends before the fast forward is done.
+        with pytest.raises(FastForwardInterruptedError):
+            await env.fast_forward(handle, timedelta(hours=2))
         await handle.result()
 
 

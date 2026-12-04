@@ -13,7 +13,12 @@ from temporalio.api.enums.v1 import event_type_pb2 as _event_type
 from temporalio.client import WithStartWorkflowOperation
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
-from temporalio.testing import TimeSkipper, TimeSkippingConfig, WorkflowEnvironment
+from temporalio.testing import (
+    FastForwardInterruptedError,
+    TimeSkipper,
+    TimeSkippingConfig,
+    WorkflowEnvironment,
+)
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import (
     assert_duration_same,
@@ -321,10 +326,10 @@ async def test_timeskipper_wrapping_local_env_client() -> None:
         await assert_time_was_skipped(handle)
 
 
-async def test_fast_forward_returns_false_when_workflow_terminates_first(
+async def test_fast_forward_raises_when_workflow_terminates_first(
     ts_env: WorkflowEnvironment,
 ) -> None:
-    """Workflow's own 1h timer fires before FF's 2h target → FF returns False."""
+    """Workflow's own 1h timer fires before FF's 2h target → interrupted."""
 
     async with new_worker(ts_env.client, SleepWorkflow) as worker:
         with ts_env.with_time_skipping_disabled():
@@ -334,7 +339,10 @@ async def test_fast_forward_returns_false_when_workflow_terminates_first(
                 id=f"wf-{uuid.uuid4()}",
                 task_queue=worker.task_queue,
             )
-        assert (await ts_env.fast_forward(handle, timedelta(hours=2))) is False
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await ts_env.fast_forward(handle, timedelta(hours=2))
+        assert "was interrupted" in str(err.value)
+        assert handle.id in str(err.value)
 
 
 async def test_fast_forward_accepts_float_duration(
@@ -736,7 +744,9 @@ async def test_fast_forward_exceeds_execution_timeout(
                 task_queue=worker.task_queue,
                 execution_timeout=timedelta(minutes=30),
             )
-        assert (await ts_env.fast_forward(handle, timedelta(hours=1))) is False
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await ts_env.fast_forward(handle, timedelta(hours=1))
+        assert "was interrupted" in str(err.value)
 
         timed_out = await find_history_event(
             handle,
