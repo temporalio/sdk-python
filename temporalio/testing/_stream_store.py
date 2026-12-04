@@ -254,8 +254,7 @@ def _producer_key(producer: temporalio.api.stream.v1.Producer) -> bytes:
 
 
 def _attempt(producer: temporalio.api.stream.v1.Producer) -> _Attempt:
-    """Return a value that orders the attempts of one Producer, as SDK Core's
-    attempt key does.
+    """Return a value that orders the attempts of one Producer.
 
     Attempts compare by the Workflow Task first (started event id, attempt
     number, started time), then by the Activity attempt (scheduled time, attempt
