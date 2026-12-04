@@ -28,6 +28,7 @@ from tests.test_extstore import InMemoryTestDriver, RecordingPayloadCodec
 
 LARGE = "x" * 200
 OTHER_LARGE = "y" * 200
+NAMESPACE = "my-ns"
 
 
 def _payload(data: bytes) -> Payload:
@@ -35,7 +36,10 @@ def _payload(data: bytes) -> Payload:
 
 
 def _data_converter(
-    driver: InMemoryTestDriver, cache: PayloadCache | None, **kwargs: Any
+    driver: InMemoryTestDriver,
+    cache: PayloadCache | None,
+    namespace: str = NAMESPACE,
+    **kwargs: Any,
 ) -> DataConverter:
     converter = DataConverter(
         external_storage=ExternalStorage(drivers=[driver], payload_size_threshold=50),
@@ -43,7 +47,9 @@ def _data_converter(
     )
     if cache is None:
         return converter
-    return converter._with_payload_cache(cache, MetricMeter.noop, "temporal_", {})
+    return converter._with_payload_cache(
+        cache, namespace, MetricMeter.noop, "temporal_", {}
+    )
 
 
 class FailingPayloadCache(PayloadCache):
@@ -193,17 +199,20 @@ class TestInMemoryPayloadCache:
 
 
 class TestClaimCacheKey:
-    def test_matches_other_sdks(self):
+    def test_builds_length_prefixed_key(self):
         assert (
-            _claim_cache_key("aws-s3", {"key": "1", "bucket": "abc"})
-            == "v0/temporal/extstore/6:aws-s36:bucket3:abc3:key1:1"
+            _claim_cache_key("my-ns", "aws-s3", {"key": "1", "bucket": "abc"})
+            == "v0/temporal/extstore/5:my-ns6:aws-s36:bucket3:abc3:key1:1"
         )
-        assert _claim_cache_key("d", {"k": "é"}) == "v0/temporal/extstore/1:d1:k2:é"
+        assert (
+            _claim_cache_key("n", "d", {"k": "é"})
+            == "v0/temporal/extstore/1:n1:d1:k2:é"
+        )
 
     def test_orders_non_ascii_keys_by_utf8_bytes(self):
         assert (
-            _claim_cache_key("d", {"\U0001d11e": "b", "！": "a"})
-            == "v0/temporal/extstore/1:d3:！1:a4:\U0001d11e1:b"
+            _claim_cache_key("n", "d", {"\U0001d11e": "b", "！": "a"})
+            == "v0/temporal/extstore/1:n1:d3:！1:a4:\U0001d11e1:b"
         )
 
 
@@ -217,6 +226,16 @@ class TestExternalStorageWithCache:
 
         assert driver._store_calls == 1
         assert driver._retrieve_calls == 0
+
+    async def test_payload_cached_for_one_namespace_is_a_miss_for_another(self):
+        driver = InMemoryTestDriver()
+        cache = InMemoryPayloadCache()
+        encoded = await _data_converter(driver, cache, namespace="ns-a").encode([LARGE])
+        converter = _data_converter(driver, cache, namespace="ns-b")
+
+        assert await converter.decode(encoded, [str]) == [LARGE]
+
+        assert driver._retrieve_calls == 1
 
     async def test_miss_downloads_and_fills_cache(self):
         driver = InMemoryTestDriver()
@@ -263,7 +282,9 @@ class TestExternalStorageWithCache:
         await converter.encode([LARGE])
 
         [(key, stored)] = driver._storage.items()
-        cached = await cache.get(_claim_cache_key(driver.name(), {"key": key}))
+        cached = await cache.get(
+            _claim_cache_key(NAMESPACE, driver.name(), {"key": key})
+        )
         assert cached is not None
         assert cached.metadata["encoding"] == b"binary/test-encoded"
         assert cached == Payload.FromString(stored)
@@ -281,7 +302,8 @@ class TestExternalStorageWithCache:
         [key] = driver._storage
         assert payloads.payloads[0] != original
         assert (
-            await cache.get(_claim_cache_key(driver.name(), {"key": key})) == original
+            await cache.get(_claim_cache_key(NAMESPACE, driver.name(), {"key": key}))
+            == original
         )
 
     async def test_lookups_run_concurrently(self):
@@ -301,7 +323,7 @@ class TestExternalStorageWithCache:
         inner = InMemoryPayloadCache()
         values = [LARGE, OTHER_LARGE]
         encoded = await _data_converter(driver, inner).encode(values)
-        failing_key = _claim_cache_key(driver.name(), {"key": "payload-0"})
+        failing_key = _claim_cache_key(NAMESPACE, driver.name(), {"key": "payload-0"})
         converter = _data_converter(
             driver, OneKeyFailingPayloadCache(inner, failing_key)
         )
@@ -331,7 +353,10 @@ class TestExternalStorageWithCache:
 
         [key] = driver._storage
         assert payloads.payloads[0] != expected
-        assert cache.entries[_claim_cache_key(driver.name(), {"key": key})] == expected
+        assert (
+            cache.entries[_claim_cache_key(NAMESPACE, driver.name(), {"key": key})]
+            == expected
+        )
 
     async def test_failing_cache_never_fails_the_operation(self):
         driver = InMemoryTestDriver()
@@ -377,14 +402,19 @@ class TestExternalStorageWithCache:
         )._with_store_context(StorageDriverStoreContext(namespace="ns"))
 
         cache = InMemoryPayloadCache()
-        bound = converter._with_payload_cache(cache, MetricMeter.noop, "temporal_", {})
+        bound = converter._with_payload_cache(
+            cache, NAMESPACE, MetricMeter.noop, "temporal_", {}
+        )
 
         assert bound == converter
         assert bound.payload_converter is converter.payload_converter
         assert bound.external_storage
         assert bound.external_storage._store_context.namespace == "ns"
         assert (
-            bound._with_payload_cache(cache, MetricMeter.noop, "temporal_", {}) is bound
+            bound._with_payload_cache(
+                cache, NAMESPACE, MetricMeter.noop, "temporal_", {}
+            )
+            is bound
         )
         assert bound._without_payload_cache() == converter
 
@@ -392,7 +422,7 @@ class TestExternalStorageWithCache:
         converter = DataConverter()
         assert (
             converter._with_payload_cache(
-                InMemoryPayloadCache(), MetricMeter.noop, "temporal_", {}
+                InMemoryPayloadCache(), NAMESPACE, MetricMeter.noop, "temporal_", {}
             )
             is converter
         )
