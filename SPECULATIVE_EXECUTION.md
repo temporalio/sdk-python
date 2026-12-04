@@ -18,6 +18,7 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
    git clone --branch klassenq/speculative-execution --recurse-submodules \
      https://github.com/temporalio/sdk-python.git
    cd sdk-python
+   rustup toolchain install 1.100 --profile minimal
    RUSTUP_TOOLCHAIN=1.100 uv sync --locked --no-dev --python 3.11
    ```
 
@@ -32,7 +33,7 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
    from temporalio.api.enums.v1 import EventType
    from temporalio.client import Client
    from temporalio.runtime import Runtime, TelemetryConfig
-   from temporalio.worker import Worker
+   from temporalio.worker import PollerBehaviorSimpleMaximum, Worker
 
 
    @activity.defn
@@ -66,6 +67,8 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
            task_queue=queue,
            workflows=[Greeting],
            activities=[greet],
+           max_cached_workflows=0,
+           workflow_task_poller_behavior=PollerBehaviorSimpleMaximum(maximum=1),
            use_workflow_task_lease=True,
            max_workflow_task_lease_duration=timedelta(seconds=10),
        ):
