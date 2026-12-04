@@ -21,6 +21,8 @@ import temporalio.converter
 import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.api.common.v1 import Payload
+from temporalio.api.enums.v1 import WorkflowTaskFailedCause
+from temporalio.api.history.v1 import WorkflowTaskFailedEventAttributes
 from temporalio.client import (
     Client,
     WorkflowFailureError,
@@ -44,9 +46,10 @@ from temporalio.converter import (
     WorkflowSerializationContext,
 )
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
 from temporalio.testing._workflow import WorkflowEnvironment
 from temporalio.worker import Replayer
-from tests.helpers import assert_task_fail_eventually, new_worker
+from tests.helpers import assert_eventually, new_worker
 from tests.test_extstore import InMemoryTestDriver, RecordingPayloadCodec
 
 
@@ -188,6 +191,31 @@ class BadTestDriver(InMemoryTestDriver):
         return await super().retrieve(context, claims)
 
 
+def _metric_buffer_runtime() -> tuple[MetricBuffer, Runtime]:
+    buffer = MetricBuffer(10000)
+    return buffer, Runtime(telemetry=TelemetryConfig(metrics=buffer))
+
+
+def _failure_reasons(buffer: MetricBuffer, metric_name: str) -> list[str]:
+    return [
+        str(update.attributes.get("failure_reason"))
+        for update in buffer.retrieve_updates()
+        if update.metric.name == metric_name
+    ]
+
+
+async def _first_workflow_task_failure(
+    handle: WorkflowHandle,
+) -> WorkflowTaskFailedEventAttributes:
+    async def check() -> WorkflowTaskFailedEventAttributes:
+        async for event in handle.fetch_history_events():
+            if event.HasField("workflow_task_failed_event_attributes"):
+                return event.workflow_task_failed_event_attributes
+        assert False, "Task failure not present"
+
+    return await assert_eventually(check)
+
+
 async def test_extstore_activity_input_no_retrieve(
     env: WorkflowEnvironment,
 ):
@@ -195,8 +223,10 @@ async def test_extstore_activity_input_no_retrieve(
     activity input, the activity fails and the workflow terminates with a
     WorkflowFailureError wrapping an ActivityError."""
     driver = BadTestDriver(no_retrieve=True)
+    buffer, runtime = _metric_buffer_runtime()
 
     client = await env.connect_client(
+        runtime=runtime,
         data_converter=dataclasses.replace(
             temporalio.converter.default(),
             external_storage=ExternalStorage(
@@ -227,7 +257,16 @@ async def test_extstore_activity_input_no_retrieve(
 
         assert isinstance(err.value.cause, ActivityError)
         assert isinstance(err.value.cause.cause, ApplicationError)
-        assert err.value.cause.cause.message == "Failed decoding arguments"
+        assert err.value.cause.cause.type == "ExternalStorageError"
+        assert err.value.cause.cause.message == "External storage retrieve failed"
+        assert isinstance(err.value.cause.cause.cause, ApplicationError)
+        assert (
+            err.value.cause.cause.cause.message
+            == "Driver 'bad-driver' returned 0 payloads, expected 1"
+        )
+    assert _failure_reasons(buffer, "temporal_activity_execution_failed") == [
+        "ExternalStorageError"
+    ]
 
 
 async def test_extstore_activity_result_no_store(
@@ -237,8 +276,10 @@ async def test_extstore_activity_result_no_store(
     exceeds the size threshold, the activity fails to complete and the workflow
     terminates with a WorkflowFailureError wrapping an ActivityError."""
     driver = BadTestDriver(no_store=True)
+    buffer, runtime = _metric_buffer_runtime()
 
     client = await env.connect_client(
+        runtime=runtime,
         data_converter=dataclasses.replace(
             temporalio.converter.default(),
             external_storage=ExternalStorage(
@@ -269,11 +310,17 @@ async def test_extstore_activity_result_no_store(
 
         assert isinstance(err.value.cause, ActivityError)
         assert isinstance(err.value.cause.cause, ApplicationError)
+        assert err.value.cause.cause.type == "ExternalStorageError"
+        assert err.value.cause.cause.message == "External storage store failed"
+        assert isinstance(err.value.cause.cause.cause, ApplicationError)
         assert (
-            err.value.cause.cause.message
+            err.value.cause.cause.cause.message
             == "Driver 'bad-driver' returned 0 claims, expected 1"
         )
-        assert err.value.cause.cause.type == "ValueError"
+        assert err.value.cause.cause.cause.type == "ValueError"
+    assert _failure_reasons(buffer, "temporal_activity_execution_failed") == [
+        "ExternalStorageError"
+    ]
 
 
 async def test_extstore_worker_missing_driver(
@@ -295,7 +342,8 @@ async def test_extstore_worker_missing_driver(
         ),
     )
 
-    worker_client = await env.connect_client()
+    buffer, runtime = _metric_buffer_runtime()
+    worker_client = await env.connect_client(runtime=runtime)
 
     async with new_worker(
         worker_client, ExtStoreWorkflow, activities=[ext_store_activity]
@@ -312,14 +360,73 @@ async def test_extstore_worker_missing_driver(
             task_queue=worker.task_queue,
         )
 
-        await assert_task_fail_eventually(handle)
+        failure = await _first_workflow_task_failure(handle)
+        assert (
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+        )
+        assert failure.failure.application_failure_info.type == "ExternalStorageError"
+        assert failure.failure.message.startswith("[TMPRL1105]")
+        await handle.terminate()
+    assert "ExternalStorageError" in _failure_reasons(
+        buffer, "temporal_workflow_task_execution_failed"
+    )
 
 
-async def test_extstore_payload_not_found_fails_workflow(
+async def test_extstore_workflow_result_no_store(
     env: WorkflowEnvironment,
 ):
-    """When a non-retryable ApplicationError is raised while retrieving workflow input,
-    the workflow must fail terminally (not retry as a task failure).
+    """When the driver's store returns no claims for a workflow result, the
+    workflow task fails because of external storage."""
+    buffer, runtime = _metric_buffer_runtime()
+    client = await env.connect_client(
+        runtime=runtime,
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            external_storage=ExternalStorage(
+                drivers=[BadTestDriver(no_store=True)],
+                payload_size_threshold=1024,
+            ),
+        ),
+    )
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="workflow input",
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=2000,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        failure = await _first_workflow_task_failure(handle)
+        assert (
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+        )
+        assert failure.failure.application_failure_info.type == "ExternalStorageError"
+        assert failure.failure.message == "External storage store failed"
+        assert (
+            failure.failure.cause.message
+            == "Driver 'bad-driver' returned 0 claims, expected 1"
+        )
+        await handle.terminate()
+    assert "ExternalStorageError" in _failure_reasons(
+        buffer, "temporal_workflow_task_execution_failed"
+    )
+
+
+async def test_extstore_non_retryable_driver_error_fails_task(
+    env: WorkflowEnvironment,
+):
+    """A non-retryable ApplicationError raised while retrieving workflow input
+    fails the workflow task because of external storage, like any driver error.
     """
     client = await env.connect_client(
         data_converter=dataclasses.replace(
@@ -347,16 +454,20 @@ async def test_extstore_payload_not_found_fails_workflow(
             execution_timeout=timedelta(seconds=10),
         )
 
-        with pytest.raises(WorkflowFailureError) as exc_info:
-            await handle.result()
-
-        assert isinstance(exc_info.value.cause, ApplicationError)
+        failure = await _first_workflow_task_failure(handle)
         assert (
-            exc_info.value.cause.message
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+        )
+        assert failure.failure.message == "External storage retrieve failed"
+        assert (
+            failure.failure.cause.message
             == "Payload not found because the bucket does not exist."
         )
-        assert exc_info.value.cause.type == "BucketNotFoundError"
-        assert exc_info.value.cause.non_retryable is True
+        assert (
+            failure.failure.cause.application_failure_info.type == "BucketNotFoundError"
+        )
+        await handle.terminate()
 
 
 async def _run_extstore_workflow_and_fetch_history(
@@ -706,12 +817,9 @@ async def test_replay_extstore_history_fails_with_empty_driver(
             ),
         ),
     ).replay_workflow(history, raise_on_replay_failure=False)
-    # InMemoryTestDriver raises ApplicationError for absent keys.
-    # ApplicationError is re-raised without wrapping, so it propagates
-    # through decode_activation (before the workflow task runs).  The core SDK
-    # receives an activation failure, issues a FailWorkflow command, but the
-    # next history event is ActivityTaskScheduled — causing a NondeterminismError.
-    assert isinstance(result.replay_failure, workflow.NondeterminismError)
+    assert isinstance(result.replay_failure, RuntimeError)
+    assert not isinstance(result.replay_failure, workflow.NondeterminismError)
+    assert "External storage retrieve failed" in result.replay_failure.args[0]
 
 
 async def test_replay_extstore_activity_result_fails_without_extstore(

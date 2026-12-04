@@ -27,11 +27,13 @@ import google.protobuf.duration_pb2
 import google.protobuf.timestamp_pb2
 
 import temporalio.activity
+import temporalio.api.enums.v1
 import temporalio.bridge.runtime
 import temporalio.bridge.worker
 import temporalio.client
 import temporalio.common
 import temporalio.converter
+import temporalio.converter._extstore
 import temporalio.converter._serialization_context
 import temporalio.exceptions
 from temporalio.converter import (
@@ -523,6 +525,10 @@ class _ActivityWorker:
                     await caller_facing_data_converter.encode_failure(
                         err, completion.result.failed.failure
                     )
+                    if isinstance(
+                        err, temporalio.converter._extstore.ExternalStorageError
+                    ):
+                        completion.result.failed.cause = temporalio.api.enums.v1.ActivityTaskFailedCause.ACTIVITY_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
                     # For broken executors, we have to fail the entire worker
                     if isinstance(err, concurrent.futures.BrokenExecutor):
                         self._fail_worker_exception_queue.put_nowait(err)
@@ -638,6 +644,8 @@ class _ActivityWorker:
                 if not start.input
                 else await data_converter.decode(start.input, type_hints=arg_types)
             )
+        except temporalio.converter._extstore.ExternalStorageError:
+            raise
         except Exception as err:
             raise temporalio.exceptions.ApplicationError(
                 "Failed decoding arguments"

@@ -19,7 +19,9 @@ from temporalio.converter._extstore import (
     _REFERENCE_MARKER_KEY,
     _REFERENCE_MESSAGE_TYPE,
     ExternalStorage,
+    ExternalStorageError,
     StorageDriverStoreContext,
+    _external_storage_errors,
 )
 from temporalio.converter._failure_converter import (
     FailureConverter,
@@ -304,7 +306,7 @@ class DataConverter(WithSerializationContext):
             await self.external_storage._retrieve_payloads(payloads)
         else:
             if any(_is_reference_payload(p) for p in payloads.payloads):
-                raise RuntimeError(
+                raise ExternalStorageError(
                     "[TMPRL1105] Detected externally stored payload(s) but external storage is not configured."
                 )
         if self.payload_codec:
@@ -343,7 +345,10 @@ class DataConverter(WithSerializationContext):
         for i, payload in enumerate(encoded_payloads):
             if not _is_reference_payload(payload):
                 continue
-            [encoded_reference] = await self.payload_codec.encode([payload])
+            async with _external_storage_errors(
+                "External storage reference encode failed"
+            ):
+                [encoded_reference] = await self.payload_codec.encode([payload])
             if not encoded_reference.external_payloads:
                 encoded_reference.external_payloads.extend(payload.external_payloads)
             encoded_reference.metadata[_REFERENCE_MARKER_KEY] = b"true"
@@ -359,7 +364,7 @@ class DataConverter(WithSerializationContext):
             if not _has_reference_marker(payload):
                 continue
             if not self.external_storage:
-                raise RuntimeError(
+                raise ExternalStorageError(
                     "[TMPRL1105] Detected externally stored payload(s) but external storage is not configured."
                 )
             reference = payload
@@ -368,9 +373,12 @@ class DataConverter(WithSerializationContext):
                 encoded_reference.CopyFrom(payload)
                 del encoded_reference.metadata[_REFERENCE_MARKER_KEY]
                 del encoded_reference.external_payloads[:]
-                [reference] = await self.payload_codec.decode([encoded_reference])
+                async with _external_storage_errors(
+                    "External storage reference decode failed"
+                ):
+                    [reference] = await self.payload_codec.decode([encoded_reference])
             if not _is_reference_payload(reference):
-                raise RuntimeError(
+                raise ExternalStorageError(
                     "[TMPRL1106] Encountered an encoded external storage reference that could not be decoded. "
                     "Check that the payload codec used to write it is configured."
                 )
@@ -390,7 +398,7 @@ class DataConverter(WithSerializationContext):
             )
         else:
             if any(_is_reference_payload(p) for p in retrieved_payloads):
-                raise RuntimeError(
+                raise ExternalStorageError(
                     "[TMPRL1105] Detected externally stored payload(s) but external storage is not configured."
                 )
         return retrieved_payloads
