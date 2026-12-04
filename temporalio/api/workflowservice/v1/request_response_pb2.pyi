@@ -585,6 +585,26 @@ global___DeprecateNamespaceResponse = DeprecateNamespaceResponse
 class StartWorkflowExecutionRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    @typing.final
+    class Capabilities(google.protobuf.message.Message):
+        DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+        SUPPORTS_WORKFLOW_HEARTBEAT_NOTIFICATION_FIELD_NUMBER: builtins.int
+        supports_workflow_heartbeat_notification: builtins.bool
+        """Experimental. Whether this worker supports Workflow heartbeat notifications."""
+        def __init__(
+            self,
+            *,
+            supports_workflow_heartbeat_notification: builtins.bool = ...,
+        ) -> None: ...
+        def ClearField(
+            self,
+            field_name: typing.Literal[
+                "supports_workflow_heartbeat_notification",
+                b"supports_workflow_heartbeat_notification",
+            ],
+        ) -> None: ...
+
     NAMESPACE_FIELD_NUMBER: builtins.int
     WORKFLOW_ID_FIELD_NUMBER: builtins.int
     WORKFLOW_TYPE_FIELD_NUMBER: builtins.int
@@ -616,6 +636,8 @@ class StartWorkflowExecutionRequest(google.protobuf.message.Message):
     TIME_SKIPPING_CONFIG_FIELD_NUMBER: builtins.int
     PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     TIME_SKIPPING_STATE_PROPAGATION_FIELD_NUMBER: builtins.int
+    EAGER_WORKER_CONTROL_TASK_QUEUE_FIELD_NUMBER: builtins.int
+    EAGER_WORKER_CAPABILITIES_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     workflow_id: builtins.str
     identity: builtins.str
@@ -645,6 +667,10 @@ class StartWorkflowExecutionRequest(google.protobuf.message.Message):
     If set to `true` the caller is expected to have a worker available and capable of processing the task.
     The returned task will be marked as started and is expected to be completed by the specified
     `workflow_task_timeout`.
+    """
+    eager_worker_control_task_queue: builtins.str
+    """Experimental. A dedicated per-worker Nexus task queue for control tasks sent to
+    the worker processing the eager Workflow Task. Used only when eager execution is accepted.
     """
     @property
     def workflow_type(self) -> temporalio.api.common.v1.message_pb2.WorkflowType: ...
@@ -775,6 +801,14 @@ class StartWorkflowExecutionRequest(google.protobuf.message.Message):
         starts a workflow, and is not intended to be set by external clients.
         """
 
+    @property
+    def eager_worker_capabilities(
+        self,
+    ) -> global___StartWorkflowExecutionRequest.Capabilities:
+        """Experimental. SDK capabilities of the worker processing the eager Workflow Task.
+        Used only when eager execution is accepted.
+        """
+
     def __init__(
         self,
         *,
@@ -822,12 +856,17 @@ class StartWorkflowExecutionRequest(google.protobuf.message.Message):
         | None = ...,
         time_skipping_state_propagation: temporalio.api.common.v1.message_pb2.TimeSkippingStatePropagation
         | None = ...,
+        eager_worker_control_task_queue: builtins.str = ...,
+        eager_worker_capabilities: global___StartWorkflowExecutionRequest.Capabilities
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
             "continued_failure",
             b"continued_failure",
+            "eager_worker_capabilities",
+            b"eager_worker_capabilities",
             "eager_worker_deployment_options",
             b"eager_worker_deployment_options",
             "header",
@@ -879,6 +918,10 @@ class StartWorkflowExecutionRequest(google.protobuf.message.Message):
             b"continued_failure",
             "cron_schedule",
             b"cron_schedule",
+            "eager_worker_capabilities",
+            b"eager_worker_capabilities",
+            "eager_worker_control_task_queue",
+            b"eager_worker_control_task_queue",
             "eager_worker_deployment_options",
             b"eager_worker_deployment_options",
             "header",
@@ -1222,12 +1265,41 @@ global___GetWorkflowExecutionHistoryReverseResponse = (
 class PollWorkflowTaskQueueRequest(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    @typing.final
+    class Capabilities(google.protobuf.message.Message):
+        DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+        SUPPORTS_WORKFLOW_HEARTBEAT_NOTIFICATION_FIELD_NUMBER: builtins.int
+        SUPPORTS_WORKFLOW_TASK_LEASES_FIELD_NUMBER: builtins.int
+        supports_workflow_heartbeat_notification: builtins.bool
+        """Experimental. Whether this worker supports Workflow heartbeat notifications."""
+        supports_workflow_task_leases: builtins.bool
+        """Experimental. Whether this worker requests Workflow Task leases and can renew them
+        via RecordWorkerHeartbeat and receive notifications for leased tasks.
+        """
+        def __init__(
+            self,
+            *,
+            supports_workflow_heartbeat_notification: builtins.bool = ...,
+            supports_workflow_task_leases: builtins.bool = ...,
+        ) -> None: ...
+        def ClearField(
+            self,
+            field_name: typing.Literal[
+                "supports_workflow_heartbeat_notification",
+                b"supports_workflow_heartbeat_notification",
+                "supports_workflow_task_leases",
+                b"supports_workflow_task_leases",
+            ],
+        ) -> None: ...
+
     NAMESPACE_FIELD_NUMBER: builtins.int
     TASK_QUEUE_FIELD_NUMBER: builtins.int
     POLLER_GROUP_ID_FIELD_NUMBER: builtins.int
     IDENTITY_FIELD_NUMBER: builtins.int
     WORKER_INSTANCE_KEY_FIELD_NUMBER: builtins.int
     WORKER_CONTROL_TASK_QUEUE_FIELD_NUMBER: builtins.int
+    CAPABILITIES_FIELD_NUMBER: builtins.int
     BINARY_CHECKSUM_FIELD_NUMBER: builtins.int
     WORKER_VERSION_CAPABILITIES_FIELD_NUMBER: builtins.int
     DEPLOYMENT_OPTIONS_FIELD_NUMBER: builtins.int
@@ -1256,6 +1328,10 @@ class PollWorkflowTaskQueueRequest(google.protobuf.message.Message):
     """
     @property
     def task_queue(self) -> temporalio.api.taskqueue.v1.message_pb2.TaskQueue: ...
+    @property
+    def capabilities(self) -> global___PollWorkflowTaskQueueRequest.Capabilities:
+        """SDK capabilities of the worker making this poll."""
+
     @property
     def worker_version_capabilities(
         self,
@@ -1286,6 +1362,7 @@ class PollWorkflowTaskQueueRequest(google.protobuf.message.Message):
         identity: builtins.str = ...,
         worker_instance_key: builtins.str = ...,
         worker_control_task_queue: builtins.str = ...,
+        capabilities: global___PollWorkflowTaskQueueRequest.Capabilities | None = ...,
         binary_checksum: builtins.str = ...,
         worker_version_capabilities: temporalio.api.common.v1.message_pb2.WorkerVersionCapabilities
         | None = ...,
@@ -1297,6 +1374,8 @@ class PollWorkflowTaskQueueRequest(google.protobuf.message.Message):
     def HasField(
         self,
         field_name: typing.Literal[
+            "capabilities",
+            b"capabilities",
             "deployment_options",
             b"deployment_options",
             "poller_pool_info",
@@ -1312,6 +1391,8 @@ class PollWorkflowTaskQueueRequest(google.protobuf.message.Message):
         field_name: typing.Literal[
             "binary_checksum",
             b"binary_checksum",
+            "capabilities",
+            b"capabilities",
             "deployment_options",
             b"deployment_options",
             "identity",
@@ -1380,6 +1461,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     POLLER_GROUP_ID_FIELD_NUMBER: builtins.int
     POLLER_GROUP_INFOS_FIELD_NUMBER: builtins.int
     POLLER_GROUPS_INFO_FIELD_NUMBER: builtins.int
+    WORKFLOW_HISTORY_FORMAT_FIELD_NUMBER: builtins.int
+    WORKFLOW_TASK_LEASE_ENABLED_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """A unique identifier for this task"""
     previous_started_event_id: builtins.int
@@ -1413,6 +1496,19 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     poller_group_id: builtins.str
     """This poller group ID identifies the owner of the workflow task awaiting for query response.
     Corresponding RespondQueryTaskCompleted should pass this value for proper routing.
+    """
+    workflow_history_format: (
+        temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType
+    )
+    """History format selected by this execution's worker. Unspecified means
+    no format has been selected yet; an older completed task means LEGACY.
+    This lets workers using incremental history retain the established mode.
+    """
+    workflow_task_lease_enabled: builtins.bool
+    """Experimental. Whether the server granted the worker's heartbeat lease for this attempt.
+    RecordWorkerHeartbeat renews the lease for all attempts bound to the reporting worker.
+    If false or absent, the configured Workflow Task timeout and ordinary Workflow Task
+    heartbeating apply.
     """
     @property
     def workflow_execution(
@@ -1539,6 +1635,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
         | None = ...,
         poller_groups_info: temporalio.api.taskqueue.v1.message_pb2.PollerGroupsInfo
         | None = ...,
+        workflow_history_format: temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType = ...,
+        workflow_task_lease_enabled: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1602,6 +1700,10 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             b"workflow_execution",
             "workflow_execution_task_queue",
             b"workflow_execution_task_queue",
+            "workflow_history_format",
+            b"workflow_history_format",
+            "workflow_task_lease_enabled",
+            b"workflow_task_lease_enabled",
             "workflow_type",
             b"workflow_type",
         ],
@@ -1685,6 +1787,10 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     WORKER_CONTROL_TASK_QUEUE_FIELD_NUMBER: builtins.int
     PAGE_NUMBER_FIELD_NUMBER: builtins.int
     INTERMEDIATE_PAGE_FIELD_NUMBER: builtins.int
+    COMMANDS_AND_EVENTS_FIELD_NUMBER: builtins.int
+    PENDING_ACTIVITIES_FIELD_NUMBER: builtins.int
+    ELAPSED_SINCE_TASK_DELIVERY_AT_SEND_FIELD_NUMBER: builtins.int
+    WORKFLOW_HISTORY_FORMAT_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """The task token as received in `PollWorkflowTaskQueueResponse`"""
     identity: builtins.str
@@ -1730,13 +1836,24 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     `page_number` tells the server how many intermediate pages (0..page_number-1) preceded it.
     May only be used when the namespace capability workflow_task_completion_pagination is true.
     """
+    workflow_history_format: (
+        temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType
+    )
+    """The worker's choice of history format for this execution. On its first
+    successful Workflow Task completion, COMMANDS_AND_EVENTS selects the
+    ordered stream and LEGACY selects commands. Unspecified means LEGACY for
+    older SDKs. Later completions must use the selected format; upgrading a
+    worker does not change an existing execution's history ordering.
+    """
     @property
     def commands(
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.command.v1.message_pb2.Command
     ]:
-        """A list of commands generated when driving the workflow code in response to the new task"""
+        """A list of commands generated when driving the workflow code in response to the new task.
+        Leave this empty when commands_and_events is set.
+        """
 
     @property
     def sticky_attributes(
@@ -1803,6 +1920,45 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
         """Worker deployment options that user has set in the worker."""
 
+    @property
+    def commands_and_events(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___WorkflowTaskCommandOrEvent
+    ]:
+        """Ordered commands and worker-produced events when the worker selects
+        the COMMANDS_AND_EVENTS history format. Leave commands empty. Several
+        command/result cycles may occur within one polled Workflow Task. The
+        server inserts WorkflowTaskCompleted after worker-produced events,
+        schedules for pending_activities, positional Activity cancellations, and
+        Timer starts that can be recorded before completion without reordering
+        commands. The remaining commands follow WorkflowTaskCompleted. Pagination
+        is not supported on this path.
+        """
+
+    @property
+    def pending_activities(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___PendingActivityHandoff
+    ]:
+        """Snapshot of unfinished speculative Activities scheduled in commands_and_events.
+        A running attempt started speculatively on the worker before this RPC;
+        the server adopts it and returns a task token in activity_tasks, without
+        granting a second eager dispatch for that schedule command. An idle
+        attempt is dispatched by the server. Intermediate speculative retries are not
+        recorded separately in history.
+        """
+
+    @property
+    def elapsed_since_task_delivery_at_send(
+        self,
+    ) -> google.protobuf.duration_pb2.Duration:
+        """Monotonic elapsed time from worker receipt of the polled Workflow Task
+        to sending this completion. Required with commands_and_events, including
+        an empty stream. The server uses it to validate observed offsets.
+        """
+
     def __init__(
         self,
         *,
@@ -1843,6 +1999,15 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
         worker_control_task_queue: builtins.str = ...,
         page_number: builtins.int = ...,
         intermediate_page: builtins.bool = ...,
+        commands_and_events: collections.abc.Iterable[
+            global___WorkflowTaskCommandOrEvent
+        ]
+        | None = ...,
+        pending_activities: collections.abc.Iterable[global___PendingActivityHandoff]
+        | None = ...,
+        elapsed_since_task_delivery_at_send: google.protobuf.duration_pb2.Duration
+        | None = ...,
+        workflow_history_format: temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1853,6 +2018,8 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
             b"deployment",
             "deployment_options",
             b"deployment_options",
+            "elapsed_since_task_delivery_at_send",
+            b"elapsed_since_task_delivery_at_send",
             "metering_metadata",
             b"metering_metadata",
             "sdk_metadata",
@@ -1872,10 +2039,14 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
             b"capabilities",
             "commands",
             b"commands",
+            "commands_and_events",
+            b"commands_and_events",
             "deployment",
             b"deployment",
             "deployment_options",
             b"deployment_options",
+            "elapsed_since_task_delivery_at_send",
+            b"elapsed_since_task_delivery_at_send",
             "force_create_new_workflow_task",
             b"force_create_new_workflow_task",
             "identity",
@@ -1890,6 +2061,8 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
             b"namespace",
             "page_number",
             b"page_number",
+            "pending_activities",
+            b"pending_activities",
             "query_results",
             b"query_results",
             "resource_id",
@@ -1910,6 +2083,8 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
             b"worker_instance_key",
             "worker_version_stamp",
             b"worker_version_stamp",
+            "workflow_history_format",
+            b"workflow_history_format",
         ],
     ) -> None: ...
 
@@ -1937,7 +2112,10 @@ class RespondWorkflowTaskCompletedResponse(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         global___PollActivityTaskQueueResponse
     ]:
-        """See `ScheduleActivityTaskCommandAttributes::request_eager_execution`"""
+        """Eagerly dispatched Activities and attempt-bound task tokens for
+        speculative Activity attempts adopted at Workflow Task completion.
+        The worker attaches an adopted attempt's token without starting it again.
+        """
 
     def __init__(
         self,
@@ -5631,6 +5809,7 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
         NEXUS_FIELD_NUMBER: builtins.int
         SERVER_SCALED_DEPLOYMENTS_FIELD_NUMBER: builtins.int
         SERVER_SCALED_PROVIDER_CLOUD_RUN_FIELD_NUMBER: builtins.int
+        WORKFLOW_COMMANDS_AND_EVENTS_FIELD_NUMBER: builtins.int
         signal_and_query_header: builtins.bool
         """True if signal and query headers are supported."""
         internal_error_differentiation: builtins.bool
@@ -5677,6 +5856,10 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
         server-scaled deployments. Dependent on server version and the
         provider being enabled via server configuration.
         """
+        workflow_commands_and_events: builtins.bool
+        """The server supports worker-selected workflow history format and
+        ordered commands_and_events completions with worker-reported timing.
+        """
         def __init__(
             self,
             *,
@@ -5693,6 +5876,7 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
             nexus: builtins.bool = ...,
             server_scaled_deployments: builtins.bool = ...,
             server_scaled_provider_cloud_run: builtins.bool = ...,
+            workflow_commands_and_events: builtins.bool = ...,
         ) -> None: ...
         def ClearField(
             self,
@@ -5723,6 +5907,8 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
                 b"supports_schedules",
                 "upsert_memo",
                 b"upsert_memo",
+                "workflow_commands_and_events",
+                b"workflow_commands_and_events",
             ],
         ) -> None: ...
 
@@ -7519,6 +7705,9 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
     CANCEL_ACTIVITIES_OPERATION_FIELD_NUMBER: builtins.int
     TERMINATE_ACTIVITIES_OPERATION_FIELD_NUMBER: builtins.int
     DELETE_ACTIVITIES_OPERATION_FIELD_NUMBER: builtins.int
+    CANCEL_NEXUS_OPERATIONS_OPERATION_FIELD_NUMBER: builtins.int
+    TERMINATE_NEXUS_OPERATIONS_OPERATION_FIELD_NUMBER: builtins.int
+    DELETE_NEXUS_OPERATIONS_OPERATION_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Namespace that contains the batch operation"""
     visibility_query: builtins.str
@@ -7608,6 +7797,18 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
     def delete_activities_operation(
         self,
     ) -> temporalio.api.batch.v1.message_pb2.BatchOperationDeleteActivities: ...
+    @property
+    def cancel_nexus_operations_operation(
+        self,
+    ) -> temporalio.api.batch.v1.message_pb2.BatchOperationCancelNexusOperations: ...
+    @property
+    def terminate_nexus_operations_operation(
+        self,
+    ) -> temporalio.api.batch.v1.message_pb2.BatchOperationTerminateNexusOperations: ...
+    @property
+    def delete_nexus_operations_operation(
+        self,
+    ) -> temporalio.api.batch.v1.message_pb2.BatchOperationDeleteNexusOperations: ...
     def __init__(
         self,
         *,
@@ -7648,16 +7849,26 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
         | None = ...,
         delete_activities_operation: temporalio.api.batch.v1.message_pb2.BatchOperationDeleteActivities
         | None = ...,
+        cancel_nexus_operations_operation: temporalio.api.batch.v1.message_pb2.BatchOperationCancelNexusOperations
+        | None = ...,
+        terminate_nexus_operations_operation: temporalio.api.batch.v1.message_pb2.BatchOperationTerminateNexusOperations
+        | None = ...,
+        delete_nexus_operations_operation: temporalio.api.batch.v1.message_pb2.BatchOperationDeleteNexusOperations
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
             "cancel_activities_operation",
             b"cancel_activities_operation",
+            "cancel_nexus_operations_operation",
+            b"cancel_nexus_operations_operation",
             "cancellation_operation",
             b"cancellation_operation",
             "delete_activities_operation",
             b"delete_activities_operation",
+            "delete_nexus_operations_operation",
+            b"delete_nexus_operations_operation",
             "deletion_operation",
             b"deletion_operation",
             "operation",
@@ -7670,6 +7881,8 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
             b"signal_operation",
             "terminate_activities_operation",
             b"terminate_activities_operation",
+            "terminate_nexus_operations_operation",
+            b"terminate_nexus_operations_operation",
             "termination_operation",
             b"termination_operation",
             "unpause_activities_operation",
@@ -7685,10 +7898,14 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
         field_name: typing.Literal[
             "cancel_activities_operation",
             b"cancel_activities_operation",
+            "cancel_nexus_operations_operation",
+            b"cancel_nexus_operations_operation",
             "cancellation_operation",
             b"cancellation_operation",
             "delete_activities_operation",
             b"delete_activities_operation",
+            "delete_nexus_operations_operation",
+            b"delete_nexus_operations_operation",
             "deletion_operation",
             b"deletion_operation",
             "executions",
@@ -7713,6 +7930,8 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
             b"target_executions",
             "terminate_activities_operation",
             b"terminate_activities_operation",
+            "terminate_nexus_operations_operation",
+            b"terminate_nexus_operations_operation",
             "termination_operation",
             b"termination_operation",
             "unpause_activities_operation",
@@ -7741,6 +7960,9 @@ class StartBatchOperationRequest(google.protobuf.message.Message):
             "cancel_activities_operation",
             "terminate_activities_operation",
             "delete_activities_operation",
+            "cancel_nexus_operations_operation",
+            "terminate_nexus_operations_operation",
+            "delete_nexus_operations_operation",
         ]
         | None
     ): ...
@@ -7879,7 +8101,7 @@ class DescribeBatchOperationResponse(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.common.v1.message_pb2.Execution
     ]:
-        """Executions is the list of workflow OR standalone activity executions to apply the batch operation"""
+        """Executions is the list of workflow, standalone activity, or standalone Nexus operation executions to apply the batch operation"""
 
     def __init__(
         self,
@@ -14424,3 +14646,207 @@ class PollWorkflowExecutionTimeSkippingResponse(google.protobuf.message.Message)
 global___PollWorkflowExecutionTimeSkippingResponse = (
     PollWorkflowExecutionTimeSkippingResponse
 )
+
+@typing.final
+class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
+    """One ordered item produced while executing a Workflow Task. An event's
+    event_id and its references to events in this request use one-based positions
+    in commands_and_events. The server resolves those positions to history event
+    IDs when recording the request. A command position is addressable only when
+    the command creates exactly one history event. In this initial protocol a
+    trusted worker may produce ActivityTaskStarted, ActivityTaskCompleted,
+    ActivityTaskFailed, ActivityTaskTimedOut, ActivityTaskCanceled, and TimerFired
+    events. Activity completion events represent terminal outcomes after speculative
+    retries; intermediate failures remain in pending_activities at handoff.
+    Multiple command/result cycles still belong to the one
+    polled Workflow Task; the server inserts its completion event once. Proxy
+    outcomes and worker-produced Workflow Task lifecycle events are outside
+    this first slice. The server assigns canonical history IDs and timestamps.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    COMMAND_FIELD_NUMBER: builtins.int
+    EVENT_FIELD_NUMBER: builtins.int
+    ELAPSED_SINCE_TASK_DELIVERY_FIELD_NUMBER: builtins.int
+    CANCEL_ACTIVITY_SCHEDULED_COMMAND_POSITION_FIELD_NUMBER: builtins.int
+    cancel_activity_scheduled_command_position: builtins.int
+    """For a RequestCancelActivityTask command targeting an Activity started speculatively
+    in this stream, use the one-based position of its preceding ScheduleActivityTask
+    command and leave the command's scheduled_event_id unset. An Activity scheduled
+    in a previous Workflow Task is addressed by its history event ID as usual.
+    """
+    @property
+    def command(self) -> temporalio.api.command.v1.message_pb2.Command: ...
+    @property
+    def event(self) -> temporalio.api.history.v1.message_pb2.HistoryEvent: ...
+    @property
+    def elapsed_since_task_delivery(self) -> google.protobuf.duration_pb2.Duration:
+        """Monotonic elapsed time since worker receipt of the polled task. Required
+        on the new completion path. Commands use the fixed logical time of the
+        activation that produced them; speculative result events use their observed
+        elapsed time. The server adds this offset to its WorkflowTaskStarted
+        event time for the replayable logical timestamp. The offset must not
+        exceed elapsed_since_task_delivery_at_send on the completion request.
+        Offsets in the stream must be nonnegative and nondecreasing; zero is a
+        valid offset and is represented by a present zero Duration.
+        """
+
+    def __init__(
+        self,
+        *,
+        command: temporalio.api.command.v1.message_pb2.Command | None = ...,
+        event: temporalio.api.history.v1.message_pb2.HistoryEvent | None = ...,
+        elapsed_since_task_delivery: google.protobuf.duration_pb2.Duration | None = ...,
+        cancel_activity_scheduled_command_position: builtins.int = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "command",
+            b"command",
+            "elapsed_since_task_delivery",
+            b"elapsed_since_task_delivery",
+            "event",
+            b"event",
+            "value",
+            b"value",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "cancel_activity_scheduled_command_position",
+            b"cancel_activity_scheduled_command_position",
+            "command",
+            b"command",
+            "elapsed_since_task_delivery",
+            b"elapsed_since_task_delivery",
+            "event",
+            b"event",
+            "value",
+            b"value",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["value", b"value"]
+    ) -> typing.Literal["command", "event"] | None: ...
+
+global___WorkflowTaskCommandOrEvent = WorkflowTaskCommandOrEvent
+
+@typing.final
+class PendingActivityHandoff(google.protobuf.message.Message):
+    """An unfinished speculative Activity scheduled by a command in the same completion.
+    scheduled_command_position is the one-based position in commands_and_events.
+    attempt is the currently running attempt, or the next attempt to dispatch.
+    A speculative Activity that has resolved is represented instead by started and terminal
+    completion events in commands_and_events and must not appear here.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SCHEDULED_COMMAND_POSITION_FIELD_NUMBER: builtins.int
+    ATTEMPT_FIELD_NUMBER: builtins.int
+    LAST_FAILURE_FIELD_NUMBER: builtins.int
+    LAST_HEARTBEAT_DETAILS_FIELD_NUMBER: builtins.int
+    RUNNING_LOCALLY_FIELD_NUMBER: builtins.int
+    LAST_ATTEMPT_COMPLETE_OFFSET_FIELD_NUMBER: builtins.int
+    LAST_HEARTBEAT_UPDATE_OFFSET_FIELD_NUMBER: builtins.int
+    STARTED_OFFSET_FIELD_NUMBER: builtins.int
+    NEXT_ATTEMPT_SCHEDULE_OFFSET_FIELD_NUMBER: builtins.int
+    scheduled_command_position: builtins.int
+    attempt: builtins.int
+    running_locally: builtins.bool
+    """A running attempt stays with the same worker until completion or timeout.
+    The server returns its task token via activity_tasks; Core attaches that
+    token to the already-running Activity without starting it again.
+    If cancellation was requested in the stream, it remains pending after handoff.
+    An idle attempt cannot be handed off with cancellation pending.
+    Otherwise the server dispatches the next attempt according to its retry schedule.
+    """
+    @property
+    def last_failure(self) -> temporalio.api.failure.v1.message_pb2.Failure: ...
+    @property
+    def last_heartbeat_details(
+        self,
+    ) -> temporalio.api.common.v1.message_pb2.Payloads: ...
+    @property
+    def last_attempt_complete_offset(self) -> google.protobuf.duration_pb2.Duration:
+        """Offsets are measured from worker receipt of the polled Workflow Task.
+        The server derives logical times from its WorkflowTaskStarted event and
+        physical activity timeouts and retry delays from receipt time and
+        elapsed_since_task_delivery_at_send. Observed offsets must not exceed
+        elapsed_since_task_delivery_at_send; a future retry offset may exceed it.
+        """
+
+    @property
+    def last_heartbeat_update_offset(self) -> google.protobuf.duration_pb2.Duration: ...
+    @property
+    def started_offset(self) -> google.protobuf.duration_pb2.Duration:
+        """Required when running_locally."""
+
+    @property
+    def next_attempt_schedule_offset(self) -> google.protobuf.duration_pb2.Duration:
+        """Required for an idle retry (attempt > 1). May exceed
+        elapsed_since_task_delivery_at_send when the retry is scheduled later.
+        """
+
+    def __init__(
+        self,
+        *,
+        scheduled_command_position: builtins.int = ...,
+        attempt: builtins.int = ...,
+        last_failure: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
+        last_heartbeat_details: temporalio.api.common.v1.message_pb2.Payloads
+        | None = ...,
+        running_locally: builtins.bool = ...,
+        last_attempt_complete_offset: google.protobuf.duration_pb2.Duration
+        | None = ...,
+        last_heartbeat_update_offset: google.protobuf.duration_pb2.Duration
+        | None = ...,
+        started_offset: google.protobuf.duration_pb2.Duration | None = ...,
+        next_attempt_schedule_offset: google.protobuf.duration_pb2.Duration
+        | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "last_attempt_complete_offset",
+            b"last_attempt_complete_offset",
+            "last_failure",
+            b"last_failure",
+            "last_heartbeat_details",
+            b"last_heartbeat_details",
+            "last_heartbeat_update_offset",
+            b"last_heartbeat_update_offset",
+            "next_attempt_schedule_offset",
+            b"next_attempt_schedule_offset",
+            "started_offset",
+            b"started_offset",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "attempt",
+            b"attempt",
+            "last_attempt_complete_offset",
+            b"last_attempt_complete_offset",
+            "last_failure",
+            b"last_failure",
+            "last_heartbeat_details",
+            b"last_heartbeat_details",
+            "last_heartbeat_update_offset",
+            b"last_heartbeat_update_offset",
+            "next_attempt_schedule_offset",
+            b"next_attempt_schedule_offset",
+            "running_locally",
+            b"running_locally",
+            "scheduled_command_position",
+            b"scheduled_command_position",
+            "started_offset",
+            b"started_offset",
+        ],
+    ) -> None: ...
+
+global___PendingActivityHandoff = PendingActivityHandoff

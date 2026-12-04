@@ -65,6 +65,10 @@ pub struct WorkerConfig {
     plugins: Vec<(String, String)>,
     storage_drivers: HashSet<String>,
     disable_payload_error_limit: bool,
+    use_workflow_task_lease: bool,
+    max_workflow_task_lease_duration_micros: Option<u64>,
+    max_workflow_task_lease_events: Option<usize>,
+    omit_completed_speculative_activity_inputs: bool,
 }
 
 #[derive(FromPyObject)]
@@ -728,6 +732,13 @@ fn convert_worker_config(
         .versioning_strategy(converted_versioning_strategy)
         .maybe_client_identity_override(conf.identity_override)
         .max_cached_workflows(conf.max_cached_workflows)
+        .use_workflow_task_lease(conf.use_workflow_task_lease)
+        .maybe_max_workflow_task_lease_duration(
+            conf.max_workflow_task_lease_duration_micros
+                .map(Duration::from_micros),
+        )
+        .maybe_max_workflow_task_lease_events(conf.max_workflow_task_lease_events)
+        .omit_completed_speculative_activity_inputs(conf.omit_completed_speculative_activity_inputs)
         .maybe_workflow_task_poller_behavior(conf.workflow_task_poller_behavior.map(Into::into))
         .tuner(Arc::new(converted_tuner))
         .nonsticky_to_sticky_poll_ratio(conf.nonsticky_to_sticky_poll_ratio)

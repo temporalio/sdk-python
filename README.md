@@ -2260,6 +2260,25 @@ dependencies declared in `scripts/gen_protos.py` and locked in
 `scripts/gen_protos.py.lock`. It downloads Python if needed and leaves the SDK
 development environment unchanged.
 
+#### Experimental speculative execution
+
+See the [prototype overview and quick start](SPECULATIVE_EXECUTION.md) for the matching branch
+and a runnable Python example.
+
+With a matching Temporal Server, ordinary Workflow Activities and `workflow.sleep`
+accept `try_execute_locally=True` to allow execution before the current Workflow Task
+commits. This is a hint; Core can still send the work to the Server. This does not
+change the separate Local Activity API.
+
+To let a Workflow Task run past its original timeout, set
+`use_workflow_task_lease=True` on `Worker`. If the Server doesn't grant a lease
+on a task, the worker uses the normal timeout and Workflow Task heartbeating.
+Set `max_workflow_task_lease_duration`, `max_workflow_task_lease_events`, or both
+to checkpoint before the Server's lease cap.
+The optional `omit_completed_speculative_activity_inputs=True` worker setting omits
+an Activity's input from history only if its schedule and terminal result commit
+together. Don't enable omission if those inputs are needed for audit or debugging.
+
 ### Style
 
 ```

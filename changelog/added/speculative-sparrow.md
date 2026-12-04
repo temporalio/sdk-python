@@ -1,0 +1,1 @@
+Use experimental worker settings to request Workflow Task leases (`use_workflow_task_lease`) and optionally omit inputs for completed speculative Activities. Use `try_execute_locally` on ordinary Workflow Activities or `workflow.sleep` to opt into speculative execution.

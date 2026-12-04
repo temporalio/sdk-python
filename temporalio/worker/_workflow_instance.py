@@ -1665,6 +1665,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         summary: str | None = None,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
         priority: temporalio.common.Priority = temporalio.common.Priority.default,
+        try_execute_locally: bool = False,
     ) -> temporalio.workflow.ActivityHandle[Any]:
         self._assert_not_read_only("start activity")
         # Get activity definition if it's callable
@@ -1697,6 +1698,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 cancellation_type=cancellation_type,
                 headers={},
                 disable_eager_execution=self._disable_eager_activity_execution,
+                try_execute_locally=try_execute_locally,
                 arg_types=arg_types,
                 ret_type=ret_type,
                 versioning_intent=versioning_intent,
@@ -2003,6 +2005,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         *,
         summary: str | None = None,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
+        try_execute_locally: bool = False,
     ) -> None:
         user_metadata = (
             temporalio.api.sdk.v1.UserMetadata(
@@ -2016,7 +2019,11 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         fut = self.create_future()
         timer_handle = self._timer_impl(
             duration,
-            _TimerOptions(user_metadata=user_metadata, event_group_markers=markers),
+            _TimerOptions(
+                user_metadata=user_metadata,
+                event_group_markers=markers,
+                try_execute_locally=try_execute_locally,
+            ),
             lambda: fut.set_result(None) if not fut.done() else None,
         )
         fut.add_done_callback(
@@ -3134,6 +3141,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             options = _TimerOptions(
                 user_metadata=options.user_metadata,
                 event_group_markers=_capture_event_group_markers(None),
+                try_execute_locally=options.try_execute_locally,
             )
 
         # Create, schedule, and return
@@ -3436,6 +3444,7 @@ class _WorkflowOutboundImpl(
 class _TimerOptions:
     user_metadata: temporalio.api.sdk.v1.UserMetadata | None = None
     event_group_markers: Sequence[temporalio.api.sdk.v1.EventGroupMarker] | None = None
+    try_execute_locally: bool = False
 
 
 _TimerOptionsCtxVar: contextvars.ContextVar[_TimerOptions] = contextvars.ContextVar(
@@ -3464,6 +3473,7 @@ class _TimerHandle(asyncio.TimerHandle):
         delay: float,
     ) -> None:
         command.start_timer.seq = self._seq
+        command.start_timer.try_execute_locally = self._options.try_execute_locally
         if self._options.user_metadata:
             command.user_metadata.CopyFrom(self._options.user_metadata)
         command.event_group_markers.extend(self._options.event_group_markers or ())
@@ -3622,6 +3632,9 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
                 )
             command.schedule_activity.do_not_eagerly_execute = (
                 self._input.disable_eager_execution
+            )
+            command.schedule_activity.try_execute_locally = (
+                self._input.try_execute_locally
             )
             if self._input.versioning_intent:
                 command.schedule_activity.versioning_intent = (

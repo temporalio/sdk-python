@@ -131,6 +131,10 @@ class Worker:
         max_activities_per_second: float | None = None,
         max_task_queue_activities_per_second: float | None = None,
         max_eager_activity_reservations_per_workflow_task: int = 3,
+        use_workflow_task_lease: bool = False,
+        max_workflow_task_lease_duration: timedelta | None = None,
+        max_workflow_task_lease_events: int | None = None,
+        omit_completed_speculative_activity_inputs: bool = False,
         graceful_shutdown_timeout: timedelta = timedelta(),
         plugin_shutdown_timeout: timedelta | None = timedelta(seconds=60),
         workflow_failure_exception_types: Sequence[type[BaseException]] = [],
@@ -270,6 +274,18 @@ class Worker:
                 completing a workflow task. The default is 3 and the value must
                 be positive. To disable eager activity execution, set
                 ``disable_eager_activity_execution`` to ``True``.
+            use_workflow_task_lease: Experimental. Request Workflow Task leases.
+                Tasks without a lease use normal timeouts and Workflow Task
+                heartbeating, including on older Servers.
+            max_workflow_task_lease_duration: Experimental. Checkpoint a leased
+                Workflow Task after this duration.
+            max_workflow_task_lease_events: Experimental. Checkpoint a leased
+                Workflow Task at this many speculative commands and events. If
+                both limits are set, the first one reached wins.
+            omit_completed_speculative_activity_inputs: Experimental. Omit Activity
+                inputs from history when both the speculative Activity's schedule
+                and terminal result commit in the same Workflow Task. Does not
+                omit input for dispatch or retry after handoff.
             graceful_shutdown_timeout: Amount of time after shutdown is called
                 that activities are given to complete before their tasks are
                 cancelled.
@@ -379,6 +395,10 @@ class Worker:
             max_activities_per_second=max_activities_per_second,
             max_task_queue_activities_per_second=max_task_queue_activities_per_second,
             max_eager_activity_reservations_per_workflow_task=max_eager_activity_reservations_per_workflow_task,
+            use_workflow_task_lease=use_workflow_task_lease,
+            max_workflow_task_lease_duration=max_workflow_task_lease_duration,
+            max_workflow_task_lease_events=max_workflow_task_lease_events,
+            omit_completed_speculative_activity_inputs=omit_completed_speculative_activity_inputs,
             graceful_shutdown_timeout=graceful_shutdown_timeout,
             plugin_shutdown_timeout=plugin_shutdown_timeout,
             workflow_failure_exception_types=workflow_failure_exception_types,
@@ -688,6 +708,21 @@ class Worker:
                 max_eager_activity_reservations_per_workflow_task=config[
                     "max_eager_activity_reservations_per_workflow_task"
                 ],  # type: ignore[reportTypedDictNotRequiredAccess]
+                use_workflow_task_lease=config.get("use_workflow_task_lease", False),
+                max_workflow_task_lease_duration_micros=(
+                    lease_duration // timedelta(microseconds=1)
+                    if (
+                        lease_duration := config.get("max_workflow_task_lease_duration")
+                    )
+                    is not None
+                    else None
+                ),
+                max_workflow_task_lease_events=config.get(
+                    "max_workflow_task_lease_events"
+                ),
+                omit_completed_speculative_activity_inputs=config.get(
+                    "omit_completed_speculative_activity_inputs", False
+                ),
                 graceful_shutdown_period_millis=int(
                     1000 * config["graceful_shutdown_timeout"].total_seconds()  # type: ignore[reportTypedDictNotRequiredAccess]
                 ),
@@ -1046,6 +1081,10 @@ class WorkerConfig(TypedDict, total=False):
     max_activities_per_second: float | None
     max_task_queue_activities_per_second: float | None
     max_eager_activity_reservations_per_workflow_task: int
+    use_workflow_task_lease: bool
+    max_workflow_task_lease_duration: timedelta | None
+    max_workflow_task_lease_events: int | None
+    omit_completed_speculative_activity_inputs: bool
     graceful_shutdown_timeout: timedelta
     plugin_shutdown_timeout: timedelta | None
     workflow_failure_exception_types: Sequence[type[BaseException]]

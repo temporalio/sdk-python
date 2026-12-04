@@ -17,6 +17,38 @@ else:
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
+class _WorkflowHistoryFormat:
+    ValueType = typing.NewType("ValueType", builtins.int)
+    V: typing_extensions.TypeAlias = ValueType
+
+class _WorkflowHistoryFormatEnumTypeWrapper(
+    google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[
+        _WorkflowHistoryFormat.ValueType
+    ],
+    builtins.type,
+):
+    DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+    WORKFLOW_HISTORY_FORMAT_UNSPECIFIED: _WorkflowHistoryFormat.ValueType  # 0
+    """Existing histories and completions without this field use LEGACY."""
+    WORKFLOW_HISTORY_FORMAT_LEGACY: _WorkflowHistoryFormat.ValueType  # 1
+    WORKFLOW_HISTORY_FORMAT_COMMANDS_AND_EVENTS: _WorkflowHistoryFormat.ValueType  # 2
+    """Workflow Tasks complete with an ordered commands_and_events stream."""
+
+class WorkflowHistoryFormat(
+    _WorkflowHistoryFormat, metaclass=_WorkflowHistoryFormatEnumTypeWrapper
+):
+    """The history ordering and Workflow Task completion protocol selected by the
+    worker on its first successful Workflow Task completion. The server retains
+    the choice for later tasks in the execution and across ContinueAsNew.
+    """
+
+WORKFLOW_HISTORY_FORMAT_UNSPECIFIED: WorkflowHistoryFormat.ValueType  # 0
+"""Existing histories and completions without this field use LEGACY."""
+WORKFLOW_HISTORY_FORMAT_LEGACY: WorkflowHistoryFormat.ValueType  # 1
+WORKFLOW_HISTORY_FORMAT_COMMANDS_AND_EVENTS: WorkflowHistoryFormat.ValueType  # 2
+"""Workflow Tasks complete with an ordered commands_and_events stream."""
+global___WorkflowHistoryFormat = WorkflowHistoryFormat
+
 class _WorkflowIdReusePolicy:
     ValueType = typing.NewType("ValueType", builtins.int)
     V: typing_extensions.TypeAlias = ValueType

@@ -102,6 +102,7 @@ class ActivityConfig(TypedDict, total=False):
     summary: str | None
     event_groups: Sequence[EventGroup] | None
     priority: temporalio.common.Priority
+    try_execute_locally: bool
 
 
 # Overload for async no-param activity
@@ -109,6 +110,7 @@ class ActivityConfig(TypedDict, total=False):
 def start_activity(
     activity: CallableAsyncNoParam[ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -129,6 +131,7 @@ def start_activity(
 def start_activity(
     activity: CallableSyncNoParam[ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -150,6 +153,7 @@ def start_activity(
     activity: CallableAsyncSingleParam[ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -171,6 +175,7 @@ def start_activity(
     activity: CallableSyncSingleParam[ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -192,6 +197,7 @@ def start_activity(
     activity: Callable[..., Awaitable[ReturnType]],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -213,6 +219,7 @@ def start_activity(
     activity: Callable[..., ReturnType],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -235,6 +242,7 @@ def start_activity(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     result_type: type | None = None,
     schedule_to_close_timeout: timedelta | None = None,
@@ -256,6 +264,7 @@ def start_activity(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     result_type: type | None = None,
     schedule_to_close_timeout: timedelta | None = None,
@@ -309,6 +318,9 @@ def start_activity(
             addition to those active in the current scope. See
             :py:func:`temporalio.workflow.create_event_group`.
         priority: Priority of the activity.
+        try_execute_locally: Experimental. Let the current worker run this
+            ordinary Activity speculatively before the Workflow Task commits.
+            The Server may still dispatch it. This is not a Local Activity.
 
     Returns:
         An activity handle to the activity which is an async task.
@@ -316,6 +328,7 @@ def start_activity(
     return _Runtime.current().workflow_start_activity(
         activity,
         *temporalio.common._arg_or_args(arg, args),
+        try_execute_locally=try_execute_locally,
         task_queue=task_queue,
         result_type=result_type,
         schedule_to_close_timeout=schedule_to_close_timeout,
@@ -337,6 +350,7 @@ def start_activity(
 async def execute_activity(
     activity: CallableAsyncNoParam[ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -357,6 +371,7 @@ async def execute_activity(
 async def execute_activity(
     activity: CallableSyncNoParam[ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -378,6 +393,7 @@ async def execute_activity(
     activity: CallableAsyncSingleParam[ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -399,6 +415,7 @@ async def execute_activity(
     activity: CallableSyncSingleParam[ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -420,6 +437,7 @@ async def execute_activity(
     activity: Callable[..., Awaitable[ReturnType]],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -441,6 +459,7 @@ async def execute_activity(
     activity: Callable[..., ReturnType],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -463,6 +482,7 @@ async def execute_activity(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     result_type: type | None = None,
     schedule_to_close_timeout: timedelta | None = None,
@@ -484,6 +504,7 @@ async def execute_activity(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     result_type: type | None = None,
     schedule_to_close_timeout: timedelta | None = None,
@@ -507,6 +528,7 @@ async def execute_activity(
     return await _Runtime.current().workflow_start_activity(
         activity,
         *temporalio.common._arg_or_args(arg, args),
+        try_execute_locally=try_execute_locally,
         task_queue=task_queue,
         result_type=result_type,
         schedule_to_close_timeout=schedule_to_close_timeout,
@@ -528,6 +550,7 @@ async def execute_activity(
 def start_activity_class(
     activity: type[CallableAsyncNoParam[ReturnType]],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -548,6 +571,7 @@ def start_activity_class(
 def start_activity_class(
     activity: type[CallableSyncNoParam[ReturnType]],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -569,6 +593,7 @@ def start_activity_class(
     activity: type[CallableAsyncSingleParam[ParamType, ReturnType]],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -590,6 +615,7 @@ def start_activity_class(
     activity: type[CallableSyncSingleParam[ParamType, ReturnType]],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -611,6 +637,7 @@ def start_activity_class(
     activity: type[Callable[..., Awaitable[ReturnType]]],  # type: ignore[reportOverlappingOverload]
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -632,6 +659,7 @@ def start_activity_class(  # type: ignore[reportOverlappingOverload]
     activity: type[Callable[..., ReturnType]],  # type: ignore[reportOverlappingOverload]
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -652,6 +680,7 @@ def start_activity_class(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -672,6 +701,7 @@ def start_activity_class(
     return _Runtime.current().workflow_start_activity(
         activity,
         *temporalio.common._arg_or_args(arg, args),
+        try_execute_locally=try_execute_locally,
         task_queue=task_queue,
         result_type=None,
         schedule_to_close_timeout=schedule_to_close_timeout,
@@ -693,6 +723,7 @@ def start_activity_class(
 async def execute_activity_class(
     activity: type[CallableAsyncNoParam[ReturnType]],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -713,6 +744,7 @@ async def execute_activity_class(
 async def execute_activity_class(
     activity: type[CallableSyncNoParam[ReturnType]],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -734,6 +766,7 @@ async def execute_activity_class(
     activity: type[CallableAsyncSingleParam[ParamType, ReturnType]],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -755,6 +788,7 @@ async def execute_activity_class(
     activity: type[CallableSyncSingleParam[ParamType, ReturnType]],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -776,6 +810,7 @@ async def execute_activity_class(
     activity: type[Callable[..., Awaitable[ReturnType]]],  # type: ignore[reportOverlappingOverload]
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -797,6 +832,7 @@ async def execute_activity_class(
     activity: type[Callable[..., ReturnType]],  # type: ignore[reportOverlappingOverload]
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -817,6 +853,7 @@ async def execute_activity_class(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -837,6 +874,7 @@ async def execute_activity_class(
     return await _Runtime.current().workflow_start_activity(
         activity,
         *temporalio.common._arg_or_args(arg, args),
+        try_execute_locally=try_execute_locally,
         task_queue=task_queue,
         result_type=None,
         schedule_to_close_timeout=schedule_to_close_timeout,
@@ -858,6 +896,7 @@ async def execute_activity_class(
 def start_activity_method(
     activity: MethodAsyncNoParam[SelfType, ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -878,6 +917,7 @@ def start_activity_method(
 def start_activity_method(
     activity: MethodSyncNoParam[SelfType, ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -899,6 +939,7 @@ def start_activity_method(
     activity: MethodAsyncSingleParam[SelfType, ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -920,6 +961,7 @@ def start_activity_method(
     activity: MethodSyncSingleParam[SelfType, ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -941,6 +983,7 @@ def start_activity_method(
     activity: Callable[Concatenate[SelfType, MultiParamSpec], Awaitable[ReturnType]],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -962,6 +1005,7 @@ def start_activity_method(
     activity: Callable[Concatenate[SelfType, MultiParamSpec], ReturnType],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -982,6 +1026,7 @@ def start_activity_method(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1002,6 +1047,7 @@ def start_activity_method(
     return _Runtime.current().workflow_start_activity(
         activity,
         *temporalio.common._arg_or_args(arg, args),
+        try_execute_locally=try_execute_locally,
         task_queue=task_queue,
         result_type=None,
         schedule_to_close_timeout=schedule_to_close_timeout,
@@ -1023,6 +1069,7 @@ def start_activity_method(
 async def execute_activity_method(
     activity: MethodAsyncNoParam[SelfType, ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1043,6 +1090,7 @@ async def execute_activity_method(
 async def execute_activity_method(
     activity: MethodSyncNoParam[SelfType, ReturnType],
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1064,6 +1112,7 @@ async def execute_activity_method(
     activity: MethodAsyncSingleParam[SelfType, ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1085,6 +1134,7 @@ async def execute_activity_method(
     activity: MethodSyncSingleParam[SelfType, ParamType, ReturnType],
     arg: ParamType,
     *,
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1106,6 +1156,7 @@ async def execute_activity_method(
     activity: Callable[Concatenate[SelfType, MultiParamSpec], Awaitable[ReturnType]],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1127,6 +1178,7 @@ async def execute_activity_method(
     activity: Callable[Concatenate[SelfType, MultiParamSpec], ReturnType],
     *,
     args: Sequence[Any],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1147,6 +1199,7 @@ async def execute_activity_method(
     arg: Any = temporalio.common._arg_unset,
     *,
     args: Sequence[Any] = [],
+    try_execute_locally: bool = False,
     task_queue: str | None = None,
     schedule_to_close_timeout: timedelta | None = None,
     schedule_to_start_timeout: timedelta | None = None,
@@ -1169,6 +1222,7 @@ async def execute_activity_method(
     return await _Runtime.current().workflow_start_activity(
         activity,
         *temporalio.common._arg_or_args(arg, args),
+        try_execute_locally=try_execute_locally,
         task_queue=task_queue,
         result_type=None,
         schedule_to_close_timeout=schedule_to_close_timeout,

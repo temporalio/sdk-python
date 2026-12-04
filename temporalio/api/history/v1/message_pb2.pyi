@@ -1055,6 +1055,7 @@ class WorkflowTaskCompletedEventAttributes(google.protobuf.message.Message):
     WORKER_DEPLOYMENT_VERSION_FIELD_NUMBER: builtins.int
     WORKER_DEPLOYMENT_NAME_FIELD_NUMBER: builtins.int
     DEPLOYMENT_VERSION_FIELD_NUMBER: builtins.int
+    WORKFLOW_HISTORY_FORMAT_FIELD_NUMBER: builtins.int
     scheduled_event_id: builtins.int
     """The id of the `WORKFLOW_TASK_SCHEDULED` event this task corresponds to"""
     started_event_id: builtins.int
@@ -1080,6 +1081,14 @@ class WorkflowTaskCompletedEventAttributes(google.protobuf.message.Message):
     worker_deployment_name: builtins.str
     """The name of Worker Deployment that completed this task. Must be set if `versioning_behavior`
     is set. This value updates workflow execution's `worker_deployment_name`.
+    """
+    workflow_history_format: (
+        temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType
+    )
+    """History format used for this completion. The first successful completion
+    selects the format for the execution; later completions retain it.
+    Unspecified on older completions means legacy. Readers of a new-format
+    task must account for command events before this completion event.
     """
     @property
     def worker_version(self) -> temporalio.api.common.v1.message_pb2.WorkerVersionStamp:
@@ -1138,6 +1147,7 @@ class WorkflowTaskCompletedEventAttributes(google.protobuf.message.Message):
         worker_deployment_name: builtins.str = ...,
         deployment_version: temporalio.api.deployment.v1.message_pb2.WorkerDeploymentVersion
         | None = ...,
+        workflow_history_format: temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1181,6 +1191,8 @@ class WorkflowTaskCompletedEventAttributes(google.protobuf.message.Message):
             b"worker_deployment_version",
             "worker_version",
             b"worker_version",
+            "workflow_history_format",
+            b"workflow_history_format",
         ],
     ) -> None: ...
 

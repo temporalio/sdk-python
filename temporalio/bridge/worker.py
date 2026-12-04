@@ -60,6 +60,10 @@ class WorkerConfig:
     plugins: Sequence[tuple[str, str]]
     storage_drivers: set[str]
     disable_payload_error_limit: bool
+    use_workflow_task_lease: bool = False
+    max_workflow_task_lease_duration_micros: int | None = None
+    max_workflow_task_lease_events: int | None = None
+    omit_completed_speculative_activity_inputs: bool = False
 
 
 @dataclass

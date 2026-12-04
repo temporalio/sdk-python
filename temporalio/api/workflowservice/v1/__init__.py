@@ -119,6 +119,7 @@ from .request_response_pb2 import (
     PauseActivityResponse,
     PauseWorkflowExecutionRequest,
     PauseWorkflowExecutionResponse,
+    PendingActivityHandoff,
     PollActivityExecutionRequest,
     PollActivityExecutionResponse,
     PollActivityTaskQueueRequest,
@@ -245,6 +246,7 @@ from .request_response_pb2 import (
     UpdateWorkflowExecutionResponse,
     ValidateWorkerDeploymentVersionComputeConfigRequest,
     ValidateWorkerDeploymentVersionComputeConfigResponse,
+    WorkflowTaskCommandOrEvent,
 )
 
 __all__ = [
@@ -368,6 +370,7 @@ __all__ = [
     "PauseActivityResponse",
     "PauseWorkflowExecutionRequest",
     "PauseWorkflowExecutionResponse",
+    "PendingActivityHandoff",
     "PollActivityExecutionRequest",
     "PollActivityExecutionResponse",
     "PollActivityTaskQueueRequest",
@@ -494,6 +497,7 @@ __all__ = [
     "UpdateWorkflowExecutionResponse",
     "ValidateWorkerDeploymentVersionComputeConfigRequest",
     "ValidateWorkerDeploymentVersionComputeConfigResponse",
+    "WorkflowTaskCommandOrEvent",
 ]
 
 # gRPC is optional

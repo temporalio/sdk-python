@@ -1084,28 +1084,42 @@ class WorkerCommand(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     CANCEL_ACTIVITY_FIELD_NUMBER: builtins.int
+    WORKFLOW_TASK_NOTIFICATION_FIELD_NUMBER: builtins.int
     @property
     def cancel_activity(self) -> global___CancelActivityCommand: ...
+    @property
+    def workflow_task_notification(self) -> global___WorkflowTaskNotification: ...
     def __init__(
         self,
         *,
         cancel_activity: global___CancelActivityCommand | None = ...,
+        workflow_task_notification: global___WorkflowTaskNotification | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_task_notification",
+            b"workflow_task_notification",
         ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_task_notification",
+            b"workflow_task_notification",
         ],
     ) -> None: ...
     def WhichOneof(
         self, oneof_group: typing.Literal["type", b"type"]
-    ) -> typing.Literal["cancel_activity"] | None: ...
+    ) -> typing.Literal["cancel_activity", "workflow_task_notification"] | None: ...
 
 global___WorkerCommand = WorkerCommand
 
@@ -1135,28 +1149,43 @@ class WorkerCommandResult(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     CANCEL_ACTIVITY_FIELD_NUMBER: builtins.int
+    WORKFLOW_TASK_NOTIFICATION_FIELD_NUMBER: builtins.int
     @property
     def cancel_activity(self) -> global___CancelActivityResult: ...
+    @property
+    def workflow_task_notification(self) -> global___WorkflowTaskNotificationResult: ...
     def __init__(
         self,
         *,
         cancel_activity: global___CancelActivityResult | None = ...,
+        workflow_task_notification: global___WorkflowTaskNotificationResult
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_task_notification",
+            b"workflow_task_notification",
         ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_task_notification",
+            b"workflow_task_notification",
         ],
     ) -> None: ...
     def WhichOneof(
         self, oneof_group: typing.Literal["type", b"type"]
-    ) -> typing.Literal["cancel_activity"] | None: ...
+    ) -> typing.Literal["cancel_activity", "workflow_task_notification"] | None: ...
 
 global___WorkerCommandResult = WorkerCommandResult
 
@@ -1173,3 +1202,86 @@ class CancelActivityResult(google.protobuf.message.Message):
     ) -> None: ...
 
 global___CancelActivityResult = CancelActivityResult
+
+@typing.final
+class WorkflowTaskNotification(google.protobuf.message.Message):
+    """Experimental. Notifies the worker of a change affecting a leased Workflow Task attempt.
+    A worker ignores notifications for attempts it no longer holds.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    class _Reason:
+        ValueType = typing.NewType("ValueType", builtins.int)
+        V: typing_extensions.TypeAlias = ValueType
+
+    class _ReasonEnumTypeWrapper(
+        google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[
+            WorkflowTaskNotification._Reason.ValueType
+        ],
+        builtins.type,
+    ):
+        DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+        REASON_UNSPECIFIED: WorkflowTaskNotification._Reason.ValueType  # 0
+        REASON_EXTERNAL_WORK_PENDING: WorkflowTaskNotification._Reason.ValueType  # 1
+        """External input is waiting. Complete the current task at a safe point with its
+        ordered commands and events and any pending speculative Activity handoffs. The server can then
+        deliver the input on a subsequent task.
+        """
+        REASON_TASK_INVALIDATED: WorkflowTaskNotification._Reason.ValueType  # 2
+        """The attempt is no longer valid, for example because the workflow was terminated or
+        timed out. Stop speculative work where possible and discard uncommitted events.
+        """
+
+    class Reason(_Reason, metaclass=_ReasonEnumTypeWrapper): ...
+    REASON_UNSPECIFIED: WorkflowTaskNotification.Reason.ValueType  # 0
+    REASON_EXTERNAL_WORK_PENDING: WorkflowTaskNotification.Reason.ValueType  # 1
+    """External input is waiting. Complete the current task at a safe point with its
+    ordered commands and events and any pending speculative Activity handoffs. The server can then
+    deliver the input on a subsequent task.
+    """
+    REASON_TASK_INVALIDATED: WorkflowTaskNotification.Reason.ValueType  # 2
+    """The attempt is no longer valid, for example because the workflow was terminated or
+    timed out. Stop speculative work where possible and discard uncommitted events.
+    """
+
+    TASK_TOKEN_FIELD_NUMBER: builtins.int
+    REASON_FIELD_NUMBER: builtins.int
+    task_token: builtins.bytes
+    """The original task token identifying the attempt affected by the notification."""
+    reason: global___WorkflowTaskNotification.Reason.ValueType
+    """The reason for the notification."""
+    def __init__(
+        self,
+        *,
+        task_token: builtins.bytes = ...,
+        reason: global___WorkflowTaskNotification.Reason.ValueType = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal["reason", b"reason", "task_token", b"task_token"],
+    ) -> None: ...
+
+global___WorkflowTaskNotification = WorkflowTaskNotification
+
+@typing.final
+class WorkflowTaskNotificationResult(google.protobuf.message.Message):
+    """Experimental. Acknowledges receipt of a Workflow Task notification, not completion
+    of the action requested by it.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    TASK_TOKEN_MATCHED_FIELD_NUMBER: builtins.int
+    task_token_matched: builtins.bool
+    """Whether the worker still held the attempt identified by the notification."""
+    def __init__(
+        self,
+        *,
+        task_token_matched: builtins.bool = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["task_token_matched", b"task_token_matched"]
+    ) -> None: ...
+
+global___WorkflowTaskNotificationResult = WorkflowTaskNotificationResult

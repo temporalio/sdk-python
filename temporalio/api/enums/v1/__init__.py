@@ -72,6 +72,7 @@ from .workflow_pb2 import (
     TimeoutType,
     VersioningBehavior,
     WorkflowExecutionStatus,
+    WorkflowHistoryFormat,
     WorkflowIdConflictPolicy,
     WorkflowIdReusePolicy,
 )
@@ -139,6 +140,7 @@ __all__ = [
     "WorkerStatus",
     "WorkerVersioningMode",
     "WorkflowExecutionStatus",
+    "WorkflowHistoryFormat",
     "WorkflowIdConflictPolicy",
     "WorkflowIdReusePolicy",
     "WorkflowRuleActionScope",

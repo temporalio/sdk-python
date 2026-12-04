@@ -366,8 +366,11 @@ class StartTimer(google.protobuf.message.Message):
 
     SEQ_FIELD_NUMBER: builtins.int
     START_TO_FIRE_TIMEOUT_FIELD_NUMBER: builtins.int
+    TRY_EXECUTE_LOCALLY_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number, used as the operation identifier"""
+    try_execute_locally: builtins.bool
+    """Allow Core to fire this Timer speculatively, before committing its start to the server."""
     @property
     def start_to_fire_timeout(self) -> google.protobuf.duration_pb2.Duration: ...
     def __init__(
@@ -375,6 +378,7 @@ class StartTimer(google.protobuf.message.Message):
         *,
         seq: builtins.int = ...,
         start_to_fire_timeout: google.protobuf.duration_pb2.Duration | None = ...,
+        try_execute_locally: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -383,7 +387,12 @@ class StartTimer(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "seq", b"seq", "start_to_fire_timeout", b"start_to_fire_timeout"
+            "seq",
+            b"seq",
+            "start_to_fire_timeout",
+            b"start_to_fire_timeout",
+            "try_execute_locally",
+            b"try_execute_locally",
         ],
     ) -> None: ...
 
@@ -446,6 +455,7 @@ class ScheduleActivity(google.protobuf.message.Message):
     DO_NOT_EAGERLY_EXECUTE_FIELD_NUMBER: builtins.int
     VERSIONING_INTENT_FIELD_NUMBER: builtins.int
     PRIORITY_FIELD_NUMBER: builtins.int
+    TRY_EXECUTE_LOCALLY_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number, used as the operation identifier"""
     activity_id: builtins.str
@@ -463,6 +473,8 @@ class ScheduleActivity(google.protobuf.message.Message):
         temporalio.bridge.proto.common.common_pb2.VersioningIntent.ValueType
     )
     """Whether this activity should run on a worker with a compatible build id or not."""
+    try_execute_locally: builtins.bool
+    """Allow Core to run this ordinary Activity speculatively, before committing its schedule."""
     @property
     def headers(
         self,
@@ -536,6 +548,7 @@ class ScheduleActivity(google.protobuf.message.Message):
         do_not_eagerly_execute: builtins.bool = ...,
         versioning_intent: temporalio.bridge.proto.common.common_pb2.VersioningIntent.ValueType = ...,
         priority: temporalio.api.common.v1.message_pb2.Priority | None = ...,
+        try_execute_locally: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -585,6 +598,8 @@ class ScheduleActivity(google.protobuf.message.Message):
             b"start_to_close_timeout",
             "task_queue",
             b"task_queue",
+            "try_execute_locally",
+            b"try_execute_locally",
             "versioning_intent",
             b"versioning_intent",
         ],

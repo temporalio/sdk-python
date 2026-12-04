@@ -285,6 +285,7 @@ class StartActivityInput:
     # The types may be absent
     arg_types: list[type] | None
     ret_type: type | None
+    try_execute_locally: bool = False
 
 
 @dataclass
