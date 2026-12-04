@@ -10,26 +10,11 @@ from datetime import timedelta
 
 import google.protobuf.message
 
-from temporalio.api.enums.v1 import StreamErrorReason, StreamIdConflictPolicy
-from temporalio.api.stream.v1 import (
-    ActivityAttempt,
-    LocalActivityAttempt,
-    Producer,
-    StreamRecord,
-    WorkflowTaskAttempt,
-)
-from temporalio.api.streamservice.v1 import (
-    AppendRecordsRequest,
-    AppendRecordsResponse,
-    CreateStreamRequest,
-    CreateStreamResponse,
-    DescribeStreamRequest,
-    DescribeStreamResponse,
-    ReadRecordsRequest,
-    ReadRecordsResponse,
-)
-from temporalio.client._stream_store import StreamStore
-from temporalio.exceptions import StreamError
+import temporalio.api.enums.v1
+import temporalio.api.stream.v1
+import temporalio.api.streamservice.v1
+import temporalio.exceptions
+import temporalio.streams
 
 _Attempt = tuple[int, ...]
 
@@ -38,18 +23,14 @@ _Attempt = tuple[int, ...]
 class _Batch:
     attempt: _Attempt
     request_id: str
-    response: AppendRecordsResponse
+    response: temporalio.api.streamservice.v1.AppendRecordsResponse
 
 
 @dataclass
 class _Writer:
-    """What a Stream keeps for one Producer."""
-
     window: collections.deque[_Batch]
-    """The last batches that the Producer wrote, oldest first."""
 
     newest: _Attempt = ()
-    """The Producer's latest attempt that wrote."""
 
 
 @dataclass
@@ -60,7 +41,7 @@ class _Stream:
     expires_at: float
     """Event loop time at which the Stream expires."""
 
-    records: list[StreamRecord] = field(default_factory=list)
+    records: list[temporalio.api.stream.v1.StreamRecord] = field(default_factory=list)
     writers: dict[bytes, _Writer] = field(default_factory=dict)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
     """Set at the next append that writes, which then puts a new event here."""
@@ -70,14 +51,14 @@ class _Stream:
         return self.records[-1].offset if self.records else b""
 
 
-class MemoryStreamStore(StreamStore):
+class MemoryStreamStore(temporalio.streams.StreamStore):
     """Stream Store that keeps its Streams in the memory of this process.
 
-    It's for tests and local runs, and it shows what a Store does. A client and a
-    Worker share Streams only through the same instance, in one event loop.
+    Use it for tests and local runs. Share one instance between clients and
+    Workers in the same event loop.
 
     The Store has no batch limit of its own. The limits come from the caller's
-    :py:class:`temporalio.client.StreamConfig`. A read with no ``max_records`` or
+    :py:class:`temporalio.streams.StreamConfig`. A read with no ``max_records`` or
     no ``max_bytes`` has no limit of that kind.
 
     .. warning::
@@ -95,7 +76,7 @@ class MemoryStreamStore(StreamStore):
         """Create a memory Store.
 
         Args:
-            name: The Store name in a :py:class:`temporalio.client.StreamConfig`.
+            name: The Store name in a :py:class:`temporalio.streams.StreamConfig`.
             retention: How long a Stream lives after its create or its last append
                 that wrote a batch. Defaults to 7 days. A resend, or a create of
                 an existing Stream, doesn't restart it.
@@ -119,28 +100,34 @@ class MemoryStreamStore(StreamStore):
         return self._name
 
     async def create_stream(
-        self, request: CreateStreamRequest, *, request_id: str
-    ) -> CreateStreamResponse:
+        self,
+        request: temporalio.api.streamservice.v1.CreateStreamRequest,
+        *,
+        request_id: str,
+    ) -> temporalio.api.streamservice.v1.CreateStreamResponse:
         """See base class."""
         stream_id = request.stream_id
         if stream_id not in self._streams:
             self._streams[stream_id] = _Stream(request_id, self._expiry())
-            return CreateStreamResponse(created=True)
+            return temporalio.api.streamservice.v1.CreateStreamResponse(created=True)
         stream = self._stream(stream_id)
         # An empty request id identifies no create, so it never matches.
         if request_id and request_id == stream.request_id:
-            return CreateStreamResponse(created=True)
-        use_existing = StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
+            return temporalio.api.streamservice.v1.CreateStreamResponse(created=True)
+        use_existing = temporalio.api.enums.v1.StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
         if request.id_conflict_policy == use_existing:
-            return CreateStreamResponse(created=False)
-        raise StreamError(
+            return temporalio.api.streamservice.v1.CreateStreamResponse(created=False)
+        raise temporalio.exceptions.StreamError(
             f"The Stream '{stream_id}' already exists",
-            reason=StreamErrorReason.STREAM_ERROR_REASON_ALREADY_EXISTS,
+            reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_ALREADY_EXISTS,
         )
 
     async def append_records(
-        self, request: AppendRecordsRequest, *, request_id: str
-    ) -> AppendRecordsResponse:
+        self,
+        request: temporalio.api.streamservice.v1.AppendRecordsRequest,
+        *,
+        request_id: str,
+    ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
         key, attempt = _producer_key(request.producer), _attempt(request.producer)
@@ -155,14 +142,14 @@ class MemoryStreamStore(StreamStore):
             raise _fenced(request.stream_id)
         first = len(stream.records) + 1
         stream.records.extend(
-            StreamRecord(
+            temporalio.api.stream.v1.StreamRecord(
                 producer=request.producer,
                 body=record.body,
                 offset=(first + at).to_bytes(8, "big"),
             )
             for at, record in enumerate(request.records)
         )
-        response = AppendRecordsResponse(
+        response = temporalio.api.streamservice.v1.AppendRecordsResponse(
             first_offset=first.to_bytes(8, "big"), last_offset=stream.last_offset
         )
         writer.newest = attempt
@@ -172,14 +159,16 @@ class MemoryStreamStore(StreamStore):
         self._notify(stream)
         return response
 
-    async def read_records(self, request: ReadRecordsRequest) -> ReadRecordsResponse:
+    async def read_records(
+        self, request: temporalio.api.streamservice.v1.ReadRecordsRequest
+    ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
         if request.after_offset > stream.last_offset:
-            raise StreamError(
+            raise temporalio.exceptions.StreamError(
                 f"The after_offset of the read is past the newest offset of the "
                 f"Stream '{request.stream_id}'",
-                reason=StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH,
+                reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH,
             )
         start = bisect.bisect_right(
             stream.records, request.after_offset, key=lambda record: record.offset
@@ -193,7 +182,7 @@ class MemoryStreamStore(StreamStore):
             except TimeoutError:
                 pass
             self._stream(request.stream_id)
-        page: list[StreamRecord] = []
+        page: list[temporalio.api.stream.v1.StreamRecord] = []
         page_bytes = 0
         for record in stream.records[start:]:
             if request.max_records and len(page) == request.max_records:
@@ -203,26 +192,28 @@ class MemoryStreamStore(StreamStore):
             if request.max_bytes and page and page_bytes > request.max_bytes:
                 break
             page.append(record)
-        return ReadRecordsResponse(records=page)
+        return temporalio.api.streamservice.v1.ReadRecordsResponse(records=page)
 
     async def describe_stream(
-        self, request: DescribeStreamRequest
-    ) -> DescribeStreamResponse:
+        self, request: temporalio.api.streamservice.v1.DescribeStreamRequest
+    ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
-        return DescribeStreamResponse(last_offset=stream.last_offset)
+        return temporalio.api.streamservice.v1.DescribeStreamResponse(
+            last_offset=stream.last_offset
+        )
 
     def _stream(self, stream_id: str) -> _Stream:
         stream = self._streams.get(stream_id)
         if stream is None:
-            raise StreamError(
+            raise temporalio.exceptions.StreamError(
                 f"The Stream '{stream_id}' doesn't exist",
-                reason=StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND,
+                reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND,
             )
         if self._now() >= stream.expires_at:
-            raise StreamError(
+            raise temporalio.exceptions.StreamError(
                 f"The Stream '{stream_id}' expired",
-                reason=StreamErrorReason.STREAM_ERROR_REASON_EXPIRED,
+                reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED,
             )
         return stream
 
@@ -237,22 +228,24 @@ class MemoryStreamStore(StreamStore):
         stream.changed = asyncio.Event()
 
 
-def _fenced(stream_id: str) -> StreamError:
-    return StreamError(
+def _fenced(stream_id: str) -> temporalio.exceptions.StreamError:
+    return temporalio.exceptions.StreamError(
         f"A later attempt of the Producer has written to the Stream '{stream_id}'",
-        reason=StreamErrorReason.STREAM_ERROR_REASON_FENCED,
+        reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED,
     )
 
 
-def _kind(producer: Producer) -> google.protobuf.message.Message:
+def _kind(
+    producer: temporalio.api.stream.v1.Producer,
+) -> google.protobuf.message.Message:
     name = producer.WhichOneof("kind")
     assert name, "The SDK refuses a Producer with no kind before a Store gets it"
     return getattr(producer, name)
 
 
-def _producer_key(producer: Producer) -> bytes:
+def _producer_key(producer: temporalio.api.stream.v1.Producer) -> bytes:
     """Return a Producer's identity, which is its kind and ids without its attempt."""
-    key = Producer()
+    key = temporalio.api.stream.v1.Producer()
     key.CopyFrom(producer)
     kind = _kind(key)
     if "attempt" in kind.DESCRIPTOR.fields_by_name:
@@ -260,7 +253,7 @@ def _producer_key(producer: Producer) -> bytes:
     return key.SerializeToString(deterministic=True)
 
 
-def _attempt(producer: Producer) -> _Attempt:
+def _attempt(producer: temporalio.api.stream.v1.Producer) -> _Attempt:
     """Return a value that orders the attempts of one Producer, as SDK Core's
     attempt key does.
 
@@ -270,12 +263,16 @@ def _attempt(producer: Producer) -> _Attempt:
     counts as zero. So every client write has the same attempt.
     """
     attempt = getattr(_kind(producer), "attempt", None)
-    task, scheduled, number = WorkflowTaskAttempt(), ActivityAttempt(), 0
-    if isinstance(attempt, WorkflowTaskAttempt):
+    task, scheduled, number = (
+        temporalio.api.stream.v1.WorkflowTaskAttempt(),
+        temporalio.api.stream.v1.ActivityAttempt(),
+        0,
+    )
+    if isinstance(attempt, temporalio.api.stream.v1.WorkflowTaskAttempt):
         task = attempt
-    elif isinstance(attempt, LocalActivityAttempt):
+    elif isinstance(attempt, temporalio.api.stream.v1.LocalActivityAttempt):
         task, number = attempt.task, attempt.attempt
-    elif isinstance(attempt, ActivityAttempt):
+    elif isinstance(attempt, temporalio.api.stream.v1.ActivityAttempt):
         scheduled, number = attempt, attempt.attempt
     fields = (
         task.started_event_id,

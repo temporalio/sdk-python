@@ -3,7 +3,7 @@
 > This package is experimental. Its API can change.
 
 `temporalio.contrib.streams` supports the SDK's Stream API. Configure Stores with
-`stream_config=StreamConfig(stores=[...])`. Use `create_stream` or `get_stream`
+`stream_config=temporalio.streams.StreamConfig(stores=[...])`. Use `create_stream` or `get_stream`
 on the client or `temporalio.workflow` to get a `Stream`.
 
 `temporalio.contrib.workflow_streams` is a separate API that stores events in
