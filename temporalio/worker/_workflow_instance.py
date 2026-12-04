@@ -510,9 +510,26 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._is_replaying = act.is_replaying
         self._current_thread_id = threading.get_ident()
         self._current_internal_flags = act.available_internal_flags
-        self._single_batch_activation = self._workflow_logic_flag_enabled(
+        # Histories that use the original single-batch flag must keep its
+        # workflow-wide cancellation check, so do not check the newer flag.
+        self._apply_jobs_first_flag = (
             _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
+            not in self._current_internal_flags
+            and self._workflow_logic_flag_enabled(
+                _WorkflowLogicFlag.APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS
+            )
         )
+        # Check the original single-batch flag last, so a run that uses the
+        # newer flag never records it.
+        self._single_batch_flag = (
+            not self._apply_jobs_first_flag
+            and self._workflow_logic_flag_enabled(
+                _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
+            )
+        )
+        # Both flags apply all jobs before running tasks. They differ only in
+        # how they send cancellation.
+        single_batch_activation = self._single_batch_flag or self._apply_jobs_first_flag
         # Check this flag before queries can arrive,
         # even when no input needs decoding.
         self._workflow_logic_flag_enabled(_WorkflowLogicFlag.DECODE_DATETIME_PROXIES)
@@ -545,7 +562,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             if start_job:
                 self._workflow_input = self._make_workflow_input(start_job)
 
-            if self._single_batch_activation:
+            if single_batch_activation:
                 # Applying every job before giving workflow tasks a chance to
                 # run prevents their order in the activation from hiding state
                 # that arrived in the same workflow task.
@@ -713,7 +730,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             # workflow the ability to receive the cancellation, so we must defer
             # this cancellation to the next iteration of the event loop.
             self.call_soon(self._primary_task.cancel)
-        elif self._single_batch_activation:
+        elif self._single_batch_flag or self._apply_jobs_first_flag:
             # Initialization is the only job that creates the primary task, so
             # retain a same-activation cancellation until that task exists.
             self._cancel_primary_task_pending = True
@@ -2041,7 +2058,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         # cancellation and keep going.
         def cancellation_arrived() -> bool:
             return (
-                self._single_batch_activation
+                self._single_batch_flag
                 and not cancellation_requested_before
                 and self._cancel_reason is not None
             )
@@ -2058,12 +2075,17 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             else None
         )
         markers = _capture_event_group_markers(event_groups)
-        # asyncio.wait_for() starts its timer from this task, so the options are
-        # set in the task's context and reset once the wait ends
+        # Scope the timer options so later timers in this task don't inherit them.
         token = _TimerOptionsCtxVar.set(
             _TimerOptions(user_metadata=user_metadata, event_group_markers=markers)
         )
         try:
+            if self._apply_jobs_first_flag:
+                # A direct await lets the waiting task arbitrate cancellation
+                # and readiness without bypassing shielding or using wait_for.
+                async with asyncio.timeout(timeout):
+                    await fut
+                return
             await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
             if cancellation_arrived():
@@ -2248,6 +2270,11 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         def apply_child_cancel_error(
             err: asyncio.CancelledError,
         ) -> None:
+            if self._apply_jobs_first_flag and handle._result_fut.done():
+                # Core fails the task on a cancel for a terminated child, and a
+                # child with a result needs no cancel. Without flag 4, keep the
+                # old commands.
+                return
             cancel_command = self._add_command()
             # Send a cancel request to the child, forwarding the msg passed to
             # Task.cancel(msg) (if any) as the cancellation reason.
@@ -2285,7 +2312,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         await self._await_temporal_operation(
             handle._start_fut,
             apply_child_cancel_error,
-            reraise_on_workflow_cancellation=True,
+            is_start=True,
         )
         return handle
 
@@ -2362,7 +2389,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         await self._await_temporal_operation(
             handle._start_fut,
             lambda _err: handle._apply_cancel_command(self._add_command()),
-            reraise_on_workflow_cancellation=True,
+            is_start=True,
         )
         return handle
 
@@ -2414,7 +2441,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         ],
         *,
         completed_cancellation_flag: _WorkflowLogicFlag | None = None,
-        reraise_on_workflow_cancellation: bool = False,
+        is_start: bool = False,
     ) -> _T:
         while True:
             try:
@@ -2423,19 +2450,16 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 # custom shield also avoids spurious error logs on Python 3.11+.
                 return await _shield_await(fut)
             except asyncio.CancelledError as err:
-                if fut.done():
-                    # Retrying the shield after both futures become ready would
-                    # return the result and erase the task cancellation.
-                    if self._single_batch_activation:
-                        raise
-                    if completed_cancellation_flag is not None and (
-                        not self._is_replaying
-                        or completed_cancellation_flag in self._current_internal_flags
-                    ):
-                        self._current_completion.successful.used_internal_flags.append(
-                            completed_cancellation_flag
-                        )
-                        raise
+                # Retrying the shield after both futures become ready would
+                # return the result and erase the task cancellation.
+                if fut.done() and self._cancellation_wins_over_result(
+                    completed_cancellation_flag
+                ):
+                    if is_start and self._apply_jobs_first_flag:
+                        # A start that raises gives the caller no handle, so
+                        # the caller cannot cancel the operation itself.
+                        apply_cancel(err)
+                    raise
 
                 apply_cancel(err)
 
@@ -2444,9 +2468,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 if (task := asyncio.current_task()) is not None:
                     task.uncancel()
 
-                if reraise_on_workflow_cancellation and (
-                    self._cancel_reason is not None or self._deleting
-                ):
+                if is_start and (self._cancel_reason is not None or self._deleting):
                     raise
 
     async def _cancel_external_workflow(
@@ -2464,6 +2486,33 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
 
         # Wait until done (there is no cancelling a cancel request)
         await done_fut
+
+    def _cancellation_wins_over_result(
+        self, completed_cancellation_flag: _WorkflowLogicFlag | None
+    ) -> bool:
+        """Decide whether a task cancellation wins over a result that is ready.
+
+        The caller uses this when its task is cancelled after the operation
+        result is already available. True means the caller must raise the
+        cancellation. False means the caller sends the cancel request and can
+        still return the result, which is the legacy behavior.
+
+        Flag 2 and flag 4 always give the cancellation priority. Otherwise,
+        ``completed_cancellation_flag`` (flag 1 for activities) gives it
+        priority. On a new workflow task this call records that flag. On replay
+        the flag applies only if history holds it.
+        """
+        if self._single_batch_flag or self._apply_jobs_first_flag:
+            return True
+        if completed_cancellation_flag is None or (
+            self._is_replaying
+            and completed_cancellation_flag not in self._current_internal_flags
+        ):
+            return False
+        self._current_completion.successful.used_internal_flags.append(
+            completed_cancellation_flag
+        )
+        return True
 
     def _check_condition(self, fn: Callable[[], bool], fut: asyncio.Future) -> bool:
         if fn():
