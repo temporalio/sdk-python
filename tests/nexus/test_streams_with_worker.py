@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+import temporalio.streams
 import temporalio.streams.workflow
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType, TaskQueueType
@@ -16,7 +17,7 @@ from temporalio.api.streamservice.v1 import (
 )
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
-from temporalio.client import Client, StreamConfig
+from temporalio.client import Client
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.nexus.system.stream_service import (
@@ -453,7 +454,9 @@ async def test_a_replay_fails_when_the_selector_picks_another_store(
             def select(_: Any) -> FaultStore:
                 return picked
 
-            config = StreamConfig([first, second], store_selector=select)
+            config = temporalio.streams.StreamConfig(
+                [first, second], store_selector=select
+            )
             replay = Replayer(workflows=[_AppendOnceWorkflow], stream_config=config)
             if picked is first:
                 await replay.replay_workflow(ran.history)
