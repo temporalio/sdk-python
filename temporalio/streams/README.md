@@ -38,3 +38,10 @@ A read needs a body type to decode the Records, so pass `body_type=` or a typed 
 such as `StreamRef[str](id=...)` to `get_stream`. A ref without a body type raises
 `TypeError` when read. A Stream from `create_stream` without a body type accepts any
 body.
+
+## Workflow calls
+
+- Appends are at-least-once. A Workflow Task retry can write its batch again.
+- Store outages and missing Stores fail the Workflow Task. Workflow code cannot suppress those failures.
+- Create and describe calls use Local Activities and pass through Worker interceptors.
+- Await each call before the Workflow completes. Calls left pending can be dropped.
