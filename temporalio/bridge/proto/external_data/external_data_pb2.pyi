@@ -368,11 +368,15 @@ global___StreamFailure = StreamFailure
 
 @typing.final
 class StreamReadMarkerData(google.protobuf.message.Message):
-    """The data of a `core_stream_read` marker. Core records one in each activation in which Workflow
-    code got the page of a read. An empty marker keeps a task with an open read and no open append
-    apart from the next task when chunking is on. The marker keeps the starting offset, Record count
-    and digest of each page so replay can verify the Records it reads from the Store.
-    Its JSON uses Base64 for offsets and the digest, as for append offsets.
+    """The JSON data of a `core_stream_read` marker. Core records one marker for each activation that
+    gives Workflow code the result of a read. The marker doesn't hold the Records of a page. It
+    holds the offset that the page starts after, the number of its Records and a digest of them. A
+    replay reads the Records from the Store again and checks them against the digest. The `bytes`
+    fields are Base64 in the JSON.
+
+    A marker can have no result. Core records one when a Workflow Task completes with no other
+    event while Workflow code waits for a read. Without an event, a replay can't see where that
+    task ended.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -383,7 +387,9 @@ class StreamReadMarkerData(google.protobuf.message.Message):
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         global___StreamReadResult
-    ]: ...
+    ]:
+        """The results that Workflow code got in the activation."""
+
     def __init__(
         self,
         *,
@@ -395,6 +401,8 @@ global___StreamReadMarkerData = StreamReadMarkerData
 
 @typing.final
 class StreamReadResult(google.protobuf.message.Message):
+    """The result of one read, as Workflow code got it, without the Records."""
+
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     SEQ_FIELD_NUMBER: builtins.int
@@ -405,15 +413,18 @@ class StreamReadResult(google.protobuf.message.Message):
     PAGE_FIELD_NUMBER: builtins.int
     FAILURE_FIELD_NUMBER: builtins.int
     seq: builtins.int
+    """The `seq` of the `ReadStream` command."""
     stream_id: builtins.str
     store: builtins.str
-    """The name of the Store that the read used. For a ref with no Store name, it is the empty name
-    if the Worker has a Stream runtime under it, else the name of its only runtime.
+    """The name of the Store that the read used. For a command with no Store name, it's the name
+    that Core chose (see `AppendToStream`).
     """
     activation_index: builtins.int
-    """The index of the activation, within its Workflow Task, in which Workflow code got the result."""
+    """The activation that gave Workflow code the result. Activations count from 0 in each Workflow
+    Task.
+    """
     after_offset: builtins.bytes
-    """The `after_offset` of the read. A replay reads the Records of the page after it."""
+    """The `after_offset` of the command. A replay reads the Records of the page after it."""
     @property
     def page(self) -> global___StreamReadPage: ...
     @property
@@ -473,13 +484,14 @@ class StreamReadPage(google.protobuf.message.Message):
     RECORD_BYTES_FIELD_NUMBER: builtins.int
     WAIT_CUT_FIELD_NUMBER: builtins.int
     record_count: builtins.int
+    """The number of Records in the page."""
     digest: builtins.bytes
-    """A version byte, which is 1, and the first 16 bytes of SHA-256 over the Records in a
-    Core-owned encoding. Empty for no Records.
+    """A digest of the Records. It's a version byte, which is 1, and the first 16 bytes of a SHA-256
+    hash of the Records in an encoding that Core owns. It's empty for a page with no Record.
     """
     record_bytes: builtins.int
-    """The size of the Records, as the `max_bytes` of a read measures it. A replay asks the Store for
-    this much.
+    """The size of the Records in bytes, counted as the `max_bytes` of a read counts them. A replay
+    asks the Store for that many bytes.
     """
     wait_cut: builtins.bool
     """The `wait_cut` that Workflow code got with the page."""

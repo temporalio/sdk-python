@@ -2024,35 +2024,42 @@ global___AppendToStream = AppendToStream
 
 @typing.final
 class ReadStream(google.protobuf.message.Message):
-    """Reads one page after after_offset. A reader continues after the last Record it received until
-    an application Record tells it to stop.
-    ResolveStreamRead follows the ordering of ResolveStreamAppend.
+    """Reads one page of Records from a Stream. Core gives the page in a `ResolveStreamRead` job. To
+    read on, lang sends the next `ReadStream` with the offset of the last Record that it got. An
+    application Record tells a reader where to stop.
 
-    A page returns as soon as Records are available. After an empty page Core polls from the same
-    offset at most once per 100 ms until wait expires or the task reaches its read time.
-    StreamSettings.read_time defaults to half the task timeout and starts when replay ends.
-    An empty page reports wait_cut when the task read time shortens the wait.
-
-    Before completing a task, Core checks unanswered reads with a nonblocking Store call and a
-    one-second deadline. If the task has a command or a server message, it waits only for this check.
-    Core carries available Records into the next task when a command must go first. An empty
-    blocking read resumes on a later task. An idle Stream alone does not request another task.
-    A nonblocking read can return an empty page in the current task, even after the read deadline.
-
-    Each task delivers at most 16 MiB of encoded Records. After 256 read results, new reads wait
-    for the next task. Reads already running can finish. A single Record over 16 MiB gives a failed
-    job with stream_unsupported. A Store outage or an unanswered check fails the Workflow Task with
-    StreamStoreUnavailable. Lang must accept results it no longer awaits. The terminal Workflow
-    command drops unresolved reads.
-
-    Replay matches seq, Stream and after_offset. It rereads the recorded range and verifies the
-    Record count and digest. Retention must cover Workflow replay and later queries. Missing or
-    changed Records give a StreamReplay error. A missing runtime or unavailable Store fails the
-    Workflow Task, or the legacy query. Replay loads History in parts. The Store selection rules
-    are the same as for AppendToStream.
-
-    Negative limits or wait, an offset over 1024 bytes, or an invalid seq or Stream reference
-    fail the Workflow Task.
+    * Order. `ResolveStreamRead` jobs follow the ordering rule of `ResolveStreamAppend` jobs.
+    * Wait. A read gives its page as soon as the Stream has a Record after `after_offset`. A read
+      with a `wait` on a Stream that has none asks the Store again, at most once in 100 ms, until a
+      Record comes or the wait is over. A read with no `wait` gives the answer of the Store, which
+      can be a page with no Record.
+    * Read time. The reads of a Workflow Task keep the task waiting only for its read time,
+      `StreamSettings.read_time`. The default is half the Workflow Task timeout, and the time
+      starts when the replay of the task is over. A read whose wait the read time ends gives a page
+      with no Record and with `wait_cut` set. The read time doesn't end a read with no `wait`.
+    * Completion. Before a Workflow Task completes, each read with no answer gets one Store call
+      with no wait and with a deadline of one second. A task with a command or a message for the
+      server waits for nothing else. Records that this call gives while such a command waits come
+      in the next Workflow Task. A read with a `wait` that still has no Record goes on in a later
+      Workflow Task. A Stream with no new Record never makes Core ask for a Workflow Task.
+    * Limits. One Workflow Task gives at most 16 MiB of Records. After 256 read results in one
+      Workflow Task, a new read starts in the next one, and a read that already runs can finish. A
+      Record over 16 MiB resolves its read with a `stream_unsupported` failure.
+    * Failures. A read that the Store refuses resolves with a failure. A Store outage, or a Store
+      that doesn't answer the call before the completion, fails the Workflow Task with
+      `StreamStoreUnavailable`. So does a Worker with no runtime for the Store. A negative
+      `max_records`, `max_bytes` or `wait`, an `after_offset` over 1024 bytes, and a `seq` or
+      `stream` that isn't valid also fail the Workflow Task.
+    * Replay. Core takes the result that History has for the `seq`. A command with another Stream
+      or another `after_offset` than History has is a nondeterminism error. Core reads the Records
+      of the page from the Store again and checks their count and their digest. So the Store must
+      keep the Records for as long as the Workflow can replay or answer a query. Records that are
+      gone or changed give a `StreamReplayError`. A Store that is unavailable, and a Worker with no
+      runtime for the Store, fail the Workflow Task or the legacy query. Core reads the Records of
+      a long History in parts.
+    * Store. A `stream` with no Store name gets its Store as for `AppendToStream`.
+    * End of the Workflow. The command that ends the Workflow drops each read that has no result
+      yet. Lang must also accept a result that it no longer waits for.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -2064,23 +2071,23 @@ class ReadStream(google.protobuf.message.Message):
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     seq: builtins.int
-    """Lang's incremental sequence number for reads, starting at 1."""
+    """Lang's incremental sequence number for reads. It starts at 1."""
     after_offset: builtins.bytes
-    """The page has the Records after this offset. If it's empty, the page starts at the beginning
+    """The page has the Records after this offset. With no offset, the page starts at the beginning
     of the Stream.
     """
     max_records: builtins.int
-    """The maximum number of Records in the page, which is 256 if this is zero."""
+    """The maximum number of Records in the page. Zero is 256."""
     max_bytes: builtins.int
-    """Page size in encoded Record bytes. Zero selects 4 MiB. A single Record may exceed this
-    request limit up to the Workflow Task limit of 16 MiB.
+    """The maximum size of the Records in the page, in bytes. Zero is 4 MiB. A page can have one
+    Record over this size, up to the 16 MiB of a Workflow Task.
     """
     @property
     def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
     @property
     def wait(self) -> google.protobuf.duration_pb2.Duration:
-        """How long the read waits for a Record if the Stream has none after `after_offset`. If it's
-        unset, the read doesn't wait.
+        """How long the read waits for a Record if the Stream has none after `after_offset`. With no
+        `wait`, the read doesn't wait.
         """
 
     def __init__(

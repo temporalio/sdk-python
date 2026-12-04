@@ -66,12 +66,12 @@ class WorkflowActivation(google.protobuf.message.Message):
      in that same activation (prime example: cancelling not-wait-for-cancel activities). So, we do
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
-    * Stream results share this slot with local activity resolutions, for the same reason. Both
-     are recorded in markers that replay scans ahead for, and each marker entry has the index of
-     the activation that delivered it. Both kinds share that index. A task with a Stream marker
-     replays in its recorded activations, and so does each task of a History with chunking off.
-     Within one activation, Stream results go first, appends before reads and each in `seq`
-     order, then local activity resolutions.
+    * Stream results go in the same slot as local activity resolutions, for the same reason. Core
+     records both kinds in markers. A marker entry has the index of the activation that gave the
+     result, counted from 0 in its workflow task. When replaying a workflow task that has a Stream
+     marker, Core gives each result in the activation with that index. Inside one activation,
+     Stream results come first, appends before reads and each kind in `seq` order, and local
+     activity resolutions follow.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -1754,8 +1754,8 @@ global___StreamAppended = StreamAppended
 
 @typing.final
 class ResolveStreamRead(google.protobuf.message.Message):
-    """Each `ReadStream` gets one result unless Core drops it (see `ReadStream`).
-    Results use the ordering guarantees of `WorkflowActivation`.
+    """The result of a `ReadStream` command. Each command gets one result, unless the command that ends
+    the Workflow drops the read. The ordering rule for these jobs is in `WorkflowActivation`.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -1764,12 +1764,12 @@ class ResolveStreamRead(google.protobuf.message.Message):
     PAGE_FIELD_NUMBER: builtins.int
     FAILED_FIELD_NUMBER: builtins.int
     seq: builtins.int
-    """The `seq` of the `ReadStream`."""
+    """The `seq` of the `ReadStream` command."""
     @property
     def page(self) -> global___StreamPage: ...
     @property
     def failed(self) -> temporalio.api.failure.v1.message_pb2.Failure:
-        """The failure of the read. It has the parts of the `failed` of a `ResolveStreamAppend`."""
+        """Why the read failed. It has the same form as the `failed` of a `ResolveStreamAppend`."""
 
     def __init__(
         self,
@@ -1798,14 +1798,16 @@ global___ResolveStreamRead = ResolveStreamRead
 
 @typing.final
 class StreamPage(google.protobuf.message.Message):
+    """One page of Records."""
+
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     RECORDS_FIELD_NUMBER: builtins.int
     WAIT_CUT_FIELD_NUMBER: builtins.int
     wait_cut: builtins.bool
-    """True if the page has no Record because the read time of the Workflow Task ended the wait
-    before the `wait` of the read. A reader that waits for a Record can read again from
-    the same `after_offset`. It's false for a page that ends a whole wait.
+    """True if the page has no Record because the read time of the Workflow Task ended the wait of
+    the read early. A reader that still wants a Record reads again from the same `after_offset`.
+    It's false for a page that comes at the end of the whole `wait`.
     """
     @property
     def records(
@@ -1813,8 +1815,8 @@ class StreamPage(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.stream.v1.message_pb2.StreamRecord
     ]:
-        """The Records of the page, in the order of the Stream. It's empty if no Record came while the
-        read waited.
+        """The Records of the page, in the order of the Stream. The page has no Record if none came
+        while the read waited.
         """
 
     def __init__(
