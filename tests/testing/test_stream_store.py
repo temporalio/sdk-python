@@ -12,68 +12,51 @@ from google.protobuf.duration_pb2 import Duration
 from google.protobuf.message import Message
 from google.protobuf.timestamp_pb2 import Timestamp
 
-from temporalio.api.common.v1 import Payload
-from temporalio.api.enums.v1 import (
-    StreamErrorReason,
-    StreamIdConflictPolicy,
-)
-from temporalio.api.stream.v1 import (
-    ActivityAttempt,
-    AppendRecord,
-    LocalActivityAttempt,
-    Producer,
-    StreamRecord,
-    WorkflowTaskAttempt,
-)
-from temporalio.api.streamservice.v1 import (
-    AppendRecordsRequest,
-    AppendRecordsResponse,
-    CreateStreamRequest,
-    CreateStreamResponse,
-    DescribeStreamRequest,
-    DescribeStreamResponse,
-    ReadRecordsRequest,
-    ReadRecordsResponse,
-)
-from temporalio.exceptions import StreamError
-from temporalio.testing import MemoryStreamStore
+import temporalio.api.common.v1
+import temporalio.api.enums.v1
+import temporalio.api.stream.v1
+import temporalio.api.streamservice.v1
+import temporalio.exceptions
+import temporalio.testing
 from tests.helpers.streams import failure_note, run_with_virtual_clock
 
-_NOT_FOUND = StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
-_EXPIRED = StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
-_FENCED = StreamErrorReason.STREAM_ERROR_REASON_FENCED
+_NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
+_EXPIRED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
+_FENCED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED
 
 # Attempts of each attempt message, earliest first. Where a later attempt wins by one field,
 # its fields after that one are lower, so a comparison in another order of the fields differs.
 _TASKS = [
-    WorkflowTaskAttempt(started_event_id=3, attempt=2),
-    WorkflowTaskAttempt(
+    temporalio.api.stream.v1.WorkflowTaskAttempt(started_event_id=3, attempt=2),
+    temporalio.api.stream.v1.WorkflowTaskAttempt(
         started_event_id=3, attempt=2, started_time=Timestamp(seconds=9)
     ),
-    WorkflowTaskAttempt(
+    temporalio.api.stream.v1.WorkflowTaskAttempt(
         started_event_id=3, attempt=3, started_time=Timestamp(seconds=1)
     ),
-    WorkflowTaskAttempt(started_event_id=5, attempt=1),
+    temporalio.api.stream.v1.WorkflowTaskAttempt(started_event_id=5, attempt=1),
 ]
 _ATTEMPTS: dict[type[Message], list[Any]] = {
-    WorkflowTaskAttempt: _TASKS,
-    LocalActivityAttempt: [
-        LocalActivityAttempt(task=_TASKS[0], attempt=2),
-        LocalActivityAttempt(task=_TASKS[0], attempt=3),
-        LocalActivityAttempt(task=_TASKS[1], attempt=1),
-        LocalActivityAttempt(task=_TASKS[3], attempt=1),
+    temporalio.api.stream.v1.WorkflowTaskAttempt: _TASKS,
+    temporalio.api.stream.v1.LocalActivityAttempt: [
+        temporalio.api.stream.v1.LocalActivityAttempt(task=_TASKS[0], attempt=2),
+        temporalio.api.stream.v1.LocalActivityAttempt(task=_TASKS[0], attempt=3),
+        temporalio.api.stream.v1.LocalActivityAttempt(task=_TASKS[1], attempt=1),
+        temporalio.api.stream.v1.LocalActivityAttempt(task=_TASKS[3], attempt=1),
     ],
-    ActivityAttempt: [
-        ActivityAttempt(
+    temporalio.api.stream.v1.ActivityAttempt: [
+        temporalio.api.stream.v1.ActivityAttempt(
             attempt_scheduled_time=Timestamp(seconds=4, nanos=7), attempt=2
         ),
-        ActivityAttempt(
+        temporalio.api.stream.v1.ActivityAttempt(
             attempt_scheduled_time=Timestamp(seconds=4, nanos=7), attempt=3
         ),
-        ActivityAttempt(
+        temporalio.api.stream.v1.ActivityAttempt(
             attempt_scheduled_time=Timestamp(seconds=4, nanos=8), attempt=1
         ),
-        ActivityAttempt(attempt_scheduled_time=Timestamp(seconds=5), attempt=1),
+        temporalio.api.stream.v1.ActivityAttempt(
+            attempt_scheduled_time=Timestamp(seconds=5), attempt=1
+        ),
     ],
 }
 
@@ -82,7 +65,7 @@ _ATTEMPTS: dict[type[Message], list[Any]] = {
 class _Writer:
     """A generated Producer, with what a Store tells Producers and attempts apart by."""
 
-    producer: Producer
+    producer: temporalio.api.stream.v1.Producer
     ids: tuple[str | int, ...]
     """The kind and each id of the Producer."""
     rank: int
@@ -91,13 +74,15 @@ class _Writer:
 
 def _writer(rng: random.Random, same: _Writer | None = None) -> _Writer:
     """Return a new Producer, or the Producer of ``same``, with an attempt."""
-    producer = Producer()
+    producer = temporalio.api.stream.v1.Producer()
     if same:
         producer.CopyFrom(same.producer)
     name = (
         str(same.ids[0])
         if same
-        else rng.choice(list(Producer.DESCRIPTOR.fields_by_name))
+        else rng.choice(
+            list(temporalio.api.stream.v1.Producer.DESCRIPTOR.fields_by_name)
+        )
     )
     kind = getattr(producer, name)
     kind.SetInParent()
@@ -121,13 +106,13 @@ def _writer(rng: random.Random, same: _Writer | None = None) -> _Writer:
 class _ModelBatch:
     writer: _Writer
     request_id: str
-    response: AppendRecordsResponse
+    response: temporalio.api.streamservice.v1.AppendRecordsResponse
 
 
 @dataclass
 class _ModelStream:
     request_id: str
-    records: list[StreamRecord] = field(default_factory=list)
+    records: list[temporalio.api.stream.v1.StreamRecord] = field(default_factory=list)
     batches: list[_ModelBatch] = field(default_factory=list)
 
     def fenced(self, writer: _Writer) -> bool:
@@ -145,20 +130,29 @@ class _Model:
     fence: bool
     streams: dict[str, _ModelStream] = field(default_factory=dict)
 
-    def create(self, request: CreateStreamRequest, request_id: str) -> Any:
+    def create(
+        self,
+        request: temporalio.api.streamservice.v1.CreateStreamRequest,
+        request_id: str,
+    ) -> Any:
         stream = self.streams.get(request.stream_id)
         if stream is None:
             self.streams[request.stream_id] = _ModelStream(request_id)
-            return CreateStreamResponse(created=True)
+            return temporalio.api.streamservice.v1.CreateStreamResponse(created=True)
         if request_id and request_id == stream.request_id:
-            return CreateStreamResponse(created=True)
-        use_existing = StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
+            return temporalio.api.streamservice.v1.CreateStreamResponse(created=True)
+        use_existing = temporalio.api.enums.v1.StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
         if request.id_conflict_policy == use_existing:
-            return CreateStreamResponse()
-        return StreamErrorReason.STREAM_ERROR_REASON_ALREADY_EXISTS
+            return temporalio.api.streamservice.v1.CreateStreamResponse()
+        return (
+            temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_ALREADY_EXISTS
+        )
 
     def append(
-        self, request: AppendRecordsRequest, writer: _Writer, request_id: str
+        self,
+        request: temporalio.api.streamservice.v1.AppendRecordsRequest,
+        writer: _Writer,
+        request_id: str,
     ) -> Any:
         stream = self.streams.get(request.stream_id)
         if stream is None:
@@ -172,26 +166,28 @@ class _Model:
                 return batch.response
         if self.fence and stream.fenced(writer):
             return _FENCED
-        response = AppendRecordsResponse()
+        response = temporalio.api.streamservice.v1.AppendRecordsResponse()
         for record in request.records:
             offset = (len(stream.records) + 1).to_bytes(8, "big")
             response.first_offset = response.first_offset or offset
             response.last_offset = offset
             stream.records.append(
-                StreamRecord(producer=request.producer, body=record.body, offset=offset)
+                temporalio.api.stream.v1.StreamRecord(
+                    producer=request.producer, body=record.body, offset=offset
+                )
             )
         stream.batches.append(_ModelBatch(writer, request_id, response))
         return response
 
-    def read(self, request: ReadRecordsRequest) -> Any:
+    def read(self, request: temporalio.api.streamservice.v1.ReadRecordsRequest) -> Any:
         stream = self.streams.get(request.stream_id)
         if stream is None:
             return _NOT_FOUND
         start = int.from_bytes(request.after_offset, "big")
         if start > len(stream.records):
-            return StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH
+            return temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH
         records = stream.records[start:][: request.max_records or None]
-        return ReadRecordsResponse(records=records)
+        return temporalio.api.streamservice.v1.ReadRecordsResponse(records=records)
 
 
 _OPERATIONS = ["create", "append", "again", "read"]
@@ -202,17 +198,27 @@ async def _answer(call: Awaitable[Message]) -> Any:
     """Return the response of a Store call, or the reason of its refusal."""
     try:
         return await call
-    except StreamError as err:
+    except temporalio.exceptions.StreamError as err:
         return err.reason
 
 
 async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
-    store = MemoryStreamStore(fence=True)
-    await store.create_stream(CreateStreamRequest(stream_id="s"), request_id="")
+    store = temporalio.testing.MemoryStreamStore(fence=True)
+    await store.create_stream(
+        temporalio.api.streamservice.v1.CreateStreamRequest(stream_id="s"),
+        request_id="",
+    )
 
-    async def append(task_id: int, started: int, attempt: int) -> AppendRecordsResponse:
-        request = AppendRecordsRequest(
-            stream_id="s", records=[AppendRecord(body=Payload())]
+    async def append(
+        task_id: int, started: int, attempt: int
+    ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
+        request = temporalio.api.streamservice.v1.AppendRecordsRequest(
+            stream_id="s",
+            records=[
+                temporalio.api.stream.v1.AppendRecord(
+                    body=temporalio.api.common.v1.Payload()
+                )
+            ],
         )
         producer = request.producer.workflow
         producer.namespace, producer.workflow_id, producer.run_id = "ns", "wf", "run"
@@ -236,8 +242,12 @@ async def test_the_memory_store_keeps_the_rules_of_the_redis_store() -> None:
 
 async def _store_script(rng: random.Random) -> None:
     model = _Model(resend_window=rng.randrange(1, 4), fence=rng.random() < 0.5)
-    store = MemoryStreamStore(resend_window=model.resend_window, fence=model.fence)
-    appends: list[tuple[AppendRecordsRequest, _Writer, str]] = []
+    store = temporalio.testing.MemoryStreamStore(
+        resend_window=model.resend_window, fence=model.fence
+    )
+    appends: list[
+        tuple[temporalio.api.streamservice.v1.AppendRecordsRequest, _Writer, str]
+    ] = []
     writers: list[_Writer] = []
     for step in range(50):
         stream_id = rng.choice("xy")
@@ -249,10 +259,10 @@ async def _store_script(rng: random.Random) -> None:
         request: Message
         match rng.choices(_OPERATIONS, _WEIGHTS)[0]:
             case "create":
-                request = CreateStreamRequest(
+                request = temporalio.api.streamservice.v1.CreateStreamRequest(
                     stream_id=stream_id,
                     id_conflict_policy=rng.choice(
-                        list(StreamIdConflictPolicy.values())
+                        list(temporalio.api.enums.v1.StreamIdConflictPolicy.values())
                     ),
                 )
                 request_id = rng.choice(["", "r1", "r2"])
@@ -261,7 +271,7 @@ async def _store_script(rng: random.Random) -> None:
                     store.create_stream(request, request_id=request_id)
                 )
             case "append" | "again" as op:
-                request = AppendRecordsRequest(
+                request = temporalio.api.streamservice.v1.AppendRecordsRequest(
                     stream_id=stream_id, producer=writer.producer
                 )
                 request_id = rng.choice(["", "r1", "r2", "r3"])
@@ -273,15 +283,19 @@ async def _store_script(rng: random.Random) -> None:
                     del request.records[:]
                 # The SDK refuses a batch with no Record before a Store gets it.
                 for _ in range(rng.randrange(1, 3)):
-                    body = Payload(data=bytes([rng.randrange(256)]))
-                    request.records.append(AppendRecord(body=body))
+                    body = temporalio.api.common.v1.Payload(
+                        data=bytes([rng.randrange(256)])
+                    )
+                    request.records.append(
+                        temporalio.api.stream.v1.AppendRecord(body=body)
+                    )
                 appends.append((request, writer, request_id))
                 expected = model.append(request, writer, request_id)
                 answer = await _answer(
                     store.append_records(request, request_id=request_id)
                 )
             case _:
-                request = ReadRecordsRequest(
+                request = temporalio.api.streamservice.v1.ReadRecordsRequest(
                     stream_id=stream_id,
                     after_offset=rng.choice(
                         [b"", *(i.to_bytes(8, "big") for i in range(1, 9))]
@@ -293,15 +307,19 @@ async def _store_script(rng: random.Random) -> None:
         assert answer == expected, f"step {step}: {request}"
 
 
-def _streams(retention: int = 1) -> MemoryStreamStore:
-    return MemoryStreamStore(retention=timedelta(seconds=retention), resend_window=1)
+def _streams(retention: int = 1) -> temporalio.testing.MemoryStreamStore:
+    return temporalio.testing.MemoryStreamStore(
+        retention=timedelta(seconds=retention), resend_window=1
+    )
 
 
 _S = "s"
 
 
-def _client_append() -> AppendRecordsRequest:
-    request = AppendRecordsRequest(stream_id=_S, records=[AppendRecord()])
+def _client_append() -> temporalio.api.streamservice.v1.AppendRecordsRequest:
+    request = temporalio.api.streamservice.v1.AppendRecordsRequest(
+        stream_id=_S, records=[temporalio.api.stream.v1.AppendRecord()]
+    )
     request.producer.client.SetInParent()
     return request
 
@@ -311,7 +329,10 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
         loop = asyncio.get_running_loop()
         retention = rng.randrange(1, 50)
         streams = _streams(retention)
-        await streams.create_stream(CreateStreamRequest(stream_id=_S), request_id="c")
+        await streams.create_stream(
+            temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
+            request_id="c",
+        )
         expires_at = loop.time() + retention
         # The window of the client Producer has its last batch, so an append with the
         # request id of that batch is a resend, which writes nothing.
@@ -326,29 +347,33 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
                         _client_append(), request_id=request_id
                     )
                     answer = await _answer(append)
-                    expected: Any = AppendRecordsResponse
+                    expected: Any = (
+                        temporalio.api.streamservice.v1.AppendRecordsResponse
+                    )
                     resend = bool(request_id) and request_id == last_batch
                     if not expired and not resend:
                         expires_at, last_batch = loop.time() + retention, request_id
                 case "read":
-                    read = ReadRecordsRequest(stream_id=_S)
-                    answer = await _answer(streams.read_records(read))
-                    expected = ReadRecordsResponse
-                case "describe":
-                    describe = DescribeStreamRequest(stream_id=_S)
-                    answer = await _answer(streams.describe_stream(describe))
-                    expected = DescribeStreamResponse
-                case _:
-                    use_existing = (
-                        StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
+                    read = temporalio.api.streamservice.v1.ReadRecordsRequest(
+                        stream_id=_S
                     )
-                    create = CreateStreamRequest(
+                    answer = await _answer(streams.read_records(read))
+                    expected = temporalio.api.streamservice.v1.ReadRecordsResponse
+                case "describe":
+                    describe = temporalio.api.streamservice.v1.DescribeStreamRequest(
+                        stream_id=_S
+                    )
+                    answer = await _answer(streams.describe_stream(describe))
+                    expected = temporalio.api.streamservice.v1.DescribeStreamResponse
+                case _:
+                    use_existing = temporalio.api.enums.v1.StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
+                    create = temporalio.api.streamservice.v1.CreateStreamRequest(
                         stream_id=_S, id_conflict_policy=use_existing
                     )
                     answer = await _answer(
                         streams.create_stream(create, request_id=rng.choice("cd"))
                     )
-                    expected = CreateStreamResponse
+                    expected = temporalio.api.streamservice.v1.CreateStreamResponse
             if expired:
                 expected = _EXPIRED
             assert answer == expected or type(answer) is expected, (
@@ -376,9 +401,12 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
     async def script() -> None:
         loop = asyncio.get_running_loop()
         streams = _streams(retention=10)
-        await streams.create_stream(CreateStreamRequest(stream_id=_S), request_id="")
+        await streams.create_stream(
+            temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
+            request_id="",
+        )
         first = await streams.append_records(_client_append(), request_id="")
-        request = ReadRecordsRequest(
+        request = temporalio.api.streamservice.v1.ReadRecordsRequest(
             stream_id=_S, after_offset=first.last_offset, wait=Duration(seconds=wait)
         )
 
@@ -395,7 +423,7 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
         if outcome == "expired":
             assert page == _EXPIRED
         elif outcome == "empty":
-            assert page == ReadRecordsResponse()
+            assert page == temporalio.api.streamservice.v1.ReadRecordsResponse()
         else:
             [record] = page.records
             assert record.offset > first.last_offset

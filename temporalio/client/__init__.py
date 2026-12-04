@@ -185,11 +185,6 @@ from ._schedule import (
     ScheduleUpdate,
     ScheduleUpdateInput,
 )
-from ._stream_store import (
-    StreamConfig,
-    StreamSelectContext,
-    StreamStore,
-)
 from ._worker_versioning import (
     BuildIdOp,
     BuildIdOpAddNewCompatible,
@@ -355,9 +350,6 @@ __all__ = [
     "TaskReachabilityType",
     "CloudOperationsClient",
     "Plugin",
-    "StreamConfig",
-    "StreamSelectContext",
-    "StreamStore",
     "Callback",
     "_ClientImpl",
     "_apply_headers",
