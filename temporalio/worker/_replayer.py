@@ -17,6 +17,7 @@ import temporalio.bridge.worker
 import temporalio.client
 import temporalio.converter
 import temporalio.runtime
+import temporalio.streams
 import temporalio.worker
 import temporalio.workflow
 
@@ -59,7 +60,7 @@ class Replayer:
         runtime: temporalio.runtime.Runtime | None = None,
         disable_safe_workflow_eviction: bool = False,
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
-        stream_config: temporalio.client.StreamConfig | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> None:
         """Create a replayer to replay workflows from history.
 
@@ -450,7 +451,7 @@ class ReplayerConfig(TypedDict, total=False):
     runtime: temporalio.runtime.Runtime | None
     disable_safe_workflow_eviction: bool
     header_codec_behavior: HeaderCodecBehavior
-    stream_config: temporalio.client.StreamConfig | None
+    stream_config: temporalio.streams.StreamConfig | None
 
 
 @dataclass(frozen=True)

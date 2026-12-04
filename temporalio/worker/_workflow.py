@@ -25,9 +25,9 @@ import temporalio.converter
 import temporalio.converter._extstore
 import temporalio.converter._serialization_context
 import temporalio.exceptions
+import temporalio.streams
 import temporalio.workflow
 from temporalio.bridge.worker import PollShutdownError
-from temporalio.client._stream_store import StreamConfig
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
 from temporalio.worker.workflow_sandbox._runner import SandboxedWorkflowRunner
 
@@ -137,7 +137,9 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
         encode_headers: bool,
         max_workflow_task_external_storage_concurrency: int,
         default_workflow_logic_flags: frozenset[_WorkflowLogicFlag] | None = None,
-        stream_config: Callable[[], StreamConfig | None] = lambda: None,
+        stream_config: Callable[[], temporalio.streams.StreamConfig | None] = lambda: (
+            None
+        ),
     ) -> None:
         # Debug mode is enabled if specified or if the TEMPORAL_DEBUG env var is truthy
         debug_mode = debug_mode or bool(os.environ.get("TEMPORAL_DEBUG"))

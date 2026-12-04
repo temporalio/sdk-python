@@ -57,8 +57,9 @@ import temporalio.converter
 import temporalio.converter._serialization_context
 import temporalio.exceptions
 import temporalio.nexus.system
+import temporalio.streams
 import temporalio.workflow
-from temporalio.client._stream_store import _STREAM_SERVICE, StreamConfig
+from temporalio.client._stream_store import _STREAM_SERVICE
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
 from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
     _start_system_nexus_operation as _start_stream_nexus_operation,
@@ -4087,7 +4088,7 @@ def _encode_search_attributes(
 class _WorkflowExternFunctions(TypedDict):
     __temporal_get_metric_meter: Callable[[], temporalio.common.MetricMeter]
     __temporal_assert_local_activity_valid: Callable[[str], None]
-    __temporal_stream_config: Callable[[], StreamConfig | None]
+    __temporal_stream_config: Callable[[], temporalio.streams.StreamConfig | None]
 
 
 class _ReplaySafeMetricMeter(temporalio.common.MetricMeter):

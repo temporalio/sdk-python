@@ -21,11 +21,10 @@ import temporalio.bridge.streams
 import temporalio.common
 import temporalio.exceptions
 import temporalio.nexus.system._support
+import temporalio.streams
 import temporalio.workflow
 from temporalio.api.enums.v1 import StreamErrorReason
 from temporalio.client._stream_store import (
-    StreamConfig,
-    StreamStore,
     _call_store,
     _request_ref,
     _sdk_request_type,
@@ -92,7 +91,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         task.add_done_callback(stop)
         return _StreamCall(task)
 
-    def _store(self, ref: sdk.StreamRef) -> StreamStore:
+    def _store(self, ref: sdk.StreamRef) -> temporalio.streams.StreamStore:
         config = self._stream_config()
         if config is None:
             raise self._fail_task(
@@ -197,10 +196,11 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self.task_error = self._instance._current_activation_error = error
         return error
 
-    def _stream_config(self) -> StreamConfig | None:
+    def _stream_config(self) -> temporalio.streams.StreamConfig | None:
         functions = self._instance._extern_functions
         return cast(
-            Callable[[], StreamConfig | None], functions["__temporal_stream_config"]
+            Callable[[], temporalio.streams.StreamConfig | None],
+            functions["__temporal_stream_config"],
         )()
 
 
@@ -300,7 +300,7 @@ def _stream_error_from_failure(
 
 
 def _for_core(
-    stream_config: StreamConfig | None,
+    stream_config: temporalio.streams.StreamConfig | None,
 ) -> tuple[set[str], tuple[int, int, int] | None]:
     if stream_config is None:
         return set(), None
@@ -308,11 +308,11 @@ def _for_core(
 
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
-    stream_config: Callable[[], StreamConfig | None],
+    stream_config: Callable[[], temporalio.streams.StreamConfig | None],
 ) -> temporalio.bridge.streams.WorkerStreams:
     """Resolve Store instances at call time so client replacement takes effect."""
 
-    def store(name: str) -> StreamStore:
+    def store(name: str) -> temporalio.streams.StreamStore:
         current = stream_config()
         assert current
         return current._store(name)
@@ -329,7 +329,8 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
 
 
 def _check_stream_swap(  # pyright: ignore[reportUnusedFunction]
-    existing: StreamConfig | None, new: StreamConfig | None
+    existing: temporalio.streams.StreamConfig | None,
+    new: temporalio.streams.StreamConfig | None,
 ) -> None:
     names, limits = _for_core(existing)
     new_names, new_limits = _for_core(new)

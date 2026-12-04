@@ -14,6 +14,7 @@ import temporalio.api.common.v1
 import temporalio.bridge.worker
 import temporalio.common
 import temporalio.converter
+import temporalio.streams
 import temporalio.worker
 from temporalio import workflow
 from temporalio.api.common.v1 import ActivityType
@@ -55,7 +56,6 @@ from temporalio.bridge.proto.workflow_completion import (
     Success,
     WorkflowActivationCompletion,
 )
-from temporalio.client import StreamConfig, StreamSelectContext, StreamStore
 from temporalio.converter import (
     ExternalStorage,
     WorkflowSerializationContext,
@@ -89,7 +89,7 @@ class _StreamWorkflow:
 
 def _new_instance(
     workflow_class: type,
-    stream_config: StreamConfig | None = None,
+    stream_config: temporalio.streams.StreamConfig | None = None,
     interceptor_classes: Sequence[
         type[temporalio.worker.WorkflowInboundInterceptor]
     ] = (),
@@ -413,7 +413,7 @@ async def test_create_reports_an_existing_stream_as_not_created(
     for replaying in (False, True):
         instance = _new_instance(
             _ReuseStreamWorkflow,
-            StreamConfig([MemoryStreamStore(name="b")]),
+            temporalio.streams.StreamConfig([MemoryStreamStore(name="b")]),
             [_RecordingInbound],
         )
         completion = await _activate(
@@ -446,9 +446,11 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
     replaying: bool, late_cancels: bool
 ) -> None:
     a, b = MemoryStreamStore(name="a"), MemoryStreamStore(name="b")
-    selects: list[StreamSelectContext] = []
+    selects: list[temporalio.streams.StreamSelectContext] = []
 
-    def selector(context: StreamSelectContext) -> StreamStore:
+    def selector(
+        context: temporalio.streams.StreamSelectContext,
+    ) -> temporalio.streams.StreamStore:
         selects.append(context)
         return a
 
@@ -469,7 +471,7 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
     _Script.late_cancels = late_cancels
     instance = _new_instance(
         _ScriptWorkflow,
-        StreamConfig([a, b], store_selector=selector),
+        temporalio.streams.StreamConfig([a, b], store_selector=selector),
         [_RecordingInbound],
     )
     converter = temporalio.converter.DefaultPayloadConverter()
@@ -538,7 +540,8 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
     ]
     assert not instance._streams._appends
     assert selects == [
-        StreamSelectContext(id=id, namespace="ns") for id in ("created", "cancelled")
+        temporalio.streams.StreamSelectContext(id=id, namespace="ns")
+        for id in ("created", "cancelled")
     ]
     assert [operation for operation, _ in _Script.intercepted] == [
         call.operation for call in calls
@@ -569,7 +572,9 @@ async def test_store_failures_fail_the_task_even_when_workflow_errors_are_enable
 ) -> None:
     store = MemoryStreamStore(name="a")
 
-    def selector(_context: StreamSelectContext) -> StreamStore:
+    def selector(
+        _context: temporalio.streams.StreamSelectContext,
+    ) -> temporalio.streams.StreamStore:
         if failure == "selector":
             raise ApplicationError("The selector has no Store for this Stream")
         return store
@@ -585,7 +590,7 @@ async def test_store_failures_fail_the_task_even_when_workflow_errors_are_enable
     _Script.phases, _Script.late_cancels = [[call]], False
     instance = _new_instance(
         _ScriptWorkflow,
-        StreamConfig([store], store_selector=selector),
+        temporalio.streams.StreamConfig([store], store_selector=selector),
         failure_exception_types=[Exception],
     )
     completion = await _activate(

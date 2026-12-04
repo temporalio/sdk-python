@@ -12,37 +12,16 @@ from typing import Any, TypeVar
 
 from google.protobuf.message import Message
 
-from temporalio.api.common.v1 import Payload, Payloads
-from temporalio.api.enums.v1 import StreamErrorReason
-from temporalio.api.failure.v1 import ApplicationFailureInfo, Failure
-from temporalio.api.stream.v1 import StreamErrorDetails
-from temporalio.api.streamservice.v1 import (
-    AppendRecordsRequest,
-    AppendRecordsResponse,
-    CreateStreamRequest,
-    CreateStreamResponse,
-    DescribeStreamRequest,
-    DescribeStreamResponse,
-    ReadRecordsRequest,
-    ReadRecordsResponse,
-)
-from temporalio.client import (
-    Client,
-    StreamConfig,
-    StreamSelectContext,
-    StreamStore,
-    WorkflowFailureError,
-    WorkflowHandle,
-    WorkflowHistory,
-)
-from temporalio.converter import (
-    DataConverter,
-    PayloadCodec,
-    SerializationContext,
-    WithSerializationContext,
-)
-from temporalio.testing import MemoryStreamStore
-from temporalio.worker import Replayer, Worker
+import temporalio.api.common.v1
+import temporalio.api.enums.v1
+import temporalio.api.failure.v1
+import temporalio.api.stream.v1
+import temporalio.api.streamservice.v1
+import temporalio.client
+import temporalio.converter
+import temporalio.streams
+import temporalio.testing
+import temporalio.worker
 from tests.helpers import new_worker
 
 _T = TypeVar("_T")
@@ -235,20 +214,24 @@ class FaultStore(temporalio.streams.StreamStore):
         return await call()
 
 
-def core_failure(reason: int, message: str = "The Store refused the call") -> Failure:
+def core_failure(
+    reason: int, message: str = "The Store refused the call"
+) -> temporalio.api.failure.v1.Failure:
     """Return the failure of a Stream job as SDK Core builds it, also for a reason
     number that this SDK doesn't know.
     """
-    unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
-    details = StreamErrorDetails(reason=reason)  # type: ignore[arg-type]
-    return Failure(
+    unavailable = (
+        temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
+    )
+    details = temporalio.api.stream.v1.StreamErrorDetails(reason=reason)  # type: ignore[arg-type]
+    return temporalio.api.failure.v1.Failure(
         message=message,
-        application_failure_info=ApplicationFailureInfo(
+        application_failure_info=temporalio.api.failure.v1.ApplicationFailureInfo(
             type="stream_token",
             non_retryable=reason != unavailable,
-            details=Payloads(
+            details=temporalio.api.common.v1.Payloads(
                 payloads=[
-                    Payload(
+                    temporalio.api.common.v1.Payload(
                         metadata={
                             "encoding": b"binary/protobuf",
                             "messageType": details.DESCRIPTOR.full_name.encode(),
@@ -302,7 +285,13 @@ class RunOptions:
     worker: Mapping[str, Any] = field(default_factory=dict)
     """More options of the Worker."""
 
-    during: Callable[[WorkflowHandle[Any, Any], Worker], Awaitable[None]] | None = None
+    during: (
+        Callable[
+            [temporalio.client.WorkflowHandle[Any, Any], temporalio.worker.Worker],
+            Awaitable[None],
+        ]
+        | None
+    ) = None
     """Called once the Workflow has started, while its Worker runs."""
 
 
@@ -313,10 +302,10 @@ class Run:
     result: Any
     """The result of the Workflow, or the error that it failed with."""
 
-    history: WorkflowHistory
+    history: temporalio.client.WorkflowHistory
 
 
-async def run(client: Client, options: RunOptions) -> Run:
+async def run(client: temporalio.client.Client, options: RunOptions) -> Run:
     """Run a Workflow to its end on a new Worker."""
     async with new_worker(
         client,
@@ -337,11 +326,11 @@ async def run(client: Client, options: RunOptions) -> Run:
         result: Any
         try:
             result = await handle.result()
-        except WorkflowFailureError as err:
+        except temporalio.client.WorkflowFailureError as err:
             result = err
     history = await handle.fetch_history()
     if options.replay:
-        await Replayer(
+        await temporalio.worker.Replayer(
             workflows=[options.workflow],
             data_converter=client.data_converter,
             stream_config=client._config["stream_config"],
