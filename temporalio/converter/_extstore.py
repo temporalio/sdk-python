@@ -250,7 +250,10 @@ class StorageDriverStoreContext:
     storage layout should prefer the target's namespace when a target is
     present."""
 
-    limiter: StorageDriverLimiter = _PASSTHROUGH_LIMITER
+    # The limiter is per-call plumbing, not part of what identifies the operation.
+    limiter: StorageDriverLimiter = dataclasses.field(
+        default=_PASSTHROUGH_LIMITER, compare=False
+    )
     """Wrap each store operation in :meth:`StorageDriverLimiter.permit`."""
 
 
@@ -288,7 +291,10 @@ class StorageDriverRetrieveContext:
         This API is experimental.
     """
 
-    limiter: StorageDriverLimiter = _PASSTHROUGH_LIMITER
+    # The limiter is per-call plumbing, not part of what identifies the operation.
+    limiter: StorageDriverLimiter = dataclasses.field(
+        default=_PASSTHROUGH_LIMITER, compare=False
+    )
     """Wrap each retrieve operation in :meth:`StorageDriverLimiter.permit`."""
 
 
