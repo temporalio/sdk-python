@@ -1,5 +1,4 @@
 import ast
-import os
 import shutil
 import subprocess
 import sys
@@ -26,7 +25,6 @@ workflow_output_dir = base_dir / "temporalio" / "nexus" / "system" / "workflow_s
 notification_output_dir = base_dir / "temporalio" / "nexus" / "notifications"
 stream_output_dir = base_dir / "temporalio" / "nexus" / "system" / "stream_service"
 workflow_init_path = base_dir / "temporalio" / "workflow" / "__init__.py"
-NEX_GEN_REVISION = "4bf951e99c43a3e30838ea6af52ec30dedb31eac"
 proto_files = [
     gen_protos.api_proto_dir
     / "temporal"
@@ -50,32 +48,6 @@ proto_files = [
 ]
 
 
-def nex_gen_command() -> list[str]:
-    if bin_path := os.environ.get("NEX_GEN_BIN"):
-        return [bin_path]
-    install_dir = base_dir / "build" / "nexgen" / NEX_GEN_REVISION
-    binary = install_dir / "bin" / ("nexgen.exe" if os.name == "nt" else "nexgen")
-    if not binary.is_file():
-        subprocess.check_call(
-            [
-                "cargo",
-                "install",
-                "--locked",
-                "nexgen",
-                "--git",
-                "https://github.com/temporalio/nexgen.git",
-                "--rev",
-                NEX_GEN_REVISION,
-                "--root",
-                str(install_dir),
-                "--features",
-                "advanced",
-                "--force",
-            ]
-        )
-    return [str(binary)]
-
-
 def build_descriptor_set(descriptor_path: Path) -> None:
     subprocess.check_call(
         [
@@ -90,14 +62,13 @@ def build_descriptor_set(descriptor_path: Path) -> None:
 
 
 def generate_package(
-    command: list[str],
     wit_name: str,
     output_dir: Path,
     descriptor_path: Path,
     *,
     targets: str | None,
 ) -> None:
-    args = [*command, "python", str(wit_input_dir / wit_name), str(wit_deps_dir)]
+    args = ["nexgen", "python", str(wit_input_dir / wit_name), str(wit_deps_dir)]
     if targets:
         args.extend(["--targets", targets])
     subprocess.check_call(
@@ -194,7 +165,6 @@ def generate_nexus_system_api() -> None:
     with tempfile.TemporaryDirectory(dir=base_dir) as temp_dir:
         descriptor_path = Path(temp_dir) / "temporal_api.bin"
         build_descriptor_set(descriptor_path)
-        command = nex_gen_command()
         for wit_name, output_dir, targets in (
             ("workflow-service.wit", workflow_output_dir, "workflow"),
             ("notification-service.wit", notification_output_dir, None),
@@ -203,7 +173,6 @@ def generate_nexus_system_api() -> None:
             shutil.rmtree(output_dir, ignore_errors=True)
             output_dir.parent.mkdir(parents=True, exist_ok=True)
             generate_package(
-                command,
                 wit_name,
                 output_dir,
                 descriptor_path,
