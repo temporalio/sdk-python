@@ -13,15 +13,18 @@ import pytest
 from temporalio import activity, workflow
 from temporalio._workflow_context import _WorkflowLogicFlag
 from temporalio.client import Client, WorkflowFailureError, WorkflowHistory
+from temporalio.common import ActivitySessionOptions, UseWorkflowSession
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import (
     ExecuteWorkflowInput,
     Interceptor,
     Replayer,
+    StartActivityInput,
     Worker,
     WorkflowInboundInterceptor,
     WorkflowInterceptorClassInput,
+    WorkflowOutboundInterceptor,
 )
 from temporalio.workflow import NondeterminismError
 from tests.helpers import assert_eq_eventually
@@ -643,3 +646,87 @@ async def test_swallowed_activity_cancellation_no_flag() -> None:
         workflows=[QuickActivityWorkflow],
         interceptors=[WorkerWorkflowResultInterceptor()],
     ).replay_workflow(WorkflowHistory.from_json("fake", history))
+
+
+@workflow.defn
+class SessionActivityWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        with workflow.activity_session(
+            ActivitySessionOptions(placement=UseWorkflowSession())
+        ):
+            return await workflow.execute_activity(
+                say_hello, "Session", schedule_to_close_timeout=timedelta(seconds=60)
+            )
+
+
+class ClearSessionInterceptor(Interceptor):
+    def workflow_interceptor_class(
+        self, input: WorkflowInterceptorClassInput
+    ) -> type[WorkflowInboundInterceptor] | None:
+        return ClearSessionInboundInterceptor
+
+
+class ClearSessionInboundInterceptor(WorkflowInboundInterceptor):
+    def init(self, outbound: WorkflowOutboundInterceptor) -> None:
+        super().init(ClearSessionOutboundInterceptor(outbound))
+
+
+class ClearSessionOutboundInterceptor(WorkflowOutboundInterceptor):
+    def start_activity(self, input: StartActivityInput) -> workflow.ActivityHandle:
+        # Lets the workflow run on the stock test server, which can't route
+        # session activities, without a session worker
+        input.session_options = None
+        return super().start_activity(input)
+
+
+@workflow.defn
+class PlainActivityWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return await workflow.execute_activity(
+            say_hello, "Plain", schedule_to_close_timeout=timedelta(seconds=60)
+        )
+
+
+@pytest.mark.parametrize("session_activities", [False, True])
+async def test_replayer_session_workflows(
+    client: Client, session_activities: bool
+) -> None:
+    workflow_cls = (
+        SessionActivityWorkflow if session_activities else PlainActivityWorkflow
+    )
+    task_queue = f"tq-{uuid.uuid4()}"
+    async with Worker(
+        client,
+        task_queue=task_queue,
+        workflows=[workflow_cls],
+        activities=[say_hello],
+        interceptors=[ClearSessionInterceptor()] if session_activities else [],
+    ):
+        handle = await client.start_workflow(
+            workflow_cls.run, id=f"workflow-{uuid.uuid4()}", task_queue=task_queue
+        )
+        await handle.result()
+    history = await handle.fetch_history()
+
+    # The server enforces session placement, so session workflows replay on any
+    # worker
+    await Replayer(workflows=[workflow_cls]).replay_workflow(history)
+
+
+async def test_replayer_recorded_session_history() -> None:
+    # Recorded from SessionActivityWorkflow on a session-capable server
+    with Path(__file__).with_name("test_replayer_session_history.json").open() as f:
+        history = WorkflowHistory.from_json("fake", f.read())
+    scheduled = [
+        event.activity_task_scheduled_event_attributes
+        for event in history.events
+        if event.HasField("activity_task_scheduled_event_attributes")
+    ]
+    assert len(scheduled) == 1
+    assert scheduled[0].session_options.HasField("workflow_session")
+
+    # The server enforces session placement, so session workflows replay on any
+    # worker
+    await Replayer(workflows=[SessionActivityWorkflow]).replay_workflow(history)
