@@ -8,7 +8,7 @@ running Activity, and :py:func:`as_producer` restores a stored one.
     This package is experimental and may change in future versions.
 """
 
-from temporalio.contrib.streams._appender import BufferedAppender
-from temporalio.contrib.streams._producer import as_producer, current_producer
+from ._appender import BufferedAppender
+from ._producer import as_producer, current_producer
 
 __all__ = ["BufferedAppender", "as_producer", "current_producer"]
