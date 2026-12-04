@@ -15,7 +15,7 @@ class StreamStore(ABC):
     Methods must be safe for concurrent calls. Create and append calls must be
     idempotent for request ids that the Store retains.
 
-    Keep Records unchanged for as long as a Workflow History can replay them.
+    Keep Records immutable for as long as a Workflow History can replay them.
     Choose a retention policy that covers that period, including Workflow resets.
     If Records have expired, raise :py:class:`temporalio.exceptions.StreamError`
     with ``STREAM_ERROR_REASON_EXPIRED`` from
@@ -67,18 +67,18 @@ class StreamStore(ABC):
         Write the batch atomically, with contiguous Records in request order.
         Preserve each Record's body, Producer and attempt when it is read back.
 
-        Assign nonempty offsets of at most 1,024 bytes. Compare offsets as unsigned
-        bytes in lexicographic order. A later Record must have a larger offset.
-        Concurrent appends must not insert Records at or below a returned offset.
+        Give each Record a nonempty offset of at most 1,024 bytes. Offsets compare
+        lexicographically as bytes, and a later Record has a larger offset. Never
+        add a Record at or below an offset that a response already returned.
 
         A resend has the same Producer, attempt and nonempty ``request_id``.
         Keep recent request ids for each Producer, including at least its last
         batch. Return the original offsets for a remembered resend, without
         duplicating Records. An empty or forgotten request id permits a new write.
 
-        A Store can provide fencing. Except for a remembered resend, reject an
-        attempt older than the Producer's latest writer attempt with ``FENCED``.
-        Missing Streams fail with ``NOT_FOUND``.
+        Fencing is optional. A Store that fences rejects an attempt older than the
+        Producer's latest writer attempt with ``FENCED``, except for a remembered
+        resend. Missing Streams fail with ``NOT_FOUND``.
 
         Return the offsets of the first and last Records in the batch.
         """
