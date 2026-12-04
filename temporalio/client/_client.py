@@ -29,6 +29,7 @@ import temporalio.common
 import temporalio.converter
 import temporalio.runtime
 import temporalio.service
+import temporalio.streams
 import temporalio.workflow
 from temporalio.nexus.system.stream_service import StreamIdConflictPolicy, StreamRef
 from temporalio.nexus.system.stream_service.client import (
@@ -101,7 +102,6 @@ from ._schedule import (
     ScheduleBackfill,
     ScheduleHandle,
 )
-from ._stream_store import StreamConfig
 from ._worker_versioning import (
     BuildIdOp,
     TaskReachabilityType,
@@ -183,7 +183,7 @@ class Client:
         grpc_compression: GrpcCompression = GrpcCompression.GZIP,
         payload_limits: PayloadLimitsConfig = PayloadLimitsConfig(),
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
-        stream_config: StreamConfig | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> Self:
         """Connect to a Temporal server.
 
@@ -310,7 +310,7 @@ class Client:
         default_workflow_query_reject_condition: None
         | (temporalio.common.QueryRejectCondition) = None,
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
-        stream_config: StreamConfig | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ):
         """Create a Temporal client from a service client.
 
@@ -3183,7 +3183,7 @@ class ClientConnectConfig(TypedDict, total=False):
     grpc_compression: GrpcCompression
     payload_limits: PayloadLimitsConfig
     header_codec_behavior: HeaderCodecBehavior
-    stream_config: StreamConfig | None
+    stream_config: temporalio.streams.StreamConfig | None
 
 
 class ClientConfig(TypedDict, total=False):
@@ -3198,4 +3198,4 @@ class ClientConfig(TypedDict, total=False):
         temporalio.common.QueryRejectCondition | None
     ]
     header_codec_behavior: Required[HeaderCodecBehavior]
-    stream_config: Required[StreamConfig | None]
+    stream_config: Required[temporalio.streams.StreamConfig | None]
