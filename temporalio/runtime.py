@@ -21,6 +21,8 @@ import temporalio.bridge.metric
 import temporalio.bridge.runtime
 import temporalio.common
 
+_DEFAULT_METRIC_PREFIX = "temporal_"
+
 
 class _RuntimeRef:
     def __init__(
@@ -153,6 +155,11 @@ class Runtime:
         )
 
         self._core_runtime = temporalio.bridge.runtime.Runtime(options=runtime_options)
+        self._metric_prefix = (
+            telemetry.metric_prefix
+            if telemetry.metric_prefix is not None
+            else _DEFAULT_METRIC_PREFIX
+        )
         if isinstance(telemetry.metrics, MetricBuffer):
             telemetry.metrics._runtime = self
         core_meter = temporalio.bridge.metric.MetricMeter.create(self._core_runtime)

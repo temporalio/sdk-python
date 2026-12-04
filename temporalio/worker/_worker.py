@@ -22,6 +22,7 @@ from typing_extensions import TypedDict
 import temporalio.bridge.worker
 import temporalio.client
 import temporalio.common
+import temporalio.converter
 import temporalio.runtime
 import temporalio.service
 from temporalio.common import (
@@ -498,6 +499,13 @@ class Worker:
             or bridge_client.config.runtime
             or temporalio.runtime.Runtime.default()
         )
+        data_converter = _with_payload_cache_metrics(
+            client_config["data_converter"],
+            client_config.get("payload_cache"),
+            self._runtime,
+            client_config["namespace"],
+            config["task_queue"],  # type: ignore[reportTypedDictNotRequiredAccess]
+        )
         activities = config.get("activities")
         if activities:
             _warn_if_activity_executor_max_workers_is_inconsistent(config)
@@ -507,7 +515,7 @@ class Worker:
                 activities=activities,
                 activity_executor=config.get("activity_executor"),
                 shared_state_manager=config.get("shared_state_manager"),
-                data_converter=client_config["data_converter"],
+                data_converter=data_converter,
                 interceptors=interceptors,
                 metric_meter=self._runtime.metric_meter,
                 client=client,
@@ -525,7 +533,7 @@ class Worker:
                 namespace=client_config["namespace"],
                 task_queue=config["task_queue"],  # type: ignore[reportTypedDictNotRequiredAccess]
                 service_handlers=nexus_service_handlers,
-                data_converter=client_config["data_converter"],
+                data_converter=data_converter,
                 interceptors=interceptors,
                 metric_meter=self._runtime.metric_meter,
                 executor=config.get("nexus_task_executor"),
@@ -560,7 +568,7 @@ class Worker:
                 ),
                 workflow_runner=config["workflow_runner"],  # type: ignore[reportTypedDictNotRequiredAccess]
                 unsandboxed_workflow_runner=config["unsandboxed_workflow_runner"],  # type: ignore[reportTypedDictNotRequiredAccess]
-                data_converter=client_config["data_converter"],
+                data_converter=data_converter,
                 interceptors=interceptors,
                 workflow_failure_exception_types=config[
                     "workflow_failure_exception_types"
@@ -1202,6 +1210,27 @@ def _get_module_code(mod_name: str) -> bytes | None:
     except Exception:
         pass
     return None
+
+
+def _with_payload_cache_metrics(
+    data_converter: temporalio.converter.DataConverter,
+    payload_cache: temporalio.converter.PayloadCache | None,
+    runtime: temporalio.runtime.Runtime,
+    namespace: str,
+    task_queue: str,
+) -> temporalio.converter.DataConverter:
+    """Return ``data_converter`` using ``payload_cache``, if any, recording metrics
+    tagged with ``namespace`` and ``task_queue``.
+    """
+    if payload_cache is None:
+        return data_converter._without_payload_cache()
+    return data_converter._with_payload_cache(
+        payload_cache,
+        namespace,
+        runtime.metric_meter,
+        runtime._metric_prefix,
+        {"namespace": namespace, "task_queue": task_queue},
+    )
 
 
 def _extract_bridge_client_for_worker(

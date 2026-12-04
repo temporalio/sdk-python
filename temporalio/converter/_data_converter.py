@@ -24,6 +24,7 @@ from temporalio.converter._extstore import (
 from temporalio.converter._failure_converter import (
     FailureConverter,
 )
+from temporalio.converter._payload_cache import PayloadCache
 from temporalio.converter._payload_codec import (
     PayloadCodec,
     _apply_to_failure_payloads,
@@ -219,17 +220,54 @@ class DataConverter(WithSerializationContext):
         """Return an instance with ``store_ctx`` bound into :attr:`external_storage`."""
         if self.external_storage is None:
             return self
+        return self._with_external_storage(
+            self.external_storage._with_store_context(store_ctx)
+        )
+
+    def _with_payload_cache(
+        self,
+        cache: PayloadCache,
+        namespace: str,
+        metric_meter: temporalio.common.MetricMeter,
+        metric_prefix: str,
+        attributes: temporalio.common.MetricAttributes,
+    ) -> DataConverter:
+        """Return an instance whose :attr:`external_storage` uses ``cache`` with
+        keys for ``namespace``, recording cache metrics with ``metric_meter`` and
+        ``metric_prefix``, tagged with ``attributes``. Returns this instance if
+        nothing changes.
+        """
+        if self.external_storage is None:
+            return self
+        external_storage = self.external_storage._with_payload_cache(
+            cache, namespace, metric_meter, metric_prefix, attributes
+        )
+        if external_storage is self.external_storage:
+            return self
+        return self._with_external_storage(external_storage)
+
+    def _without_payload_cache(self) -> DataConverter:
+        """Return an instance whose :attr:`external_storage` uses no payload cache."""
+        if (
+            self.external_storage is None
+            or self.external_storage._payload_cache is None
+        ):
+            return self
+        return self._with_external_storage(
+            self.external_storage._without_payload_cache()
+        )
+
+    def _with_external_storage(
+        self, external_storage: ExternalStorage
+    ) -> DataConverter:
+        """Return an instance with ``external_storage`` as :attr:`external_storage`."""
         # dataclasses.replace reruns __post_init__, which builds new payload and
         # failure converters and drops the context set by with_context. Keep the
         # current ones, like with_context does.
         cloned = dataclasses.replace(self)
         object.__setattr__(cloned, "payload_converter", self.payload_converter)
         object.__setattr__(cloned, "failure_converter", self.failure_converter)
-        object.__setattr__(
-            cloned,
-            "external_storage",
-            self.external_storage._with_store_context(store_ctx),
-        )
+        object.__setattr__(cloned, "external_storage", external_storage)
         return cloned
 
     def _with_contexts(
