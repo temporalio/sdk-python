@@ -207,8 +207,8 @@ class LocalActivityProducer(google.protobuf.message.Message):
     run_id: builtins.str
     """Required."""
     activity_id: builtins.str
-    """Required. The Activity id of the first schedule, for display. The SDK keeps it across
-    retries.
+    """Required. The Activity id of the first schedule. It is part of the Producer identity,
+    so the SDK keeps it across retries.
     """
     seq: builtins.int
     """The sequence number of the command that first scheduled the Local Activity. It identifies
@@ -396,7 +396,8 @@ global___ClientProducer = ClientProducer
 class Producer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     The kind and ids identify a Producer. The attempt does not.
-    With fencing enabled, a write fails with `FENCED` after a later attempt of that Producer writes.
+    A Store can reject an older attempt with `FENCED` after a later attempt of that Producer writes.
+    A remembered resend still returns its original offsets.
     Records retain their Producer and attempt so that readers can apply their own retry policy.
     Attempts of different Producers have no order. A reset run cannot fence its base run.
     """

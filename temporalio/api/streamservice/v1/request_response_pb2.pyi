@@ -24,8 +24,8 @@ class CreateStreamRequest(google.protobuf.message.Message):
     A retry with the original create request id returns `created` true, even with `FAIL`.
     Either policy returns `EXPIRED` while the Store remembers an expired Stream.
 
-    Retention is a Store setting. It starts at create and restarts when an append writes a new batch.
-    Reads and resends keep the existing expiry.
+    Retention is a Store policy. Keep Records for as long as a Workflow History can replay them,
+    including after a Workflow reset.
     (-- api-linter: core::0133=disabled
         aip.dev/not-precedent: The request identifies a Stream by its id. --)
     """
@@ -77,7 +77,7 @@ global___CreateStreamResponse = CreateStreamResponse
 class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     Retries must use the same Producer, attempt, request id and batch. A remembered request id
-    returns the original offsets without writing again. The Store sets its resend window per
+    returns the original offsets without duplicating Records. The Store sets its resend window per
     Producer. An empty or forgotten request id permits a second write.
     """
 
