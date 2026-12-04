@@ -115,7 +115,7 @@ def activity_producer(info: "temporalio.activity.Info") -> "Producer":
 
     workflow_id, run_id = info.workflow_id or "", info.workflow_run_id or ""
     if info.is_local:
-        task = info.workflow_task
+        task = info._workflow_task
         if task is None:
             raise RuntimeError(
                 "Local Activity has no Workflow Task, which its Producer requires"
