@@ -15,6 +15,7 @@ from datetime import timezone
 from types import TracebackType
 
 import temporalio.api.common.v1
+import temporalio.api.enums.v1
 import temporalio.bridge.proto.common
 import temporalio.bridge.proto.workflow_activation
 import temporalio.bridge.proto.workflow_completion
@@ -497,44 +498,23 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 "Failed handling activation on workflow with run ID %s", act.run_id
             )
 
-            if (
-                isinstance(err, temporalio.exceptions.ApplicationError)
-                and err.non_retryable
-            ):
-                # Fail the workflow execution terminally rather than failing the task
-                command = completion.successful.commands.add()
-                failure = command.fail_workflow_execution.failure
-                failure.SetInParent()
-                try:
-                    data_converter.failure_converter.to_failure(
-                        err,
-                        data_converter.payload_converter,
-                        failure,
-                    )
-                except Exception as inner_err:
-                    logger.exception(
-                        "Failed converting activation exception on workflow with run ID %s",
-                        act.run_id,
-                    )
-                    failure.message = (
-                        f"Failed converting activation exception: {inner_err}"
-                    )
-            else:
-                completion.failed.failure.SetInParent()
-                try:
-                    data_converter.failure_converter.to_failure(
-                        err,
-                        data_converter.payload_converter,
-                        completion.failed.failure,
-                    )
-                except Exception as inner_err:
-                    logger.exception(
-                        "Failed converting activation exception on workflow with run ID %s",
-                        act.run_id,
-                    )
-                    completion.failed.failure.message = (
-                        f"Failed converting activation exception: {inner_err}"
-                    )
+            completion.failed.failure.SetInParent()
+            if isinstance(err, temporalio.converter._extstore.ExternalStorageError):
+                completion.failed.force_cause = temporalio.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+            try:
+                data_converter.failure_converter.to_failure(
+                    err,
+                    data_converter.payload_converter,
+                    completion.failed.failure,
+                )
+            except Exception as inner_err:
+                logger.exception(
+                    "Failed converting activation exception on workflow with run ID %s",
+                    act.run_id,
+                )
+                completion.failed.failure.message = (
+                    f"Failed converting activation exception: {inner_err}"
+                )
 
         completion.run_id = act.run_id
 
@@ -565,6 +545,19 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             )
             completion.failed.Clear()
             completion.failed.failure.message = f"Failed encoding completion: {err}"
+            if isinstance(err, temporalio.converter._extstore.ExternalStorageError):
+                completion.failed.force_cause = temporalio.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+                try:
+                    data_converter.failure_converter.to_failure(
+                        err,
+                        data_converter.payload_converter,
+                        completion.failed.failure,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed converting encoding exception on workflow with run ID %s",
+                        act.run_id,
+                    )
 
         # Reported on the completion so core can include them in its workflow-task duration
         # log; core measures the duration itself.

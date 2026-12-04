@@ -10,7 +10,14 @@ import contextvars
 import dataclasses
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Generator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, ClassVar, TypeVar
@@ -293,6 +300,24 @@ class StorageDriver(ABC):
         raise NotImplementedError
 
 
+class ExternalStorageError(RuntimeError):
+    """A failure to store, retrieve, or decode an externally stored payload.
+
+    Workers report a task that fails with one as failed because of external
+    storage. The error that caused it, if any, is its ``__cause__``.
+    """
+
+
+@contextlib.asynccontextmanager
+async def _external_storage_errors(message: str) -> AsyncIterator[None]:
+    try:
+        yield
+    except ExternalStorageError:
+        raise
+    except Exception as err:
+        raise ExternalStorageError(message) from err
+
+
 class StorageWarning(RuntimeWarning):
     """Warning for external storage issues.
 
@@ -442,6 +467,7 @@ class ExternalStorage:
         )
         return result
 
+    @_external_storage_errors("External storage store failed")
     async def _store_payload(self, payload: Payload) -> Payload:
         start_time = time.monotonic()
 
@@ -476,6 +502,7 @@ class ExternalStorage:
         for i, payload in enumerate(stored_payloads):
             payloads.payloads[i].CopyFrom(payload)
 
+    @_external_storage_errors("External storage store failed")
     async def _store_payload_sequence(
         self,
         payloads: Sequence[Payload],
@@ -592,6 +619,7 @@ class ExternalStorage:
         for i, payload in enumerate(stored_payloads):
             payloads.payloads[i].CopyFrom(payload)
 
+    @_external_storage_errors("External storage retrieve failed")
     async def _retrieve_payload_sequence(
         self,
         payloads: Sequence[Payload],
