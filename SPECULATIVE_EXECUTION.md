@@ -103,6 +103,22 @@ Workflow Task even though the three-second Timer exceeds the two-second task tim
 can be unleased while the worker registers. Speculation is a hint, so handoff and additional
 Workflow Tasks are valid.
 
+## Use the SDK in an existing Python project
+
+From your project's root, add the branch as a direct Git dependency. `uv` fetches the pinned
+Core submodule and builds the native bridge; you don't need a separate SDK checkout. Install
+Rust 1.100, the native build tools, and `protoc` as above before running this command:
+
+```sh
+RUSTUP_TOOLCHAIN=1.100 uv add \
+  'temporalio @ git+https://github.com/temporalio/sdk-python.git@klassenq/speculative-execution'
+```
+
+Commit `pyproject.toml` and `uv.lock` so teammates install the same SDK commit. Use a commit SHA
+instead of the branch name if you want the pin to stay fixed even when regenerating the lockfile.
+Connect your app to the matching Server and set `use_workflow_task_lease=True` on its worker and
+`try_execute_locally=True` on the Activities or Timers you want to run speculatively.
+
 Use a dedicated task queue for the prototype. All workers and replayers serving these histories
 need to understand the ordered history format. The optional worker setting
 `omit_completed_speculative_activity_inputs=True` saves RPC and history bytes when an Activity's
