@@ -42,7 +42,9 @@ class _WorkflowLogicFlag(IntEnum):
     # remove the explicit overrides for this flag from the tests. The changelog
     # must also name the minimum SDK version that replays histories with this
     # flag, because older SDKs can give different replay results without a
-    # nondeterminism error. Then remove this reminder.
+    # nondeterminism error. It must also list the behavior changes from
+    # docs/workflow-logic-flags.md, because users see them only after that
+    # release. Then remove this reminder.
     APPLY_ACTIVATION_JOBS_BEFORE_RUNNING_TASKS = 4
 
 
