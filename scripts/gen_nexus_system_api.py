@@ -1,4 +1,5 @@
 import ast
+import os
 import shutil
 import subprocess
 import sys
@@ -68,7 +69,9 @@ def generate_package(
     *,
     targets: str | None,
 ) -> None:
-    args = ["nexgen", "python", str(wit_input_dir / wit_name), str(wit_deps_dir)]
+    # SDK integration tests generate with the binary under review.
+    nexgen = os.environ.get("NEX_GEN_BIN", "nexgen")
+    args = [nexgen, "python", str(wit_input_dir / wit_name), str(wit_deps_dir)]
     if targets:
         args.extend(["--targets", targets])
     subprocess.check_call(
