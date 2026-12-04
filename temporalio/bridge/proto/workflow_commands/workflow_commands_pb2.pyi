@@ -1959,16 +1959,21 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 
 @typing.final
 class AppendToStream(google.protobuf.message.Message):
-    """Appends Records as the Workflow Producer and resolves with `ResolveStreamAppend`. Appends to one
-    Stream go out in command order. A task retry can write a batch again if History has no result for
-    it.
+    """Appends Records to a Stream. Core writes them as the Workflow Producer of the run and gives
+    the result in a `ResolveStreamAppend` job.
 
-    With no Store name, the append uses the runtime under the empty name, else the only runtime. A
-    bad seq or Stream ref, a missing runtime, or a Store outage at the task heartbeat fails the
-    Workflow Task. An invalid batch resolves with a failure.
-
-    Lang must accept results for appends that it no longer awaits. The terminal Workflow command
-    drops unresolved appends. Replay matches on seq and Stream and returns the result in History.
+    * Order. The appends to one Stream reach the Store one at a time, in command order.
+    * Store. A `stream` with no Store name uses the Stream runtime that the Worker has under the
+      empty name. If the Worker has none, it uses the Worker's only runtime.
+    * Failures. An append that the Store refuses resolves with a failure. A `seq` or `stream` that
+      isn't valid fails the Workflow Task. So does a Worker with no runtime for the Store, and a
+      Store that is still unavailable at the heartbeat of the Workflow Task.
+    * Retries. When a Workflow Task fails or times out before History has the result of an append,
+      its retry sends the append again.
+    * Replay. Core gives the result that History has for the `seq`, and makes no Store call. A
+      command for another Stream than History has is a nondeterminism error.
+    * End of the Workflow. The command that ends the Workflow drops each append that has no result
+      yet. Lang must also accept a result that it no longer waits for.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -1977,7 +1982,7 @@ class AppendToStream(google.protobuf.message.Message):
     STREAM_FIELD_NUMBER: builtins.int
     BODIES_FIELD_NUMBER: builtins.int
     seq: builtins.int
-    """Lang's incremental sequence number for appends, starting at 1."""
+    """Lang's incremental sequence number for appends. It starts at 1."""
     @property
     def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
     @property
@@ -1985,7 +1990,9 @@ class AppendToStream(google.protobuf.message.Message):
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.common.v1.message_pb2.Payload
-    ]: ...
+    ]:
+        """The bodies of the Records, one Record for each body."""
+
     def __init__(
         self,
         *,

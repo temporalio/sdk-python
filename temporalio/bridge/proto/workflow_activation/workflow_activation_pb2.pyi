@@ -65,12 +65,11 @@ class WorkflowActivation(google.protobuf.message.Message):
      in that same activation (prime example: cancelling not-wait-for-cancel activities). So, we do
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
-    * Stream results share this slot with local activity resolutions, for the same reason. Both
-     are recorded in markers that replay scans ahead for, and each marker entry has the index of
-     the activation that delivered it. Both kinds share that index. A task with a Stream marker
-     replays in its recorded activations, and so does each task of a History with chunking off.
-     Within one activation, Stream results go first in `seq` order, then local activity
-     resolutions.
+    * Stream results go in the same slot as local activity resolutions, for the same reason. Core
+     records both kinds in markers. A marker entry has the index of the activation that gave the
+     result, counted from 0 in its workflow task. When replaying a workflow task that has a Stream
+     marker, Core gives each result in the activation with that index. Inside one activation,
+     Stream results come first, in `seq` order, and local activity resolutions follow.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -1673,14 +1672,14 @@ class ResolveStreamAppend(google.protobuf.message.Message):
     APPENDED_FIELD_NUMBER: builtins.int
     FAILED_FIELD_NUMBER: builtins.int
     seq: builtins.int
-    """The `seq` of the `AppendToStream`."""
+    """The `seq` of the `AppendToStream` command."""
     @property
     def appended(self) -> global___StreamAppended: ...
     @property
     def failed(self) -> temporalio.api.failure.v1.message_pb2.Failure:
-        """An `ApplicationFailureInfo` of type `stream_<reason>`, such as `stream_fenced`, with
-        `non_retryable` set. Its details are one `binary/protobuf` payload of a
-        `temporalio.api.stream.v1.StreamErrorDetails`.
+        """Why the append failed. It's an `ApplicationFailureInfo` with the type `stream_<reason>`,
+        such as `stream_fenced`, and with `non_retryable` set. Its details are one
+        `binary/protobuf` payload that holds a `temporalio.api.stream.v1.StreamErrorDetails`.
         """
 
     def __init__(
@@ -1717,6 +1716,8 @@ global___ResolveStreamAppend = ResolveStreamAppend
 
 @typing.final
 class StreamAppended(google.protobuf.message.Message):
+    """The offsets of the first and the last Record that the append wrote."""
+
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     FIRST_OFFSET_FIELD_NUMBER: builtins.int
