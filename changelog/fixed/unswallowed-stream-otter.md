@@ -1,0 +1,1 @@
+**Experimental**: Exiting a `WorkflowStreamClient` context manager no longer swallows a cancellation of the task running the exit, so an Activity that publishes through it stops when cancelled, such as on worker shutdown.

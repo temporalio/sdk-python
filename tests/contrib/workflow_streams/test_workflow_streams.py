@@ -74,6 +74,31 @@ class FailingEncodePayloadCodec(PayloadCodec):
         return list(payloads)
 
 
+class SlowToStopEncodePayloadCodec(PayloadCodec):
+    def __init__(self) -> None:
+        self.send_started = asyncio.Event()
+        self.close_started = asyncio.Event()
+
+    async def encode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        if self.send_started.is_set():
+            return list(payloads)
+
+        self.send_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.close_started.set()
+            await asyncio.Event().wait()
+        return list(payloads)
+
+    async def decode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        return list(payloads)
+
+
 # ---------------------------------------------------------------------------
 # Test workflows (must be module-level, not local classes)
 # ---------------------------------------------------------------------------
@@ -1238,37 +1263,22 @@ async def test_context_manager_exit_propagates_outer_cancellation(
             id=f"workflow-stream-exit-cancel-{uuid.uuid4()}",
             task_queue=worker.task_queue,
         )
+        codec = SlowToStopEncodePayloadCodec()
+        config = client.config()
+        config["data_converter"] = DataConverter(payload_codec=codec)
+        stream = WorkflowStreamClient.create(Client(**config), handle.id)
 
-        stream = WorkflowStreamClient(handle, batch_interval=timedelta(seconds=60))
-        real_signal = handle.signal
-        signal_started = asyncio.Event()
-        flusher_cancelled = asyncio.Event()
-
-        async def block_first_signal(*args: Any, **kwargs: Any) -> None:
-            if signal_started.is_set():
-                await real_signal(*args, **kwargs)
-                return
-
-            signal_started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                flusher_cancelled.set()
-                await asyncio.Event().wait()
-
-        async def publish_and_exit() -> None:
+        async def publish_then_close() -> None:
             async with stream:
                 stream.topic("events", type=bytes).publish(b"item", force_flush=True)
-                await signal_started.wait()
+                await codec.send_started.wait()
 
-        with patch.object(handle, "signal", side_effect=block_first_signal):
-            task = asyncio.create_task(publish_and_exit())
-            await asyncio.wait_for(flusher_cancelled.wait(), timeout=5)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await asyncio.wait_for(task, timeout=5)
+        task = asyncio.create_task(publish_then_close())
+        await asyncio.wait_for(codec.close_started.wait(), timeout=5)
+        task.cancel()
 
-        assert task.cancelled()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
         await handle.signal(BasicWorkflowStreamWorkflow.close)
 
