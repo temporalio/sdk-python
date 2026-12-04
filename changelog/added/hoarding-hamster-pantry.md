@@ -1,1 +1,1 @@
-Experimental: Opt-in payload caching is now available. External Storage is the only feature currently using it. To enable it, pass `payload_cache` to `Client.connect` with a cache (e.g. `InMemoryPayloadCache()`) or `None` to disable caching.
+**Experimental**: Opt-in payload caching is now available. External Storage is the only feature currently using it. To enable it, pass `payload_cache` to `Client.connect` with a cache (e.g. `InMemoryPayloadCache()`) or `None` to disable caching.
