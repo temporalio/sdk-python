@@ -69,3 +69,10 @@ to the event loop between them so cancellation can run.
 A positive `rpc_timeout` caps client and Activity waits below the timeout. An
 Activity that heartbeats between Records needs a shorter `wait` than its
 heartbeat timeout, or a separate heartbeat task.
+
+## Workflow calls
+
+- Appends are at-least-once. A Workflow Task retry can write its batch again.
+- Store outages and missing Stores fail the Workflow Task. Workflow code cannot suppress those failures.
+- Create and describe calls use Local Activities and pass through Worker interceptors.
+- Await each call before the Workflow completes. Calls left pending can be dropped.
