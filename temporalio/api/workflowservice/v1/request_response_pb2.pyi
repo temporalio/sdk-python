@@ -1463,6 +1463,7 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     POLLER_GROUPS_INFO_FIELD_NUMBER: builtins.int
     WORKFLOW_HISTORY_FORMAT_FIELD_NUMBER: builtins.int
     WORKFLOW_TASK_LEASE_ENABLED_FIELD_NUMBER: builtins.int
+    SPECULATIVE_EXECUTION_DISABLED_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """A unique identifier for this task"""
     previous_started_event_id: builtins.int
@@ -1509,6 +1510,10 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     RecordWorkerHeartbeat renews the lease for all attempts bound to the reporting worker.
     If false or absent, the configured Workflow Task timeout and ordinary Workflow Task
     heartbeating apply.
+    """
+    speculative_execution_disabled: builtins.bool
+    """Experimental. Do not start new speculative Activities or Timers on this task.
+    This does not change the workflow history format or how recorded work is replayed.
     """
     @property
     def workflow_execution(
@@ -1637,6 +1642,7 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
         | None = ...,
         workflow_history_format: temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType = ...,
         workflow_task_lease_enabled: builtins.bool = ...,
+        speculative_execution_disabled: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1690,6 +1696,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             b"query",
             "scheduled_time",
             b"scheduled_time",
+            "speculative_execution_disabled",
+            b"speculative_execution_disabled",
             "started_event_id",
             b"started_event_id",
             "started_time",

@@ -36,8 +36,7 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
    from temporalio import activity, workflow
    from temporalio.api.enums.v1 import EventType
    from temporalio.client import Client
-   from temporalio.runtime import Runtime, TelemetryConfig
-   from temporalio.worker import PollerBehaviorSimpleMaximum, Worker
+   from temporalio.worker import Worker
 
 
    @activity.defn
@@ -60,48 +59,82 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
 
 
    async def main() -> None:
-       runtime = Runtime(
-           telemetry=TelemetryConfig(),
-           worker_heartbeat_interval=timedelta(seconds=1),
-       )
-       client = await Client.connect("127.0.0.1:7233", runtime=runtime)
+       client = await Client.connect("127.0.0.1:7233")
        queue = f"speculative-demo-{uuid4()}"
        async with Worker(
            client,
            task_queue=queue,
            workflows=[Greeting],
            activities=[greet],
-           max_cached_workflows=0,
-           workflow_task_poller_behavior=PollerBehaviorSimpleMaximum(maximum=1),
            use_workflow_task_lease=True,
            max_workflow_task_lease_duration=timedelta(seconds=10),
        ):
-           # The first run gives the worker time to register its heartbeat.
-           for _ in range(2):
-               handle = await client.start_workflow(
-                   Greeting.run,
-                   "Temporal",
-                   id=str(uuid4()),
-                   task_queue=queue,
-                   task_timeout=timedelta(seconds=2),
-               )
-               print(await handle.result())
-               history = await handle.fetch_history()
-               completions = sum(
-                   event.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
-                   for event in history.events
-               )
-               print(f"Workflow Tasks completed: {completions}")
+           handle = await client.start_workflow(
+               Greeting.run,
+               "Temporal",
+               id=str(uuid4()),
+               task_queue=queue,
+               task_timeout=timedelta(seconds=2),
+           )
+           print(await handle.result())
+           history = await handle.fetch_history()
+           completions = sum(
+               event.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+               for event in history.events
+           )
+           print(f"Workflow Tasks completed: {completions}")
 
 
    if __name__ == "__main__":
        asyncio.run(main())
    ```
 
-When the lease is granted and both commands run speculatively, the Workflow completes in one
-Workflow Task even though the three-second Timer exceeds the two-second task timeout. Early polls
-can be unleased while the worker registers. Speculation is a hint, so handoff and additional
-Workflow Tasks are valid.
+The worker handles lease startup itself; no warm-up Workflow is needed. When the lease is granted
+and both commands run speculatively, the Workflow completes in one Workflow Task even though the
+three-second Timer exceeds the two-second task timeout. Speculation is a hint, so handoff and
+additional Workflow Tasks are valid.
+
+### Try a long-running entity
+
+With the same Server and SDK setup, run:
+
+```sh
+uv run --no-sync python scripts/speculative_entity.py
+```
+
+The [sample](scripts/speculative_entity.py) runs three short Activities in series, sleeps for
+20 seconds, and repeats. Each Activity has roughly 2 KiB of JSON input and 2 KiB of JSON output.
+Every ten iterations it Continues-As-New with the same Workflow ID and
+carries the iteration count and accumulated total into the new run. It runs until you stop the
+worker with Ctrl+C. Restarting the sample with the same `--workflow-id` resumes the existing
+execution if it is still open.
+
+The sample uses a five-second Workflow Task timeout and requests a lease with a four-minute
+worker checkpoint limit. With a lease, the ten iterations can fit in one Workflow Task. That is
+about 200 seconds of work that is not durable until the task commits; use a shorter checkpoint
+limit if you want to reduce how much work a retry can repeat.
+
+### Estimate persistence costs from an exported history
+
+[`benchmark_workflow_history.py`](scripts/benchmark_workflow_history.py) uses an exported
+history to drive synthetic work; it does not replay the source Workflow or run its code. Use a
+matching Server with worker heartbeats and commands enabled, a file-backed SQLite persistence
+store, and a Prometheus metrics endpoint. Register the namespaces `trace-ordinary`,
+`trace-speculative`, `trace-leased`, `trace-local`, and `trace-omit`, then run:
+
+```sh
+uv run --no-sync python scripts/benchmark_workflow_history.py /path/to/history.json \
+  --address 127.0.0.1:42233 --metrics http://127.0.0.1:43000/metrics \
+  --sqlite /path/to/main.db --workflows 4
+```
+
+The benchmark keeps observed Activity runtimes and payload sizes, infers dependencies, and
+uses synthetic payload contents. It shortens idle Timer and Update waits; long Timers stay
+Server-side in every mode. Ordinary Activities keep eager dispatch enabled. The script checks
+Activity, Timer, and Update counts and reports Workflow Tasks, History persistence calls, and
+stored SQLite history rows and bytes per run. It also reports history bytes minus the synthetic
+plan carried in the start input. The run closes at the end of the supplied slice so it can be
+measured even if the source Workflow was still running.
 
 ## Use the SDK in an existing Python project
 
@@ -118,6 +151,10 @@ Commit `pyproject.toml` and `uv.lock` so teammates install the same SDK commit. 
 instead of the branch name if you want the pin to stay fixed even when regenerating the lockfile.
 Connect your app to the matching Server and set `use_workflow_task_lease=True` on its worker and
 `try_execute_locally=True` on the Activities or Timers you want to run speculatively.
+
+The Server's [namespace rollout controls](https://github.com/temporalio/temporal/blob/klassenq/speculative-execution/docs/development/speculative-activities-and-timers.md#namespace-rollout-controls)
+can disable new lease grants and speculative execution independently. The worker falls back to
+normal Workflow Task heartbeating or Server-side Activity and Timer execution, respectively.
 
 Use a dedicated task queue for the prototype. All workers and replayers serving these histories
 need to understand the ordered history format. The optional worker setting
