@@ -1,0 +1,1 @@
+Use `defer_server_commands_during_speculation` to checkpoint cancellations and Update acceptance and completion with speculative work on compatible Servers. The Update checkpoint budget defaults to five seconds and can be overridden.

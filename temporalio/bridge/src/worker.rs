@@ -69,6 +69,8 @@ pub struct WorkerConfig {
     max_workflow_task_lease_duration_micros: Option<u64>,
     max_workflow_task_lease_events: Option<usize>,
     omit_completed_speculative_activity_inputs: bool,
+    defer_server_commands_during_speculation: bool,
+    speculative_update_checkpoint_timeout_micros: Option<u64>,
 }
 
 #[derive(FromPyObject)]
@@ -739,6 +741,11 @@ fn convert_worker_config(
         )
         .maybe_max_workflow_task_lease_events(conf.max_workflow_task_lease_events)
         .omit_completed_speculative_activity_inputs(conf.omit_completed_speculative_activity_inputs)
+        .defer_server_commands_during_speculation(conf.defer_server_commands_during_speculation)
+        .maybe_speculative_update_checkpoint_timeout(
+            conf.speculative_update_checkpoint_timeout_micros
+                .map(Duration::from_micros),
+        )
         .maybe_workflow_task_poller_behavior(conf.workflow_task_poller_behavior.map(Into::into))
         .tuner(Arc::new(converted_tuner))
         .nonsticky_to_sticky_poll_ratio(conf.nonsticky_to_sticky_poll_ratio)

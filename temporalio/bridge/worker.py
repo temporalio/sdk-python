@@ -64,6 +64,8 @@ class WorkerConfig:
     max_workflow_task_lease_duration_micros: int | None = None
     max_workflow_task_lease_events: int | None = None
     omit_completed_speculative_activity_inputs: bool = False
+    defer_server_commands_during_speculation: bool = False
+    speculative_update_checkpoint_timeout_micros: int | None = None
 
 
 @dataclass

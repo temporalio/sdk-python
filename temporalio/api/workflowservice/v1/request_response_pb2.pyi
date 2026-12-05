@@ -5,15 +5,12 @@ isort:skip_file
 
 import builtins
 import collections.abc
-import typing
-
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
 import google.protobuf.field_mask_pb2
 import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
-
 import temporalio.api.activity.v1.message_pb2
 import temporalio.api.batch.v1.message_pb2
 import temporalio.api.command.v1.message_pb2
@@ -52,6 +49,7 @@ import temporalio.api.update.v1.message_pb2
 import temporalio.api.version.v1.message_pb2
 import temporalio.api.worker.v1.message_pb2
 import temporalio.api.workflow.v1.message_pb2
+import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -1464,6 +1462,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     WORKFLOW_HISTORY_FORMAT_FIELD_NUMBER: builtins.int
     WORKFLOW_TASK_LEASE_ENABLED_FIELD_NUMBER: builtins.int
     SPECULATIVE_EXECUTION_DISABLED_FIELD_NUMBER: builtins.int
+    SUPPORTS_DEFERRED_CANCELLATIONS_FIELD_NUMBER: builtins.int
+    SUPPORTS_DEFERRED_UPDATES_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """A unique identifier for this task"""
     previous_started_event_id: builtins.int
@@ -1514,6 +1514,14 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     speculative_execution_disabled: builtins.bool
     """Experimental. Do not start new speculative Activities or Timers on this task.
     This does not change the workflow history format or how recorded work is replayed.
+    """
+    supports_deferred_cancellations: builtins.bool
+    """Experimental. The worker may defer cancellation of previously recorded Timers and
+    Activities and interleave those commands with speculative work in the ordered completion.
+    """
+    supports_deferred_updates: builtins.bool
+    """Experimental. The worker may interleave Update acceptance and completion with
+    speculative work in this task's ordered completion.
     """
     @property
     def workflow_execution(
@@ -1643,6 +1651,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
         workflow_history_format: temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType = ...,
         workflow_task_lease_enabled: builtins.bool = ...,
         speculative_execution_disabled: builtins.bool = ...,
+        supports_deferred_cancellations: builtins.bool = ...,
+        supports_deferred_updates: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1702,6 +1712,10 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             b"started_event_id",
             "started_time",
             b"started_time",
+            "supports_deferred_cancellations",
+            b"supports_deferred_cancellations",
+            "supports_deferred_updates",
+            b"supports_deferred_updates",
             "task_token",
             b"task_token",
             "workflow_execution",
@@ -14678,11 +14692,22 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
     EVENT_FIELD_NUMBER: builtins.int
     ELAPSED_SINCE_TASK_DELIVERY_FIELD_NUMBER: builtins.int
     CANCEL_ACTIVITY_SCHEDULED_COMMAND_POSITION_FIELD_NUMBER: builtins.int
+    DEFERRED_CANCELLATION_FIELD_NUMBER: builtins.int
+    DEFERRED_UPDATE_FIELD_NUMBER: builtins.int
     cancel_activity_scheduled_command_position: builtins.int
     """For a RequestCancelActivityTask command targeting an Activity started speculatively
     in this stream, use the one-based position of its preceding ScheduleActivityTask
     command and leave the command's scheduled_event_id unset. An Activity scheduled
     in a previous Workflow Task is addressed by its history event ID as usual.
+    """
+    deferred_cancellation: builtins.bool
+    """A CancelTimer or RequestCancelActivityTask targeting work recorded in a previous
+    Workflow Task. Record the cancellation command's event here, before the current
+    WorkflowTaskCompleted. The server applies the cancellation only when this task commits.
+    """
+    deferred_update: builtins.bool
+    """A ProtocolMessage command recording Update acceptance or completion at this position
+    before WorkflowTaskCompleted. The Update is acknowledged only after commit.
     """
     @property
     def command(self) -> temporalio.api.command.v1.message_pb2.Command: ...
@@ -14707,6 +14732,8 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
         event: temporalio.api.history.v1.message_pb2.HistoryEvent | None = ...,
         elapsed_since_task_delivery: google.protobuf.duration_pb2.Duration | None = ...,
         cancel_activity_scheduled_command_position: builtins.int = ...,
+        deferred_cancellation: builtins.bool = ...,
+        deferred_update: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -14728,6 +14755,10 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
             b"cancel_activity_scheduled_command_position",
             "command",
             b"command",
+            "deferred_cancellation",
+            b"deferred_cancellation",
+            "deferred_update",
+            b"deferred_update",
             "elapsed_since_task_delivery",
             b"elapsed_since_task_delivery",
             "event",

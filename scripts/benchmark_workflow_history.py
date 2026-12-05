@@ -3,12 +3,14 @@
 import argparse
 import asyncio
 import json
+import math
 import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
+from statistics import median
 from time import perf_counter
 from urllib.request import urlopen
 from uuid import uuid4
@@ -291,7 +293,14 @@ class Benchmark:
     workflows: int
     expected: dict[int, int] = field(default_factory=dict)
 
-    async def run(self, mode: str, namespace: str, omit_inputs: bool = False) -> None:
+    async def run(
+        self,
+        mode: str,
+        namespace: str,
+        omit_inputs: bool = False,
+        defer_commands: bool = False,
+        update_checkpoint_seconds: float | None = None,
+    ) -> None:
         client = await Client.connect(self.address, namespace=namespace)
         prefix = f"trace-{mode}-{uuid4().hex[:8]}"
         activities = SyntheticActivities()
@@ -304,9 +313,15 @@ class Benchmark:
             activities=[activities.run],
             use_workflow_task_lease=mode == "leased",
             omit_completed_speculative_activity_inputs=omit_inputs,
+            defer_server_commands_during_speculation=defer_commands,
+            speculative_update_checkpoint_timeout=(
+                timedelta(seconds=update_checkpoint_seconds)
+                if update_checkpoint_seconds is not None
+                else None
+            ),
             max_workflow_task_lease_duration=timedelta(minutes=4),
         ):
-            histories = await asyncio.gather(
+            results = await asyncio.gather(
                 *(
                     self.execute(client, activities, mode, prefix, i)
                     for i in range(self.workflows)
@@ -328,7 +343,19 @@ class Benchmark:
         assert runs == self.workflows, (runs, self.workflows)
         counts: Counter[int] = Counter()
         plan_bytes = 0
-        for history in histories:
+        same_task_activities = 0
+        update_latencies = []
+        for history, latencies in results:
+            update_latencies.extend(latencies)
+            for event in history.events:
+                if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+                    scheduled_id = event.activity_task_completed_event_attributes.scheduled_event_id
+                    checkpoint_id = history.events[
+                        scheduled_id - 1
+                    ].activity_task_scheduled_event_attributes.workflow_task_completed_event_id
+                    same_task_activities += (
+                        scheduled_id < event.event_id < checkpoint_id
+                    )
             plan_bytes += len(
                 history.events[0]
                 .workflow_execution_started_event_attributes.input.payloads[0]
@@ -370,6 +397,8 @@ class Benchmark:
                 {
                     "mode": mode,
                     "omit_inputs": omit_inputs,
+                    "defer_commands": defer_commands,
+                    "update_checkpoint_override_seconds": update_checkpoint_seconds,
                     "workflows": runs,
                     "workflow_tasks_per_run": counts[
                         EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
@@ -380,13 +409,21 @@ class Benchmark:
                     "history_blob_bytes_per_run": size / runs,
                     "history_bytes_less_benchmark_plan_per_run": (size - plan_bytes)
                     / runs,
+                    "same_task_activities_per_run": same_task_activities / runs,
+                    "update_result_median_ms": (
+                        round(median(update_latencies) * 1000, 1)
+                        if update_latencies
+                        else None
+                    ),
                     "wall_seconds": round(elapsed, 2),
                 }
             ),
             flush=True,
         )
 
-    async def execute(self, client, activities, mode, prefix, index) -> WorkflowHistory:
+    async def execute(
+        self, client, activities, mode, prefix, index
+    ) -> tuple[WorkflowHistory, list[float]]:
         workflow_id = f"{prefix}-{index}"
         handle = await client.start_workflow(
             HistoryCostBenchmark.run,
@@ -396,23 +433,25 @@ class Benchmark:
             task_timeout=self.task_timeout,
         )
 
-        async def send(update: UpdateArrival) -> None:
+        async def send(update: UpdateArrival) -> float:
             await activities.reached(
                 workflow_id, update.preceding_activity_event, update.after_completion
             ).wait()
             await asyncio.sleep(update.delay)
+            start = perf_counter()
             await handle.execute_update(
                 HistoryCostBenchmark.submit,
                 update.key.to_bytes(4, "big").ljust(update.input_size, b"q"),
             )
+            return perf_counter() - start
 
-        result, *_ = await asyncio.gather(
+        result, *update_latencies = await asyncio.gather(
             handle.result(), *(send(update) for update in self.updates)
         )
         assert result == sum(
             action.output_size for action in self.actions if action.kind == "activity"
         )
-        return await handle.fetch_history()
+        return await handle.fetch_history(), update_latencies
 
 
 async def main() -> None:
@@ -423,7 +462,25 @@ async def main() -> None:
     parser.add_argument("--sqlite", type=Path, required=True)
     parser.add_argument("--workflows", type=int, default=4)
     parser.add_argument("--namespace-prefix", default="trace")
+    parser.add_argument(
+        "--defer-commands",
+        action="store_true",
+        help="Enable deferred cancellations and Updates for the speculative cohorts",
+    )
+    parser.add_argument(
+        "--update-checkpoint-seconds",
+        type=float,
+        help="Override the five-second Update checkpoint budget with --defer-commands",
+    )
     args = parser.parse_args()
+    if args.update_checkpoint_seconds is not None and (
+        not args.defer_commands
+        or not math.isfinite(args.update_checkpoint_seconds)
+        or args.update_checkpoint_seconds <= 0
+    ):
+        parser.error(
+            "--update-checkpoint-seconds must be positive and requires --defer-commands"
+        )
     history = WorkflowHistory.from_json("source", args.history.read_bytes().decode())
     started = history.events[0].workflow_execution_started_event_attributes
     actions, updates = make_plan(history)
@@ -453,8 +510,27 @@ async def main() -> None:
     )
     async with asyncio.timeout(300):
         results = await asyncio.gather(
-            *(benchmark.run(mode, f"{args.namespace_prefix}-{mode}") for mode in MODES),
-            benchmark.run("leased", f"{args.namespace_prefix}-omit", omit_inputs=True),
+            *(
+                benchmark.run(
+                    mode,
+                    f"{args.namespace_prefix}-{mode}",
+                    defer_commands=args.defer_commands
+                    and mode in ("speculative", "leased"),
+                    update_checkpoint_seconds=(
+                        args.update_checkpoint_seconds
+                        if mode in ("speculative", "leased")
+                        else None
+                    ),
+                )
+                for mode in MODES
+            ),
+            benchmark.run(
+                "leased",
+                f"{args.namespace_prefix}-omit",
+                omit_inputs=True,
+                defer_commands=args.defer_commands,
+                update_checkpoint_seconds=args.update_checkpoint_seconds,
+            ),
             return_exceptions=True,
         )
     errors = [error for error in results if isinstance(error, Exception)]

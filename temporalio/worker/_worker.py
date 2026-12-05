@@ -135,6 +135,8 @@ class Worker:
         max_workflow_task_lease_duration: timedelta | None = None,
         max_workflow_task_lease_events: int | None = None,
         omit_completed_speculative_activity_inputs: bool = False,
+        defer_server_commands_during_speculation: bool = False,
+        speculative_update_checkpoint_timeout: timedelta | None = None,
         graceful_shutdown_timeout: timedelta = timedelta(),
         plugin_shutdown_timeout: timedelta | None = timedelta(seconds=60),
         workflow_failure_exception_types: Sequence[type[BaseException]] = [],
@@ -282,6 +284,15 @@ class Worker:
             max_workflow_task_lease_events: Experimental. Checkpoint a leased
                 Workflow Task at this many speculative commands and events. If
                 both limits are set, the first one reached wins.
+            defer_server_commands_during_speculation: Experimental. On compatible Servers,
+                allow cancellations of previously recorded Activities and Timers, and
+                Update acceptance and completion, to commit with speculative work.
+                Requires speculative execution to be enabled in the namespace.
+            speculative_update_checkpoint_timeout: Experimental. With
+                ``defer_server_commands_during_speculation`` enabled, limits the wait for speculative
+                work when an Update response is deferred. Measured from Workflow Task
+                receipt and defaults to five seconds. Update callers see the response
+                only after commit. Setting this alone does not enable deferral.
             omit_completed_speculative_activity_inputs: Experimental. Omit Activity
                 inputs from history when both the speculative Activity's schedule
                 and terminal result commit in the same Workflow Task. Does not
@@ -399,6 +410,8 @@ class Worker:
             max_workflow_task_lease_duration=max_workflow_task_lease_duration,
             max_workflow_task_lease_events=max_workflow_task_lease_events,
             omit_completed_speculative_activity_inputs=omit_completed_speculative_activity_inputs,
+            defer_server_commands_during_speculation=defer_server_commands_during_speculation,
+            speculative_update_checkpoint_timeout=speculative_update_checkpoint_timeout,
             graceful_shutdown_timeout=graceful_shutdown_timeout,
             plugin_shutdown_timeout=plugin_shutdown_timeout,
             workflow_failure_exception_types=workflow_failure_exception_types,
@@ -722,6 +735,15 @@ class Worker:
                 ),
                 omit_completed_speculative_activity_inputs=config.get(
                     "omit_completed_speculative_activity_inputs", False
+                ),
+                defer_server_commands_during_speculation=config.get(
+                    "defer_server_commands_during_speculation", False
+                ),
+                speculative_update_checkpoint_timeout_micros=(
+                    timeout // timedelta(microseconds=1)
+                    if (timeout := config.get("speculative_update_checkpoint_timeout"))
+                    is not None
+                    else None
                 ),
                 graceful_shutdown_period_millis=int(
                     1000 * config["graceful_shutdown_timeout"].total_seconds()  # type: ignore[reportTypedDictNotRequiredAccess]
@@ -1085,6 +1107,8 @@ class WorkerConfig(TypedDict, total=False):
     max_workflow_task_lease_duration: timedelta | None
     max_workflow_task_lease_events: int | None
     omit_completed_speculative_activity_inputs: bool
+    defer_server_commands_during_speculation: bool
+    speculative_update_checkpoint_timeout: timedelta | None
     graceful_shutdown_timeout: timedelta
     plugin_shutdown_timeout: timedelta | None
     workflow_failure_exception_types: Sequence[type[BaseException]]

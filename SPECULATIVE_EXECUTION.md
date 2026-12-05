@@ -136,6 +136,17 @@ stored SQLite history rows and bytes per run. It also reports history bytes minu
 plan carried in the start input. The run closes at the end of the supplied slice so it can be
 measured even if the source Workflow was still running.
 
+Pass `--defer-commands` to enable `Worker(..., defer_server_commands_during_speculation=True)`
+in the speculative cohorts. On a compatible Server, cancellation of a previously recorded Timer or
+Activity, Update acceptance, and Update completion can stay in order with speculative work and
+take effect at the same checkpoint. This also requires `frontend.speculativeExecutionEnabled`
+in the namespace; it does not require a Workflow Task lease.
+
+The Update checkpoint budget defaults to five seconds from Workflow Task receipt. Pass
+`--update-checkpoint-seconds 3` with `--defer-commands` to override it. Update callers receive
+acceptance or the outcome only after commit. Unsupported commands, such as starting a long
+Server Timer, still force a checkpoint.
+
 ## Use the SDK in an existing Python project
 
 From your project's root, add the branch as a direct Git dependency. `uv` fetches the pinned
