@@ -54,8 +54,8 @@ class _Stream:
 class MemoryStreamStore(temporalio.streams.StreamStore):
     """Stream Store that keeps its Streams in the memory of this process.
 
-    Use it for tests and local runs. Share one instance between clients and
-    Workers in the same event loop.
+    Use it for tests and local runs. It isn't thread-safe, so share one instance
+    only between clients and Workers in the same event loop.
 
     The Store has no batch limit of its own. The limits come from the caller's
     :py:class:`temporalio.streams.StreamConfig`. A read with no ``max_records`` or

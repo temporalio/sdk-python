@@ -12,8 +12,8 @@ import temporalio.api.streamservice.v1
 class StreamStore(ABC):
     """Base class for a Store that keeps Stream Records.
 
-    Methods must be safe for concurrent calls. Create and append calls must be
-    idempotent for request ids that the Store retains.
+    Methods must be thread-safe and safe for concurrent calls. Create and append
+    calls must be idempotent for the request ids that the Store keeps.
 
     Keep Records immutable for as long as a Workflow History can replay them.
     Choose a retention policy that covers that period, including Workflow resets.
@@ -62,7 +62,7 @@ class StreamStore(ABC):
         *,
         request_id: str,
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
-        """Append one batch from one Producer.
+        """Append one batch of Records from one Producer.
 
         Write the batch atomically, with contiguous Records in request order.
         Preserve each Record's body, Producer and attempt when it is read back.
