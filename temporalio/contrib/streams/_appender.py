@@ -38,8 +38,7 @@ class BufferedAppender(Generic[BodyT]):
     Later :py:meth:`append` and :py:meth:`flush` calls raise that batch's error,
     or :exc:`RuntimeError` if the write was cancelled.
 
-    The appender is for client and Activity code. Workflow code passes its
-    Records to one ``append`` call on its Stream.
+    The appender is for client and Activity code.
 
     .. warning::
         This API is experimental and subject to change.
