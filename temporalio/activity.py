@@ -176,6 +176,12 @@ class Info:
     _workflow_task: WorkflowTaskAttempt | None = None
     """Workflow Task that dispatched this Local Activity. Stream Producers use it."""
 
+    _scheduled_event_id: int = 0
+    """ID of the Activity's scheduled event. Zero if Core couldn't read it."""
+
+    _local_activity_origin: tuple[int, str] | None = None
+    """Workflow Task id and Activity id from the first schedule. Retries keep them."""
+
     @property
     def in_workflow(self) -> bool:
         """Was this activity started by a workflow?"""
