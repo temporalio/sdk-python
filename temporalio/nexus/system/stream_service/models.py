@@ -607,7 +607,7 @@ class LocalActivityProducer:
     namespace: str
     workflow_id: str
     run_id: str
-    workflow_task_id: int
+    seq: int
     activity_id: str
     attempt: LocalActivityAttempt
 
@@ -637,7 +637,7 @@ class _LocalActivityProducerTransferTypeConverter(
         if not value.run_id:
             raise ValueError("missing required field LocalActivityProducer.run_id")
         run_id = value.run_id
-        workflow_task_id = value.workflow_task_id
+        seq = value.seq
         if not value.activity_id:
             raise ValueError("missing required field LocalActivityProducer.activity_id")
         activity_id = value.activity_id
@@ -650,7 +650,7 @@ class _LocalActivityProducerTransferTypeConverter(
             namespace=namespace,
             workflow_id=workflow_id,
             run_id=run_id,
-            workflow_task_id=workflow_task_id,
+            seq=seq,
             activity_id=activity_id,
             attempt=attempt,
         )
@@ -664,7 +664,7 @@ class _LocalActivityProducerTransferTypeConverter(
         message.namespace = value.namespace
         message.workflow_id = value.workflow_id
         message.run_id = value.run_id
-        message.workflow_task_id = value.workflow_task_id
+        message.seq = value.seq
         message.activity_id = value.activity_id
         message.attempt.CopyFrom(
             _LocalActivityAttemptTransferTypeConverter().to_transfer_type(value.attempt)

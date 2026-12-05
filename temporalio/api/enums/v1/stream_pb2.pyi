@@ -32,7 +32,7 @@ class _StreamIdConflictPolicyEnumTypeWrapper(
     STREAM_ID_CONFLICT_POLICY_FAIL: _StreamIdConflictPolicy.ValueType  # 1
     """The create fails with `ALREADY_EXISTS`."""
     STREAM_ID_CONFLICT_POLICY_USE_EXISTING: _StreamIdConflictPolicy.ValueType  # 2
-    """The create returns the existing Stream without changing its expiry."""
+    """The create returns `created` false for the existing Stream."""
 
 class StreamIdConflictPolicy(
     _StreamIdConflictPolicy, metaclass=_StreamIdConflictPolicyEnumTypeWrapper
@@ -45,7 +45,7 @@ STREAM_ID_CONFLICT_POLICY_UNSPECIFIED: StreamIdConflictPolicy.ValueType  # 0
 STREAM_ID_CONFLICT_POLICY_FAIL: StreamIdConflictPolicy.ValueType  # 1
 """The create fails with `ALREADY_EXISTS`."""
 STREAM_ID_CONFLICT_POLICY_USE_EXISTING: StreamIdConflictPolicy.ValueType  # 2
-"""The create returns the existing Stream without changing its expiry."""
+"""The create returns `created` false for the existing Stream."""
 global___StreamIdConflictPolicy = StreamIdConflictPolicy
 
 class _StreamErrorReason:
@@ -63,7 +63,7 @@ class _StreamErrorReasonEnumTypeWrapper(
     STREAM_ERROR_REASON_NOT_FOUND: _StreamErrorReason.ValueType  # 1
     """The Stream was never created (`NOT_FOUND`)."""
     STREAM_ERROR_REASON_EXPIRED: _StreamErrorReason.ValueType  # 2
-    """Retention has passed since create or the last append of a new batch (`NOT_FOUND`)."""
+    """The Store's retention policy removed the Records (`NOT_FOUND`)."""
     STREAM_ERROR_REASON_FENCED: _StreamErrorReason.ValueType  # 3
     """A later attempt of this Producer has written, and fencing is enabled (`FAILED_PRECONDITION`)."""
     STREAM_ERROR_REASON_FORMAT_TOO_NEW: _StreamErrorReason.ValueType  # 4
@@ -96,7 +96,7 @@ STREAM_ERROR_REASON_UNSPECIFIED: StreamErrorReason.ValueType  # 0
 STREAM_ERROR_REASON_NOT_FOUND: StreamErrorReason.ValueType  # 1
 """The Stream was never created (`NOT_FOUND`)."""
 STREAM_ERROR_REASON_EXPIRED: StreamErrorReason.ValueType  # 2
-"""Retention has passed since create or the last append of a new batch (`NOT_FOUND`)."""
+"""The Store's retention policy removed the Records (`NOT_FOUND`)."""
 STREAM_ERROR_REASON_FENCED: StreamErrorReason.ValueType  # 3
 """A later attempt of this Producer has written, and fencing is enabled (`FAILED_PRECONDITION`)."""
 STREAM_ERROR_REASON_FORMAT_TOO_NEW: StreamErrorReason.ValueType  # 4

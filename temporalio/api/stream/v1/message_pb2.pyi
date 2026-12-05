@@ -197,22 +197,25 @@ class LocalActivityProducer(google.protobuf.message.Message):
     NAMESPACE_FIELD_NUMBER: builtins.int
     WORKFLOW_ID_FIELD_NUMBER: builtins.int
     RUN_ID_FIELD_NUMBER: builtins.int
-    WORKFLOW_TASK_ID_FIELD_NUMBER: builtins.int
     ACTIVITY_ID_FIELD_NUMBER: builtins.int
     ATTEMPT_FIELD_NUMBER: builtins.int
+    SEQ_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Required. The namespace of the Workflow that made the call."""
     workflow_id: builtins.str
     """Required."""
     run_id: builtins.str
     """Required."""
-    workflow_task_id: builtins.int
-    """Retries retain the original scheduling task's id, including after a Workflow timer.
-    Zero identifies a Local Activity first scheduled in the run's first Workflow Task.
-    """
     activity_id: builtins.str
-    """Required. The SDK keeps this id across retries so they share one Producer.
-    The id must distinguish Local Activities first scheduled in the same Workflow Task.
+    """Required. The Activity id of the first schedule. It is part of the Producer identity,
+    so the SDK keeps it across retries.
+    """
+    seq: builtins.int
+    """The sequence number of the command that first scheduled the Local Activity. It identifies
+    the Local Activity in its Workflow run. Retries retain it, including after a Workflow timer.
+
+    (-- api-linter: core::0141::forbidden-types=disabled
+        aip.dev/not-precedent: Sequence numbers are never negative. --)
     """
     @property
     def attempt(self) -> global___LocalActivityAttempt:
@@ -224,9 +227,9 @@ class LocalActivityProducer(google.protobuf.message.Message):
         namespace: builtins.str = ...,
         workflow_id: builtins.str = ...,
         run_id: builtins.str = ...,
-        workflow_task_id: builtins.int = ...,
         activity_id: builtins.str = ...,
         attempt: global___LocalActivityAttempt | None = ...,
+        seq: builtins.int = ...,
     ) -> None: ...
     def HasField(
         self, field_name: typing.Literal["attempt", b"attempt"]
@@ -242,10 +245,10 @@ class LocalActivityProducer(google.protobuf.message.Message):
             b"namespace",
             "run_id",
             b"run_id",
+            "seq",
+            b"seq",
             "workflow_id",
             b"workflow_id",
-            "workflow_task_id",
-            b"workflow_task_id",
         ],
     ) -> None: ...
 
@@ -393,7 +396,8 @@ global___ClientProducer = ClientProducer
 class Producer(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     The kind and ids identify a Producer. The attempt does not.
-    With fencing enabled, a write fails with `FENCED` after a later attempt of that Producer writes.
+    A Store can reject an older attempt with `FENCED` after a later attempt of that Producer writes.
+    A remembered resend still returns its original offsets.
     Records retain their Producer and attempt so that readers can apply their own retry policy.
     Attempts of different Producers have no order. A reset run cannot fence its base run.
     """

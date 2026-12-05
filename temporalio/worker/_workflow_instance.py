@@ -2549,6 +2549,13 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
 
         if (
             command_info.command_type
+            == temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_UNSPECIFIED
+        ):
+            # The body of a Stream Record, which any code may read, so it has no context
+            return None
+
+        if (
+            command_info.command_type
             == temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_SCHEDULE_ACTIVITY_TASK
             and command_info.command_seq in self._pending_activities
         ):
@@ -3637,6 +3644,10 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
                     self._input.local_retry_threshold
                 )
             if local_backoff:
+                if local_backoff.HasField("local_activity_origin"):
+                    command.schedule_local_activity.local_activity_origin.CopyFrom(
+                        local_backoff.local_activity_origin
+                    )
                 command.schedule_local_activity.attempt = local_backoff.attempt
                 command.schedule_local_activity.original_schedule_time.CopyFrom(
                     local_backoff.original_schedule_time

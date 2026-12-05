@@ -24,6 +24,7 @@ import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.sdk.v1.event_group_marker_pb2
+import temporalio.api.sdk.v1.stream_pb2
 import temporalio.api.sdk.v1.user_metadata_pb2
 import temporalio.api.workflow.v1.message_pb2
 import temporalio.bridge.proto.child_workflow.child_workflow_pb2
@@ -105,6 +106,7 @@ class WorkflowCommand(google.protobuf.message.Message):
     UPDATE_RESPONSE_FIELD_NUMBER: builtins.int
     SCHEDULE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     REQUEST_CANCEL_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
+    APPEND_TO_STREAM_FIELD_NUMBER: builtins.int
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
         """User metadata that may or may not be persisted into history depending on the command type.
@@ -181,6 +183,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     def request_cancel_nexus_operation(
         self,
     ) -> global___RequestCancelNexusOperation: ...
+    @property
+    def append_to_stream(self) -> global___AppendToStream: ...
     def __init__(
         self,
         *,
@@ -219,10 +223,13 @@ class WorkflowCommand(google.protobuf.message.Message):
         schedule_nexus_operation: global___ScheduleNexusOperation | None = ...,
         request_cancel_nexus_operation: global___RequestCancelNexusOperation
         | None = ...,
+        append_to_stream: global___AppendToStream | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
+            "append_to_stream",
+            b"append_to_stream",
             "cancel_child_workflow_execution",
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
@@ -276,6 +283,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "append_to_stream",
+            b"append_to_stream",
             "cancel_child_workflow_execution",
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
@@ -354,6 +363,7 @@ class WorkflowCommand(google.protobuf.message.Message):
             "update_response",
             "schedule_nexus_operation",
             "request_cancel_nexus_operation",
+            "append_to_stream",
         ]
         | None
     ): ...
@@ -632,6 +642,7 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
     LOCAL_RETRY_THRESHOLD_FIELD_NUMBER: builtins.int
     CANCELLATION_TYPE_FIELD_NUMBER: builtins.int
     INCLUDE_ARGUMENTS_IN_MARKER_FIELD_NUMBER: builtins.int
+    LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number, used as the operation identifier"""
     activity_id: builtins.str
@@ -708,6 +719,14 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
         core. Defaults to 1 minute.
         """
 
+    @property
+    def local_activity_origin(
+        self,
+    ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
+        """Pass the `local_activity_origin` from `DoBackoff` if this LA is scheduled because of a
+        timer-backed backoff attempt.
+        """
+
     def __init__(
         self,
         *,
@@ -731,10 +750,14 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
         local_retry_threshold: google.protobuf.duration_pb2.Duration | None = ...,
         cancellation_type: global___ActivityCancellationType.ValueType = ...,
         include_arguments_in_marker: builtins.bool = ...,
+        local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
+            "local_activity_origin",
+            b"local_activity_origin",
             "local_retry_threshold",
             b"local_retry_threshold",
             "original_schedule_time",
@@ -766,6 +789,8 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
             b"headers",
             "include_arguments_in_marker",
             b"include_arguments_in_marker",
+            "local_activity_origin",
+            b"local_activity_origin",
             "local_retry_threshold",
             b"local_retry_threshold",
             "original_schedule_time",
@@ -1931,3 +1956,59 @@ class RequestCancelNexusOperation(google.protobuf.message.Message):
     def ClearField(self, field_name: typing.Literal["seq", b"seq"]) -> None: ...
 
 global___RequestCancelNexusOperation = RequestCancelNexusOperation
+
+@typing.final
+class AppendToStream(google.protobuf.message.Message):
+    """Appends Records to a Stream. Core writes them as the Workflow Producer of the run and gives
+    the result in a `ResolveStreamAppend` job.
+
+    * Order. The appends to one Stream reach the Store one at a time, in command order.
+    * Store. A `stream` with no Store name uses the Stream runtime that the Worker has under the
+      empty name. If the Worker has none, it uses the Worker's only runtime.
+    * Failures. An append that the Store refuses resolves with a failure. A `seq` or `stream` that
+      isn't valid fails the Workflow Task. So does a Worker with no runtime for the Store, and a
+      Store that is still unavailable at the heartbeat of the Workflow Task.
+    * Retries. When a Workflow Task fails or times out before History has the result of an append,
+      its retry sends the append again.
+    * Replay. Core gives the result that History has for the `seq`, and makes no Store call. A
+      command for another Stream than History has is a nondeterminism error.
+    * End of the Workflow. The command that ends the Workflow drops each append that has no result
+      yet. Lang must also accept a result that it no longer waits for.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    BODIES_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for appends. It starts at 1."""
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    @property
+    def bodies(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        temporalio.api.common.v1.message_pb2.Payload
+    ]:
+        """The bodies of the Records, one Record for each body."""
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+        bodies: collections.abc.Iterable[temporalio.api.common.v1.message_pb2.Payload]
+        | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "bodies", b"bodies", "seq", b"seq", "stream", b"stream"
+        ],
+    ) -> None: ...
+
+global___AppendToStream = AppendToStream
