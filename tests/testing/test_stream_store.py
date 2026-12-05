@@ -16,6 +16,7 @@ import temporalio.api.common.v1
 import temporalio.api.enums.v1
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
+import temporalio.client._stream_store
 import temporalio.exceptions
 import temporalio.testing
 from tests.helpers.streams import failure_note, run_with_virtual_clock
@@ -429,3 +430,23 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
             assert record.offset > first.last_offset
 
     run_with_virtual_clock(script())
+
+
+async def test_a_dropped_store_call_never_reaches_the_store() -> None:
+    asked: list[str] = []
+
+    def store() -> temporalio.testing.MemoryStreamStore:
+        asked.append("store")
+        return temporalio.testing.MemoryStreamStore()
+
+    def on_task(_task: asyncio.Task[Any]) -> None:
+        raise asyncio.CancelledError
+
+    request = temporalio.api.streamservice.v1.DescribeStreamRequest(
+        stream_id=_S
+    ).SerializeToString()
+    with pytest.raises(asyncio.CancelledError):
+        await temporalio.client._stream_store._StoreCaller(store).call(
+            "DescribeStream", request, None, on_task
+        )
+    assert not asked

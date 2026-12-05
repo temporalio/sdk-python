@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -35,9 +37,12 @@ from temporalio.api.streamservice.v1 import (
     ReadRecordsResponse,
 )
 from temporalio.converter import PayloadCodec
+from temporalio.converter._payload_converter import _get_transfer_type_converter
 from temporalio.exceptions import StreamError
 from temporalio.nexus.system.stream_service import StreamService
 from temporalio.types import ReturnType
+
+logger = logging.getLogger(__name__)
 
 _definition = nexusrpc.get_service_definition(StreamService)
 assert _definition
@@ -74,6 +79,15 @@ _STORE_OPERATIONS: dict[str, tuple[str, _Message, _Message]] = {
 
 def _store_operation(name: str) -> tuple[str, _Message, _Message]:
     return _STORE_OPERATIONS[name]
+
+
+def _sdk_request_type(  # pyright: ignore[reportUnusedFunction]
+    name: str,
+) -> _Message:
+    operation = _STREAM_SERVICE.operation_definitions[name]
+    converter = _get_transfer_type_converter(operation.input_type)
+    assert converter and converter.transfer_type
+    return converter.transfer_type
 
 
 def _store_request(
@@ -453,3 +467,41 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         response, result_type, *converters
     )
     return handle
+
+
+class _StoreCaller:  # pyright: ignore[reportUnusedClass]
+    """Keep Store calls on the Python event loop so Core can cancel them."""
+
+    def __init__(self, store: Callable[[], temporalio.streams.StreamStore]) -> None:
+        """Resolve the Store at each call so client replacement takes effect."""
+        self._store = store
+
+    async def call(
+        self,
+        operation: str,
+        request: bytes,
+        request_id: str | None,
+        on_task: Callable[[asyncio.Task[Any]], None],
+    ) -> bytes:
+        """Register the Python task before any Store work can start.
+
+        ``on_task`` raises :py:class:`asyncio.CancelledError` if Core already
+        dropped the call.
+        """
+        task = asyncio.current_task()
+        assert task
+        on_task(task)
+        _, request_type, _ = _store_operation(operation)
+        try:
+            response = await _call_method(
+                self._store(), operation, request_type.FromString(request), request_id
+            )
+        except StreamError as err:
+            unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
+            if err.reason == unavailable and err.__cause__:
+                # Core keeps only the text of the error, so the traceback is logged here.
+                logger.warning(
+                    "Stream Store failed the %s call", operation, exc_info=err.__cause__
+                )
+            raise
+        return response.SerializeToString()

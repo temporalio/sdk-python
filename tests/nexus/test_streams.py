@@ -1,7 +1,9 @@
 """Tests of the client path of Streams, with no server."""
 
 import asyncio
+import copy
 import dataclasses
+import pickle
 import random
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
@@ -16,6 +18,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 import temporalio.activity
 import temporalio.api.common.v1
 import temporalio.api.enums.v1
+import temporalio.api.failure.v1
 import temporalio.api.sdk.v1 as sdk
 import temporalio.api.stream.v1
 import temporalio.api.stream.v1 as stream_api
@@ -31,12 +34,14 @@ import temporalio.nexus.system.stream_service.client
 import temporalio.service
 import temporalio.streams
 import temporalio.testing
+import temporalio.worker._workflow_streams
 from temporalio.types import ReturnType
 from tests.helpers.streams import (
     ContextCodec,
     FaultStore,
     Hold,
     answers,
+    core_failure,
     failure_note,
     loses_answer,
     run_with_virtual_clock,
@@ -1026,6 +1031,64 @@ def test_the_append_check_measures_each_record_in_its_stored_size() -> None:
                     too_large,
                     message,
                 )
+
+
+async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
+    converter = temporalio.converter.DataConverter.default
+    for number in [*temporalio.api.enums.v1.StreamErrorReason.values(), 99]:
+        known = number in temporalio.api.enums.v1.StreamErrorReason.values()
+        reason = temporalio.api.enums.v1.StreamErrorReason.ValueType(
+            number if known else 0
+        )
+        token = (
+            "stream_"
+            + temporalio.api.enums.v1.StreamErrorReason.Name(reason)
+            .removeprefix("STREAM_ERROR_REASON_")
+            .lower()
+        )
+        message = f"The call failed with {number}"
+        expected = (reason, token, message, reason != _UNAVAILABLE)
+        details = temporalio.api.stream.v1.StreamErrorDetails(reason=number)  # type: ignore[arg-type]
+
+        # Through an Activity, which gives its error to the default failure converter.
+        raised: temporalio.exceptions.ApplicationError = (
+            temporalio.exceptions.StreamError(message, reason=reason)
+            if known
+            else temporalio.exceptions.ApplicationError(
+                message, details, type=token, non_retryable=True
+            )
+        )
+        failure = temporalio.api.failure.v1.Failure()
+        converter.failure_converter.to_failure(
+            raised, converter.payload_converter, failure
+        )
+        # From Core, which builds the failure of a Stream job itself.
+        from_core = core_failure(number, message)
+        for form in (failure, from_core):
+            error = temporalio.worker._workflow_streams._stream_error_from_failure(form)
+            assert error is not None, number
+            # A copy of the error, also one from another process, is the same error.
+            for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
+                assert (
+                    same.reason,
+                    same.type,
+                    same.message,
+                    same.non_retryable,
+                ) == expected, number
+        if not known:
+            # A newer Worker can record a reason by a name that this SDK doesn't have.
+            named = failure.application_failure_info.details.payloads[0]
+            named.data = b'{"reason": "STREAM_ERROR_REASON_ADDED_LATER"}'
+            later = temporalio.worker._workflow_streams._stream_error_from_failure(
+                failure
+            )
+            assert later and (later.reason, later.message) == (reason, message)
+    assert (
+        temporalio.worker._workflow_streams._stream_error_from_failure(
+            temporalio.api.failure.v1.Failure(message="other")
+        )
+        is None
+    )
 
 
 class _FakeReads(temporalio.client.OutboundInterceptor):
