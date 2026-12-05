@@ -2249,16 +2249,12 @@ poe test -s --log-cli-level=DEBUG -k test_sync_activity_thread_cancel_caught
 
 #### Proto Generation and Testing
 
-Install the required Nexgen revision, then generate the bindings.
+Install Nexgen, then generate the bindings.
 
 ```bash
-cargo install --locked nexgen --features advanced --force \
-  --git https://github.com/temporalio/nexgen.git \
-  --rev 4bf951e99c43a3e30838ea6af52ec30dedb31eac
+cargo install --locked nexgen --version 0.2.15 --features advanced --force
 poe gen-protos
 ```
-
-The published Nexgen version doesn't include the required Stream generation changes.
 
 `uv` runs the protobuf compiler in an isolated Python 3.11 environment using the
 dependencies declared in `scripts/gen_protos.py` and locked in

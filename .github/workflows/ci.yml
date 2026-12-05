@@ -219,10 +219,7 @@ jobs:
       - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8
       - run: uv tool install poethepoet
       - run: uv sync --all-extras
-      - run: >-
-          cargo install --locked nexgen --features advanced --force
-          --git https://github.com/temporalio/nexgen.git
-          --rev 4bf951e99c43a3e30838ea6af52ec30dedb31eac
+      - run: cargo install --locked nexgen --version 0.2.15 --features advanced --force
       - run: poe build-develop
       - run: poe gen-protos
       - name: Check generation unchanged
