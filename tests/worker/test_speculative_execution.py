@@ -345,6 +345,158 @@ async def test_speculative_work_after_server_cancellation(
 
 
 @workflow.defn
+class SpeculativeActivityTimerRace:
+    @workflow.run
+    async def run(self, scenario: str) -> str:
+        delay = {"timer": 1, "unleased": 4}.get(scenario, 15)
+        timer = asyncio.create_task(
+            workflow.sleep(
+                delay,
+                try_execute_locally=scenario != "server-timer",
+            )
+        )
+        if scenario == "timer":
+            # Exercise a start order opposite to the Activity-wins case.
+            await asyncio.sleep(0)
+        act = workflow.start_activity(
+            "race_activity",
+            start_to_close_timeout=timedelta(seconds=30),
+            cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+            try_execute_locally=True,
+        )
+        done, _ = await workflow.wait([act, timer], return_when=asyncio.FIRST_COMPLETED)
+        if act in done:
+            timer.cancel()
+            with suppress(asyncio.CancelledError):
+                await timer
+            return "activity"
+        act.cancel()
+        try:
+            await act
+        except exceptions.ActivityError as err:
+            if not isinstance(err.cause, exceptions.CancelledError):
+                raise
+        return "timer"
+
+    @workflow.query
+    def progress(self) -> str:
+        return "waiting"
+
+
+@pytest.mark.requires_local_server
+@pytest.mark.parametrize(
+    "scenario", ["activity", "timer", "unleased", "checkpoint", "server-timer"]
+)
+async def test_speculative_activity_timer_race(
+    env: WorkflowEnvironment, scenario: str
+) -> None:
+    await require_lease_support(env)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    attempts = 0
+
+    @activity.defn
+    async def race_activity() -> None:
+        nonlocal attempts
+        attempts += 1
+        started.set()
+        await release.wait()
+
+    queue = str(uuid.uuid4())
+    async with (
+        asyncio.timeout(20),
+        Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[SpeculativeActivityTimerRace],
+            activities=[race_activity],
+            use_workflow_task_lease=scenario != "unleased",
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            SpeculativeActivityTimerRace.run,
+            scenario,
+            id=str(uuid.uuid4()),
+            task_queue=queue,
+            task_timeout=timedelta(seconds=10),
+        )
+        await started.wait()
+        if scenario == "checkpoint":
+            assert (
+                await handle.query(SpeculativeActivityTimerRace.progress) == "waiting"
+            )
+            committed = {
+                event.event_type for event in (await handle.fetch_history()).events
+            }
+            assert EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED in committed
+            assert EventType.EVENT_TYPE_TIMER_STARTED in committed
+            assert EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED in committed
+            assert EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED not in committed
+            assert EventType.EVENT_TYPE_TIMER_FIRED not in committed
+        if scenario != "timer":
+            release.set()
+        assert await handle.result() == ("timer" if scenario == "timer" else "activity")
+        history = await handle.fetch_history()
+
+    assert attempts == 1
+    events = {event.event_type: event for event in history.events}
+    scheduled = events[EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED]
+    timer_started = events[EventType.EVENT_TYPE_TIMER_STARTED]
+    checkpoint = scheduled.activity_task_scheduled_event_attributes.workflow_task_completed_event_id
+    task = history.events[checkpoint - 1]
+    assert task.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+    task_started = task.workflow_task_completed_event_attributes.started_event_id
+    assert (
+        timer_started.timer_started_event_attributes.workflow_task_completed_event_id
+        == checkpoint
+    )
+    if scenario == "timer":
+        fired = events[EventType.EVENT_TYPE_TIMER_FIRED]
+        cancel = events[EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED]
+        canceled = events[EventType.EVENT_TYPE_ACTIVITY_TASK_CANCELED]
+        assert (
+            task_started
+            < timer_started.event_id
+            < scheduled.event_id
+            < fired.event_id
+            < cancel.event_id
+            < canceled.event_id
+            < checkpoint
+        )
+        assert (
+            fired.timer_fired_event_attributes.started_event_id
+            == timer_started.event_id
+        )
+        assert (
+            cancel.activity_task_cancel_requested_event_attributes.scheduled_event_id
+            == scheduled.event_id
+        )
+        assert (
+            canceled.activity_task_canceled_event_attributes.latest_cancel_requested_event_id
+            == cancel.event_id
+        )
+    else:
+        completed = events[EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED]
+        canceled = events[EventType.EVENT_TYPE_TIMER_CANCELED]
+        assert (
+            task_started
+            < scheduled.event_id
+            < timer_started.event_id
+            < completed.event_id
+        )
+        assert (
+            canceled.timer_canceled_event_attributes.started_event_id
+            == timer_started.event_id
+        )
+        assert EventType.EVENT_TYPE_TIMER_FIRED not in events
+        if scenario in ("activity", "unleased"):
+            assert completed.event_id < checkpoint
+        else:
+            assert checkpoint < completed.event_id
+    await Replayer(workflows=[SpeculativeActivityTimerRace]).replay_workflow(history)
+
+
+@workflow.defn
 class DeferredUpdateWorkflow:
     def __init__(self) -> None:
         self.updated = False
