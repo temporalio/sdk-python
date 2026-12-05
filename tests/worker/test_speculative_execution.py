@@ -12,8 +12,19 @@ from temporalio.api.workflowservice.v1 import (
     GetSystemInfoRequest,
 )
 from temporalio.client import WorkflowUpdateStage
+from temporalio.common import RetryPolicy
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import Replayer, Worker
+from temporalio.worker import (
+    CustomSlotSupplier,
+    FixedSizeSlotSupplier,
+    Replayer,
+    SlotMarkUsedContext,
+    SlotPermit,
+    SlotReleaseContext,
+    SlotReserveContext,
+    Worker,
+    WorkerTuner,
+)
 from tests.helpers import assert_eventually
 
 
@@ -348,19 +359,20 @@ async def test_speculative_work_after_server_cancellation(
 class SpeculativeActivityTimerRace:
     @workflow.run
     async def run(self, scenario: str) -> str:
-        delay = {"timer": 1, "unleased": 4}.get(scenario, 15)
+        delay = {"timer": 1, "timer-during-retry": 2, "unleased": 4}.get(scenario, 15)
         timer = asyncio.create_task(
             workflow.sleep(
                 delay,
                 try_execute_locally=scenario != "server-timer",
             )
         )
-        if scenario == "timer":
+        if scenario in ("timer", "timer-during-retry"):
             # Exercise a start order opposite to the Activity-wins case.
             await asyncio.sleep(0)
         act = workflow.start_activity(
             "race_activity",
             start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(initial_interval=timedelta(seconds=15)),
             cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
             try_execute_locally=True,
         )
@@ -385,7 +397,15 @@ class SpeculativeActivityTimerRace:
 
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize(
-    "scenario", ["activity", "timer", "unleased", "checkpoint", "server-timer"]
+    "scenario",
+    [
+        "activity",
+        "timer",
+        "unleased",
+        "checkpoint",
+        "server-timer",
+        "timer-during-retry",
+    ],
 )
 async def test_speculative_activity_timer_race(
     env: WorkflowEnvironment, scenario: str
@@ -394,12 +414,15 @@ async def test_speculative_activity_timer_race(
     started = asyncio.Event()
     release = asyncio.Event()
     attempts = 0
+    timer_wins = scenario in ("timer", "timer-during-retry")
 
     @activity.defn
     async def race_activity() -> None:
         nonlocal attempts
         attempts += 1
         started.set()
+        if scenario == "timer-during-retry":
+            raise exceptions.ApplicationError("Retryable Activity failure")
         await release.wait()
 
     queue = str(uuid.uuid4())
@@ -422,6 +445,11 @@ async def test_speculative_activity_timer_race(
         )
         await started.wait()
         if scenario == "checkpoint":
+            before = {
+                event.event_type for event in (await handle.fetch_history()).events
+            }
+            assert EventType.EVENT_TYPE_TIMER_STARTED not in before
+            assert EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED not in before
             assert (
                 await handle.query(SpeculativeActivityTimerRace.progress) == "waiting"
             )
@@ -433,9 +461,9 @@ async def test_speculative_activity_timer_race(
             assert EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED in committed
             assert EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED not in committed
             assert EventType.EVENT_TYPE_TIMER_FIRED not in committed
-        if scenario != "timer":
+        if not timer_wins:
             release.set()
-        assert await handle.result() == ("timer" if scenario == "timer" else "activity")
+        assert await handle.result() == ("timer" if timer_wins else "activity")
         history = await handle.fetch_history()
 
     assert attempts == 1
@@ -450,7 +478,7 @@ async def test_speculative_activity_timer_race(
         timer_started.timer_started_event_attributes.workflow_task_completed_event_id
         == checkpoint
     )
-    if scenario == "timer":
+    if timer_wins:
         fired = events[EventType.EVENT_TYPE_TIMER_FIRED]
         cancel = events[EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED]
         canceled = events[EventType.EVENT_TYPE_ACTIVITY_TASK_CANCELED]
@@ -459,10 +487,13 @@ async def test_speculative_activity_timer_race(
             < timer_started.event_id
             < scheduled.event_id
             < fired.event_id
-            < cancel.event_id
-            < canceled.event_id
             < checkpoint
         )
+        if scenario == "timer-during-retry":
+            assert checkpoint < cancel.event_id < canceled.event_id
+            assert EventType.EVENT_TYPE_ACTIVITY_TASK_STARTED not in events
+        else:
+            assert fired.event_id < cancel.event_id < canceled.event_id < checkpoint
         assert (
             fired.timer_fired_event_attributes.started_event_id
             == timer_started.event_id
@@ -494,6 +525,98 @@ async def test_speculative_activity_timer_race(
         else:
             assert checkpoint < completed.event_id
     await Replayer(workflows=[SpeculativeActivityTimerRace]).replay_workflow(history)
+
+
+@workflow.defn
+class SpeculativeBatchWithoutEnoughSlots:
+    @workflow.run
+    async def run(self) -> list[str]:
+        timer = asyncio.create_task(workflow.sleep(1, try_execute_locally=True))
+        await asyncio.sleep(0)
+        activities = [
+            workflow.start_activity(
+                speculative_echo,
+                value,
+                start_to_close_timeout=timedelta(seconds=10),
+                try_execute_locally=True,
+            )
+            for value in ("first", "second")
+        ]
+        await timer
+        return [await act for act in activities]
+
+
+@pytest.mark.requires_local_server
+async def test_mixed_speculative_batch_releases_partial_slot_reservation(
+    env: WorkflowEnvironment,
+) -> None:
+    await require_lease_support(env)
+    speculative_permit = SlotPermit()
+    speculative_releases: list[SlotReleaseContext] = []
+
+    class OneSpeculativeSlot(CustomSlotSupplier):
+        reserved = False
+
+        async def reserve_slot(self, ctx: SlotReserveContext) -> SlotPermit:
+            return SlotPermit()
+
+        def try_reserve_slot(self, ctx: SlotReserveContext) -> SlotPermit | None:
+            if self.reserved:
+                return None
+            self.reserved = True
+            return speculative_permit
+
+        def mark_slot_used(self, ctx: SlotMarkUsedContext) -> None:
+            pass
+
+        def release_slot(self, ctx: SlotReleaseContext) -> None:
+            if ctx.permit is speculative_permit:
+                speculative_releases.append(ctx)
+
+    fixed = FixedSizeSlotSupplier(2)
+    queue = str(uuid.uuid4())
+    async with (
+        asyncio.timeout(20),
+        Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[SpeculativeBatchWithoutEnoughSlots],
+            activities=[speculative_echo],
+            tuner=WorkerTuner.create_composite(
+                workflow_supplier=fixed,
+                activity_supplier=OneSpeculativeSlot(),
+                local_activity_supplier=fixed,
+                nexus_supplier=fixed,
+            ),
+            use_workflow_task_lease=True,
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            SpeculativeBatchWithoutEnoughSlots.run,
+            id=str(uuid.uuid4()),
+            task_queue=queue,
+        )
+        assert await handle.result() == ["first", "second"]
+        history = await handle.fetch_history()
+    assert len(speculative_releases) == 1 and speculative_releases[0].slot_info is None
+    checkpoint = next(
+        e.event_id
+        for e in history.events
+        if e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+    )
+    results = [
+        e.event_id
+        for e in history.events
+        if e.event_type
+        in (
+            EventType.EVENT_TYPE_TIMER_FIRED,
+            EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+        )
+    ]
+    assert len(results) == 3 and all(checkpoint < event_id for event_id in results)
+    await Replayer(workflows=[SpeculativeBatchWithoutEnoughSlots]).replay_workflow(
+        history
+    )
 
 
 @workflow.defn
