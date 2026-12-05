@@ -159,8 +159,8 @@ class StreamConfig:
 
     Workflow calls can invoke the selector on replay. Return the same Store for
     the same call. The selector must be safe across threads and must not block
-    or perform I/O. Replayed appends fail if the selected Store differs from
-    History.
+    or perform I/O. Replayed appends and reads fail if the selected Store
+    differs from History.
     """
 
     max_record_bytes: int = 1536 * 1024

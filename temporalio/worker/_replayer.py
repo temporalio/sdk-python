@@ -322,6 +322,10 @@ class Replayer:
                     # per workflow type
                     nondeterminism_as_workflow_fail=workflow_worker.nondeterminism_as_workflow_fail(),
                     nondeterminism_as_workflow_fail_for_types=workflow_worker.nondeterminism_as_workflow_fail_for_types(),
+                    stream_replay_as_workflow_fail=workflow_worker.stream_replay_as_workflow_fail(),
+                    stream_replay_as_workflow_fail_for_types=(
+                        workflow_worker.stream_replay_as_workflow_fail_for_types()
+                    ),
                     # All values below are ignored but required by Core
                     max_cached_workflows=2,
                     tuner=temporalio.bridge.worker.TunerHolder(
@@ -371,7 +375,7 @@ class Replayer:
                         (plugin.name(), plugin.version()) for plugin in self.plugins
                     ],
                     storage_drivers=storage_driver_types,
-                    streams=_bridge_streams(lambda: stream_config),
+                    streams=_bridge_streams(lambda: stream_config, None),
                 ),
             )
             bridge_worker_scope = bridge_worker

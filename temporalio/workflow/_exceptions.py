@@ -9,6 +9,7 @@ import temporalio.exceptions
 __all__ = [
     "NondeterminismError",
     "ReadOnlyContextError",
+    "StreamReplayError",
     "VersioningIntent",
     "ContinueAsNewVersioningBehavior",
 ]
@@ -21,6 +22,18 @@ class NondeterminismError(temporalio.exceptions.TemporalError):
         """Initialize a nondeterminism error."""
         super().__init__(message)
         self.message = message
+
+
+class StreamReplayError(temporalio.exceptions.TemporalError):
+    """Error raised when a replay can't read the same Stream Records as the first
+    run did.
+
+    SDK Core fails the Workflow Task with it. If a Worker or a Workflow lists this
+    class in its failure exception types, the Workflow fails instead.
+
+    .. warning::
+        This API is experimental and subject to change.
+    """
 
 
 class ReadOnlyContextError(temporalio.exceptions.TemporalError):

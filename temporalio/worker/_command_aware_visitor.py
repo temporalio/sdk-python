@@ -18,6 +18,7 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     ResolveRequestCancelExternalWorkflow,
     ResolveSignalExternalWorkflow,
     ResolveStreamAppend,
+    ResolveStreamRead,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
     AppendToStream,
@@ -220,6 +221,13 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
         self, fs: VisitorFunctions, o: AppendToStream
     ) -> None:
         await self._visit_stream_payloads(fs, o.seq, o.bodies)
+
+    async def _visit_coresdk_workflow_activation_ResolveStreamRead(
+        self, fs: VisitorFunctions, o: ResolveStreamRead
+    ) -> None:
+        await self._visit_stream_payloads(
+            fs, o.seq, [record.body for record in o.page.records]
+        )
 
     async def _visit_coresdk_workflow_activation_ResolveStreamAppend(
         self, fs: VisitorFunctions, o: ResolveStreamAppend
