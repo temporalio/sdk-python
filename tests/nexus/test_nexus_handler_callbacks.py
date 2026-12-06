@@ -469,7 +469,7 @@ async def test_on_complete_callback_to_proto_applies_codec() -> None:
 
 
 def test_on_complete_request_without_source_context() -> None:
-    """A request with no source context converts both ways without one."""
+    """A request with no source context gives a proto with none, and converts back."""
     converter = _OnCompleteRequestTransferTypeConverter[EchoOutput, CallbackContext]()
     request = notifications.OnCompleteRequest[EchoOutput, CallbackContext](
         result=OnCompleteRequestResultSuccess(EchoOutput(value="hello")),

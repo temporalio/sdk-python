@@ -196,5 +196,5 @@ __all__ = [
 ]
 
 # `temporalio.workflow` and the generated Workflow modules of a system service import each
-# other. It's loaded here last, so that any of those modules can be the first import.
+# other. This module imports it last, so a program can import any of them first.
 import temporalio.workflow  # noqa: E402  # pyright: ignore[reportUnusedImport]

@@ -43,7 +43,12 @@ def model_to_proto(
     payload_converter: temporalio.converter.PayloadConverter,
     failure_converter: temporalio.converter.FailureConverter,
 ) -> google.protobuf.message.Message:
-    """Convert a system Nexus model to its proto message, with no payload in between."""
+    """Convert a system Nexus model straight to its proto message.
+
+    A Nexus call would wrap the model in a payload first. A Stream call that goes to a
+    Store or to Core needs the proto itself, so this skips the payload. The converters
+    still encode the user values inside the model, such as record bodies.
+    """
     converter = _get_transfer_type_converter(type(model))
     if converter is None:
         raise TypeError(f"{type(model).__name__} is not a system Nexus model")
@@ -61,7 +66,7 @@ def model_from_proto(
     payload_converter: temporalio.converter.PayloadConverter,
     failure_converter: temporalio.converter.FailureConverter,
 ) -> _ModelT:
-    """Convert a proto message to the system Nexus model of ``model_type``."""
+    """Convert a proto message back to a ``model_type`` model."""
     converter = _get_transfer_type_converter(model_type)
     if converter is None:
         raise TypeError(f"{model_type} is not a system Nexus model")
@@ -76,7 +81,12 @@ def model_from_proto(
 def default_producer(
     nexus_client: "temporalio.client.NexusClient[typing.Any]",
 ) -> "Producer":
-    """Return the Producer of a write of Activity or client code."""
+    """Return the Producer for a write from Activity code or from a client.
+
+    In an Activity, the write belongs to the current attempt of that Activity. Outside
+    one, it belongs to the client. A client has one random Producer id for its whole
+    life, and no attempt, so a Store never fences its writes.
+    """
     import temporalio.activity
     from temporalio.nexus.system.stream_service import models
 
@@ -93,7 +103,11 @@ def default_producer(
 
 
 def workflow_producer() -> "Producer":
-    """Leave task identity and attempt for Core to set from the current Workflow Task."""
+    """Return the Producer for a write from Workflow code.
+
+    It leaves the Workflow Task id at zero and the attempt empty. Only Core knows the
+    current Workflow Task, so Core fills them in when it sends the write.
+    """
     from temporalio.nexus.system.stream_service import models
     from temporalio.workflow import info
 
@@ -110,7 +124,11 @@ def workflow_producer() -> "Producer":
 
 
 def activity_producer(info: "temporalio.activity.Info") -> "Producer":
-    """Return the Producer of an attempt of an Activity, of the kind of the Activity."""
+    """Return the Producer for the current attempt of an Activity.
+
+    Local, Workflow and Standalone Activities each have their own kind of Producer,
+    because each kind has different ids that stay the same across retries.
+    """
     from temporalio.nexus.system.stream_service import models
 
     workflow_id, run_id = info.workflow_id or "", info.workflow_run_id or ""
@@ -153,7 +171,8 @@ def activity_producer(info: "temporalio.activity.Info") -> "Producer":
         attempt=info.attempt,
     )
     if run_id:
-        # Zero is a task whose scheduled event Core couldn't read.
+        # Core leaves zero when it couldn't read the scheduled event. The model has no
+        # id for that case, so pass None.
         scheduled_event_id = info._scheduled_event_id or None  # pyright: ignore[reportPrivateUsage]
         return models.Producer(
             kind=models.ProducerKindWorkflowActivity(
@@ -192,13 +211,15 @@ def _timestamp(time: datetime) -> "Timestamp":
 
 
 DEFAULT_READ_WAIT = timedelta(minutes=1)
-"""Default wait after the first page of ``read`` and ``read_pages``."""
+"""How long ``read`` and ``read_pages`` wait for new records after the first page, if
+the caller sets no wait. Without it, a reader at the end of a Stream would poll in a
+busy loop."""
 
 
 def next_read_request(
     request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
 ) -> "ReadRecordsRequest[_BodyT] | None":
-    # Empty pages don't end a Stream. The default wait avoids busy polling.
+    # An empty page doesn't end a Stream, so the next read starts after the same offset.
     return dataclasses.replace(
         request,
         after_offset=response.records[-1].offset

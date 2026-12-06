@@ -69,7 +69,7 @@ def generate_package(
     *,
     targets: str | None,
 ) -> None:
-    # SDK integration tests generate with the binary under review.
+    # Nexgen's SDK integration checks set this to the nexgen build under test.
     nexgen = os.environ.get("NEX_GEN_BIN", "nexgen")
     args = [nexgen, "python", str(wit_input_dir / wit_name), str(wit_deps_dir)]
     if targets:

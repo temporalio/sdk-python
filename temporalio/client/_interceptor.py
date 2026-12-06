@@ -596,8 +596,9 @@ _NexusOutputT = TypeVar("_NexusOutputT", default=Any)
 class StartNexusOperationInput(Generic[_NexusInputT, _NexusOutputT]):
     """Input for :py:meth:`OutboundInterceptor.start_nexus_operation`.
 
-    Type parameters describe the operation argument and result. Operation-specific
-    Stream hooks use them to type the envelope without unpacking its call options.
+    The type parameters are the types of the operation's argument and result. The
+    generated Stream interceptor gives each operation hook a typed input with them, so
+    a hook reads ``arg`` without a cast.
 
     .. warning::
        This API is experimental and unstable.
