@@ -1180,7 +1180,8 @@ class _NexusClient(NexusClient[NexusServiceType]):  # pyright: ignore[reportUnus
             rpc_timeout=rpc_timeout,
             completion_callbacks=completion_callbacks,
         )
-        # Stream operations use their typed hooks, not the generic Nexus chain.
+        # Stream calls go to a Store, not to the server, so they take their typed hooks
+        # rather than the generic Nexus chain.
         if (
             temporalio.nexus.system.is_system_endpoint(input.endpoint)
             and input.service == _STREAM_SERVICE.name

@@ -902,7 +902,7 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             "wait must be 0 or more",
         ),
     ]
-    # Each text id of each kind of Producer, with the words of its error.
+    # The words that an error uses for each text id of each kind of Producer.
     words = {
         "namespace": "namespace",
         "workflow_id": "Workflow id",
@@ -1315,10 +1315,11 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
         stream = await client.create_stream(id="s", body_type=int)
         minute = temporalio.nexus.system._support.DEFAULT_READ_WAIT
         ten, nine = timedelta(seconds=10), timedelta(seconds=9)
-        # With no wait, the first read answers at once and each later one waits the
-        # default wait. A wait of zero is the caller's choice to read in a loop, and
-        # the Store gets no wait for it. A wait ends before the rpc_timeout, so the
-        # Store answers in time.
+        # With no wait, the first read returns immediately and each later one waits
+        # the default wait. A wait of zero means the caller chose to read in a loop.
+        # The Store gets no wait for it, because a Store may take a zero wait as one
+        # with no end. The client caps a wait below the rpc_timeout, so the Store
+        # answers in time.
         cases: list[tuple[timedelta | None, timedelta | None, list[Any]]] = [
             (None, None, [None, minute, minute, minute, minute]),
             (ten, None, [ten] * 5),
@@ -1326,8 +1327,8 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
             (None, ten, [None, nine, nine, nine, nine]),
             (minute, ten, [nine] * 5),
             (timedelta(seconds=5), ten, [timedelta(seconds=5)] * 5),
-            # A Store has a tenth of a short timeout to answer, and a timeout of
-            # zero is no timeout.
+            # Under ten seconds, the client keeps a tenth of the timeout for the
+            # Store's answer. A timeout of zero is no timeout.
             (ten, timedelta(seconds=2), [timedelta(seconds=1.8)] * 5),
             (ten, timedelta(0), [ten] * 5),
         ]
@@ -1344,7 +1345,7 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
                     sum(w.total_seconds() for w in expected if w)
                 )
 
-        # A Record that comes during a wait ends it at once, and the caller stops.
+        # A Record that arrives during a wait ends it immediately, and the caller stops.
         async def append_later() -> None:
             await asyncio.sleep(90)
             await stream.append(1)

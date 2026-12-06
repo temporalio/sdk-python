@@ -625,7 +625,8 @@ class StartNexusOperationInput(Generic[_NexusInputT, _NexusOutputT]):
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
     completion_callbacks: Sequence[temporalio.nexus.CompletionCallback[Any]] = ()
-    # Interceptors can retry a Store write with a copy of this input after losing its answer.
+    # A `dataclasses.replace` copy keeps this id, so a resend has the same request id
+    # and the Store can skip a write that it already made.
     _stream_request_id: uuid.UUID = field(
         default_factory=uuid.uuid4, repr=False, compare=False, kw_only=True
     )
@@ -747,12 +748,13 @@ class OutboundInterceptor(_SystemNexusClientOutboundInterceptorBase):
 
     This should be extended by any client outbound interceptors.
 
-    Stream calls use the ``start_create_stream``, ``start_append_records``,
-    ``start_read_records``, and ``start_describe_stream`` hooks, taking a typed
-    :py:class:`StartNexusOperationInput` and returning a
-    :py:class:`NexusOperationHandle`. They do not call the generic Nexus start or
-    result hooks. Reuse the input, or a dataclass copy of it, when retrying so the
-    Store can deduplicate a write whose response was lost.
+    Stream calls go to a Store, not to the server, so they have their own hooks:
+    ``start_create_stream``, ``start_append_records``, ``start_read_records`` and
+    ``start_describe_stream``. Each takes a typed :py:class:`StartNexusOperationInput`
+    and returns a :py:class:`NexusOperationHandle`. Stream calls don't reach the
+    generic Nexus start or result hooks. To retry a call, pass the same input or a
+    dataclass copy of it. Both keep the request id, so the Store can skip a write
+    that it already made when only its answer got lost.
     """
 
     def __init__(self, next: OutboundInterceptor) -> None:

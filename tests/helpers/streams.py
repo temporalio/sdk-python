@@ -70,7 +70,7 @@ def wrapped(
     payload: temporalio.api.common.v1.Payload,
     context: temporalio.converter.SerializationContext | None = None,
 ) -> temporalio.api.common.v1.Payload:
-    """Return ``payload`` as a :py:class:`ContextCodec` with ``context`` encodes it."""
+    """Return ``payload`` as a :py:class:`ContextCodec` encodes it with ``context``."""
     return temporalio.api.common.v1.Payload(
         metadata={
             "encoding": b"test/wrapped",

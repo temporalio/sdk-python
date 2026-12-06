@@ -125,8 +125,9 @@ _BodyT = TypeVar("_BodyT")
 
 
 class _StreamCalls(StreamServiceClientExtension):
-    """Starts the Stream operations of a client, so that the generated extension
-    stays out of the bases of :py:class:`Client`.
+    """Start the Stream calls of a client. This class, not :py:class:`Client`,
+    inherits the generated extension, so the extension's methods stay out of the
+    client's API.
     """
 
     def __init__(self, client: Client) -> None:
@@ -253,7 +254,7 @@ class Client:
             payload_limits: Warning thresholds for outbound payload/memo sizes. Over-threshold
                 fields are logged but still sent. Set a threshold to 0 to disable it.
             header_codec_behavior: Encoding behavior for headers sent by the client.
-            stream_config: Stream Stores for this client and the workers that use
+            stream_config: Stream Stores for this client and the Workers that use
                 it. Each Stream call goes to one of these Stores. Without it, a
                 Stream call raises :exc:`ValueError`.
 
@@ -2954,6 +2955,9 @@ class Client:
     ) -> Stream[Any]:
         """Create a Stream on a Store of the client's ``stream_config``.
 
+        The ref of the returned Stream names that Store, so later calls on the
+        Stream go to it even if the selector would pick another.
+
         .. warning::
            This API is experimental and unstable.
 
@@ -3005,7 +3009,8 @@ class Client:
         created: bool | None = None,
         body_type: Any = None,
     ) -> Stream[Any]:
-        """Return the handle of the Stream of ``ref``, with no call.
+        """Return a handle for the Stream of ``ref``. It makes no Store call, so it
+        doesn't check that the Stream exists.
 
         .. warning::
            This API is experimental and unstable.

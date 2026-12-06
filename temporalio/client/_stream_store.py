@@ -1,4 +1,11 @@
-"""Client request validation and Store dispatch."""
+"""Send the Stream calls of client and Activity code to a Store.
+
+The server doesn't run Stream calls. The generated Stream client starts each call
+as a system Nexus operation, and the end of the client's interceptor chain sends it
+here instead, to a Store of the client's ``StreamConfig``. This module checks each
+request the way Core checks the calls of Workflow code, so both paths refuse the
+same requests.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +18,8 @@ import nexusrpc
 
 import temporalio.api.sdk.v1 as sdk
 
-# pydoctor reads this module before the client package, for the worker modules that
-# import it. A `from` import of a sibling here would lose the package's re-exports.
+# Worker modules import this module, so pydoctor can read it before the client package.
+# A `from` import of a sibling here would then lose the package's re-exports.
 import temporalio.client
 import temporalio.nexus.system._support
 import temporalio.streams
@@ -44,8 +51,9 @@ assert _definition
 _STREAM_SERVICE: nexusrpc.ServiceDefinition = _definition
 
 _READ_ANSWER_TIME = timedelta(seconds=1)
-"""Time reserved for the Store's answer before ``rpc_timeout`` ends a client read.
-A shorter timeout reserves a tenth of itself."""
+"""How much of a client read's ``rpc_timeout`` the client keeps for the Store's
+answer, so that a Store that waits the whole ``wait`` still answers in time. A
+timeout under ten seconds keeps a tenth of itself."""
 
 
 def _request_ref(request: google.protobuf.message.Message) -> sdk.StreamRef:
@@ -144,13 +152,14 @@ _PRODUCER_IDS: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "client": (("namespace", "namespace"), ("id", "client id")),
 }
-"""The ids of each kind of Producer, with the words of their errors."""
+"""The ids of each kind of Producer, with the words that name each id in an error."""
 
 
 def _check_request(
     request: google.protobuf.message.Message, limits: tuple[int, int, int]
 ) -> None:
-    """Check a Store request the way SDK Core's Stream runtime does.
+    """Check a Store request the way SDK Core's Stream runtime does, so that client
+    and Workflow code get the same error for the same request.
 
     ``limits`` are the ``max_record_bytes``, ``max_batch_bytes`` and
     ``max_batch_records`` of a Stream config.
@@ -190,7 +199,7 @@ def _check_append(
         raise _too_large(
             f"The batch has {len(records)} Records, more than {max_batch_records}"
         )
-    # A Record is measured in its stored form, a `StreamRecord` with no offset.
+    # The limits count a Record in its stored form: a `StreamRecord` with no offset.
     producer_bytes = _field_bytes(request.producer.ByteSize())
     total = 0
     for at, record in enumerate(records):
@@ -272,7 +281,7 @@ def _check_producer(request: AppendRecordsRequest) -> None:
 
 
 def _check_task(task: WorkflowTaskAttempt) -> None:
-    # Tasks are ordered by their started event id first, so an attempt without one
+    # Stores order tasks by their started event id first, so an attempt without one
     # would sort below every real task.
     if task.started_event_id <= 0:
         raise _invalid("The Workflow Task attempt has no started event id")
@@ -325,7 +334,12 @@ async def _call_method(
     request: google.protobuf.message.Message,
     request_id: str | None,
 ) -> google.protobuf.message.Message:
-    """Translate Store exceptions before Core decides whether to retry."""
+    """Call one Store method, and turn what goes wrong into a ``StreamError``.
+
+    An Activity's retry policy goes by the reason, so an unknown exception becomes
+    ``STORE_UNAVAILABLE``, which the policy retries, and a response of the wrong type
+    becomes ``STORE_CORRUPT``, which it doesn't.
+    """
     method, _, response_type = _store_operation(operation)
     call = getattr(store, method)
     try:
@@ -359,10 +373,10 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
     request_id: str | None,
     timeout: timedelta | None = None,
 ) -> google.protobuf.message.Message:
-    """Keep client codec and request checks consistent with Workflow calls.
+    """Run one Stream call of client or Activity code against ``store``.
 
-    Records have no serialization context because any client or Workflow can
-    read them. Each codec call receives one Record body.
+    Records have no serialization context, because any client or Workflow can read
+    them. The codec gets one Record body per call.
     """
     store_request = _store_request(request)
     if codec and isinstance(store_request, AppendRecordsRequest):
