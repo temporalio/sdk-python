@@ -2,16 +2,18 @@
 
 > This package is experimental. Its API can change.
 
-`temporalio.contrib.streams` supports the SDK's Stream API. Configure Stores with
+`temporalio.contrib.streams` has helpers for the SDK's Stream API. Configure Stores with
 `stream_config=temporalio.streams.StreamConfig(stores=[...])`. Use `create_stream` or `get_stream`
-on the client or `temporalio.workflow` to get a `Stream`.
+on the client or `temporalio.workflow` to get a `Stream`. The `temporalio.streams` module explains
+Stores, Producers, attempts, request ids, fencing and offsets.
 
 `temporalio.contrib.workflow_streams` is a separate API that stores events in
 Workflow state.
 
 ## `BufferedAppender`
 
-Use `BufferedAppender` in client or Activity code to combine frequent appends.
+Each append is one Store call. `BufferedAppender` turns the frequent appends of client or Activity
+code into fewer, larger calls.
 
 ```python
 from temporalio.contrib.streams import BufferedAppender
@@ -21,46 +23,53 @@ async with BufferedAppender(stream) as tokens:
         tokens.append(token)
 ```
 
-`append` returns immediately. When no write is active, the appender starts one on
+`append` returns immediately. When no write is running, the appender starts one on
 the next turn of the event loop with the buffered Records. Records that arrive
-during a write form the next batch. Writes are sequential.
+during a write form the next batch. Writes run one at a time, so Records keep their
+order.
 
 `async with` flushes before exit. Without it, call `await tokens.flush()` before
 the Activity ends. Otherwise the last write can run after the Activity ends, even
 after a write of a later attempt, and nobody gets its error.
 
-The buffer has no size limit. Await `flush()` periodically if the producer is
-faster than the Store. Set the appender's `max_batch_records` to stay within the
+The buffer has no size limit. Await `flush()` from time to time if the code appends
+faster than the Store writes. Set the appender's `max_batch_records` to stay within the
 client's batch count limit. The client's byte limits still apply.
 
-A failed batch stops later writes. Later `append` and `flush` calls raise that
-error, or `RuntimeError` if the write was cancelled. `unwritten` counts Records
-in the failed batch and the remaining buffer. The Store may have accepted the
-failed batch if only its response was lost.
+A failed batch stops later writes, so readers never see a gap. Later `append` and
+`flush` calls raise that error, or `RuntimeError` if the write was cancelled.
+`unwritten` counts the Records in the failed batch and the buffer behind it. The
+Store may still have the failed batch, if only its answer got lost.
 
-Workflow code batches values in one Stream `append` call.
+Workflow code doesn't use the appender. It passes all its values to one `append` call.
 
 ## Store a Producer
 
 `current_producer()` returns the running Activity attempt's Producer. Use
 `as_producer` to restore it from heartbeat details. Pass the restored value as
-`append(..., producer=...)` when resumed work must retain that Producer.
+`append(..., producer=...)` when resumed work must keep that Producer.
 
 ## Read a Stream
 
-Pass `body_type=` or a typed ref such as `StreamRef[str](id=...)` to `get_stream`.
-A ref without a body type raises `TypeError` when read. A Stream from
-`create_stream` without a body type accepts any body.
+A read needs a body type to decode the Records, so pass `body_type=` or a typed ref
+such as `StreamRef[str](id=...)` to `get_stream`. A ref without a body type raises
+`TypeError` when read. A Stream from `create_stream` without a body type accepts any
+body.
 
-A Stream has no close. Stop at the application's terminal Record or cancel the
-iterator. `read` and `read_pages` continue after empty pages. `read_pages` yields
-those pages. `read_page` returns one page and has no default wait.
+A Stream has no close, so a reader can't tell that no more Records will come. Stop
+at a last Record that the application defines, or cancel the iterator. `read` and
+`read_pages` go on after empty pages, and `read_pages` yields them. `read_page`
+returns one page and has no default wait.
 
-With no `wait`, an iterator requests its first page immediately. Later requests
-wait up to one minute. An explicit `wait` applies to every page. Zero disables
-waiting, so an idle Stream produces repeated empty pages. Client iterators yield
-to the event loop between them so cancellation can run.
+With no `wait`, an iterator asks for its first page immediately, then waits up to
+one minute for each later page, so a reader at the end of a Stream doesn't poll in a
+busy loop. An explicit `wait` applies to every page. A wait of zero doesn't wait, so
+an idle Stream gives one empty page after another. A client iterator yields to the
+event loop only when its Store call does. So with a wait of zero, a Store that answers
+without awaiting anything, such as `MemoryStreamStore`, can keep the loop busy on an
+idle Stream.
 
-A positive `rpc_timeout` caps client and Activity waits below the timeout. An
-Activity that heartbeats between Records needs a shorter `wait` than its
-heartbeat timeout, or a separate heartbeat task.
+A positive `rpc_timeout` caps the wait of client and Activity reads below that
+timeout, so the Store can answer before the timeout fails the read. An Activity that
+heartbeats between Records needs a `wait` shorter than its heartbeat timeout, or a
+separate heartbeat task.

@@ -21,9 +21,12 @@ BodyT = TypeVar("BodyT")
 class BufferedAppender(Generic[BodyT]):
     """A buffer that writes the appends to one Stream in batches.
 
-    Use it in code that appends often, such as an Activity that streams model
-    tokens. :py:meth:`append` returns immediately and does no I/O. When no write
-    is running, the appender starts one on the next turn of the event loop with
+    Each Stream append is one Store call. Code that appends often, such as an
+    Activity that streams model tokens, would wait on a call for each token. The
+    appender turns those appends into fewer, larger calls.
+
+    :py:meth:`append` returns immediately and does no I/O. When no write is
+    running, the appender starts one on the next turn of the event loop with
     everything buffered so far. Records that arrive during a write go into the
     next batch. Writes run one at a time, so Records keep their order.
 
@@ -38,7 +41,8 @@ class BufferedAppender(Generic[BodyT]):
     Later :py:meth:`append` and :py:meth:`flush` calls raise that batch's error,
     or :exc:`RuntimeError` if the write was cancelled.
 
-    The appender is for client and Activity code.
+    The appender is for client and Activity code. Workflow code passes all its
+    Records to one append call instead.
 
     .. warning::
         This API is experimental and subject to change.
@@ -50,17 +54,17 @@ class BufferedAppender(Generic[BodyT]):
         *,
         max_batch_records: int | None = None,
     ) -> None:
-        """Create an appender. Nothing is written before the first append.
+        """Create an appender. It writes nothing before the first append.
 
         Args:
             stream: The Stream to append to, from a client or an Activity's client.
-            max_batch_records: Maximum number of Records in one batch. A buffer
-                that reaches it is written immediately. With ``None`` the
-                appender sets no maximum, and a batch over a ``StreamConfig``
+            max_batch_records: Maximum number of Records in one batch. The
+                appender writes a buffer that reaches it immediately. With
+                ``None`` it sets no maximum, and a batch over a ``StreamConfig``
                 limit fails.
 
         Raises:
-            RuntimeError: The appender is created in Workflow code.
+            RuntimeError: The caller is in Workflow code.
             ValueError: ``max_batch_records`` is below 1.
         """
         if temporalio.workflow.in_workflow():
@@ -76,7 +80,8 @@ class BufferedAppender(Generic[BodyT]):
         self._scheduled: asyncio.Handle | None = None
         self._writing: asyncio.Task[None] | None = None
         self._appended = 0
-        # Failed batches also settle buffered Records, so flush cannot wait forever.
+        # A failed batch settles the Records buffered behind it too, so flush can't
+        # wait forever.
         self._settled = 0
         self._error: Exception | None = None
         self._last_offset: bytes | None = None
@@ -112,7 +117,8 @@ class BufferedAppender(Generic[BodyT]):
             if not self._writing:
                 self._start()
             assert self._writing
-            # A write is one batch at the Store, so a cancel of the caller doesn't stop it.
+            # A cancelled write would stop the appender for every caller, so a cancel
+            # of this caller only ends its own wait.
             await asyncio.shield(self._writing)
         if self._error:
             raise self._error
@@ -122,8 +128,8 @@ class BufferedAppender(Generic[BodyT]):
     def unwritten(self) -> int:
         """Number of Records in the failed batch and in the buffer behind it.
 
-        None of the buffer was written. The Store may still have the failed batch
-        if only its answer was lost.
+        The appender wrote none of the buffer. The Store may still have the failed
+        batch, if only its answer got lost.
         """
         return self._unwritten
 
@@ -137,7 +143,7 @@ class BufferedAppender(Generic[BodyT]):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        """Write the buffered Records. An error of the block wins over a write error."""
+        """Write the buffered Records. If the block raised, its error wins."""
         try:
             await self.flush()
         except asyncio.CancelledError:
@@ -166,19 +172,22 @@ class BufferedAppender(Generic[BodyT]):
 
     async def _write(self, batch: list[BodyT]) -> None:
         try:
-            # An eager task factory must let append return before the Store call starts.
+            # With an eager task factory, the Store call would start inside append,
+            # which must return without I/O.
             await asyncio.sleep(0)
             response = await self._stream.append(*batch)
             self._last_offset = response.last_offset
         except BaseException as err:
-            # Later batches must not create a gap after this failed batch.
+            # Drop the buffer too, because a later batch would leave a gap where
+            # this one failed.
             self._unwritten = len(batch) + len(self._buffer)
             self._settled += len(self._buffer)
             self._buffer.clear()
             if isinstance(err, Exception):
                 self._error = err
             else:
-                # Nobody cancelled a later caller, so it gets no `CancelledError`.
+                # Nobody cancelled a later caller, so it gets a `RuntimeError` rather
+                # than a `CancelledError`.
                 self._error = RuntimeError(
                     "The write of a batch was cancelled, so the appender takes no "
                     "more Records."

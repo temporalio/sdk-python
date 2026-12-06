@@ -16,8 +16,9 @@ import temporalio.nexus.system.stream_service
 def current_producer() -> temporalio.nexus.system.stream_service.Producer:
     """Return the Producer of the running Activity attempt.
 
-    Appends in that attempt use it by default. If code stores it, such as in
-    heartbeat details, :py:func:`as_producer` restores it.
+    Appends in that attempt use it by default. To resume work as the same Producer
+    in a later attempt, store it, such as in heartbeat details, and restore it with
+    :py:func:`as_producer`.
 
     For an Activity of a Workflow, the Producer has the Activity id and the id of
     its ``ActivityTaskScheduled`` event, so a later Activity that reuses the
@@ -25,8 +26,8 @@ def current_producer() -> temporalio.nexus.system.stream_service.Producer:
     original schedule across retries, including retries after a Workflow timer.
 
     Raises:
-        RuntimeError: The caller is outside an Activity or its Local Activity
-            scheduling metadata is unavailable.
+        RuntimeError: The caller isn't in an Activity, or Core didn't give a
+            Local Activity its scheduling data.
 
     .. warning::
         This API is experimental and subject to change.

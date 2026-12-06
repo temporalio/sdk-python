@@ -24,8 +24,9 @@ _NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_F
 _EXPIRED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
 _FENCED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED
 
-# Attempts of each attempt message, earliest first. Where a later attempt wins by one field,
-# its fields after that one are lower, so a comparison in another order of the fields differs.
+# The attempts of each attempt message, earliest first. Where a later attempt wins on
+# one field, its fields after that one are lower. So a Store that compares the fields
+# in another order gets a different answer, and the test catches it.
 _TASKS = [
     temporalio.api.stream.v1.WorkflowTaskAttempt(started_event_id=3, attempt=2),
     temporalio.api.stream.v1.WorkflowTaskAttempt(
@@ -63,17 +64,18 @@ _ATTEMPTS: dict[type[Message], list[Any]] = {
 
 @dataclass(frozen=True)
 class _Writer:
-    """A generated Producer, with what a Store tells Producers and attempts apart by."""
+    """A random Producer, with the values that a Store tells Producers and attempts
+    apart by."""
 
     producer: temporalio.api.stream.v1.Producer
     ids: tuple[str | int, ...]
     """The kind and each id of the Producer."""
     rank: int
-    """The place of the attempt among the attempts of the Producer."""
+    """The rank of the attempt among the Producer's attempts. Higher is later."""
 
 
 def _writer(rng: random.Random, same: _Writer | None = None) -> _Writer:
-    """Return a new Producer, or the Producer of ``same``, with an attempt."""
+    """Return a new Producer, or the Producer of ``same``, with a random attempt."""
     producer = temporalio.api.stream.v1.Producer()
     if same:
         producer.CopyFrom(same.producer)
@@ -124,7 +126,8 @@ class _ModelStream:
 
 @dataclass
 class _Model:
-    """What a Store with the rules of ``StreamStore`` answers, from all that it wrote."""
+    """A plain model of the ``StreamStore`` rules. It keeps every write, and gives
+    the answer that a Store must give."""
 
     resend_window: int
     fence: bool
@@ -229,7 +232,8 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
 
     await append(0, 11, 2)
     await append(11, 19, 1)
-    # A delayed write from the first task still competes only with its own attempts.
+    # A late write of the first task competes only with that task's attempts, so the
+    # second task doesn't fence it.
     await append(0, 11, 2)
     assert await _answer(append(0, 3, 1)) == _FENCED
 

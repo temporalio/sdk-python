@@ -73,7 +73,8 @@ def _default_producer(writer: _WriterInfo) -> Any:
         else 0,
     )
     producer = activity.run(temporalio.contrib.streams.current_producer)
-    # The default of a write in an Activity is that Producer, and it reads no client.
+    # In an Activity, the default is the Activity's Producer, so it never reads the
+    # client, which is None here.
     assert (
         activity.run(temporalio.nexus.system._support.default_producer, cast(Any, None))
         == producer
@@ -131,7 +132,7 @@ def test_a_writer_keeps_its_identity_and_attempt(kind: str, event_id: int) -> No
     producer = _default_producer(writer)
     assert _producer_proto(producer) == _expected_producer(writer)
     converter = temporalio.converter.PayloadConverter.default
-    # Heartbeat details can be decoded without a type hint.
+    # Code can decode heartbeat details without a type hint, and then gets the proto.
     [stored] = converter.from_payloads(converter.to_payloads([producer]))
     assert temporalio.contrib.streams.as_producer(stored) == producer
     assert temporalio.contrib.streams.as_producer(producer) is producer

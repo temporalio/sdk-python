@@ -1,4 +1,31 @@
-"""Stream Store contracts and configuration."""
+"""Stream Stores, and the configuration that picks a Store for each Stream call.
+
+A Stream is an ordered list of Records that code appends to and reads. Temporal
+doesn't keep the Records. A Store does: a :py:class:`StreamStore` subclass that
+wraps a database, or :py:class:`temporalio.testing.MemoryStreamStore` in tests.
+A client and its Workers find the Store of each call in :py:class:`StreamConfig`.
+
+The Store rules below use these ideas:
+
+* A **Producer** is the writer of a batch: a client, a Workflow Task or an
+  Activity. Retries share the Producer of their Workflow Task or Activity, and
+  each new Workflow Task of a run is a new Producer. The Store keeps the Producer
+  of each Record, so readers can tell who wrote it.
+* An **attempt** is one try of a Producer. A Workflow Task or an Activity that
+  fails runs again as a later attempt of the same Producer. The Records of the
+  failed attempt stay in the Stream, and readers can use the attempt to skip or
+  replace them. A client has no attempt.
+* A **request id** marks one create or append call. When a caller loses the
+  answer, it sends the call again with the same request id. If the Store still
+  remembers that id, it returns the first result rather than writing the Records
+  twice.
+* **Fencing** is optional. A Store that fences refuses a write once a later
+  attempt of the same Producer has written to that Stream, so a stale attempt
+  can't add Records after its retry did.
+* An **offset** is the place of a Record in its Stream. Offsets are bytes that
+  sort in Stream order. A reader passes the last offset it got, and gets the
+  Records after it.
+"""
 
 from __future__ import annotations
 
@@ -10,20 +37,23 @@ import temporalio.api.streamservice.v1
 
 
 class StreamStore(ABC):
-    """Base class for a Store that keeps Stream Records.
+    """Base class for a Store, which keeps the Records of Streams.
 
-    Methods must be thread-safe and safe for concurrent calls. Create and append
-    calls must be idempotent for the request ids that the Store keeps.
+    Clients and Workers on different event loops can share a Store, and Workflow
+    threads call :py:meth:`name`, so make each method thread-safe and safe for
+    concurrent calls. Make create and append idempotent for the request ids that
+    the Store keeps, because callers resend them.
 
-    Keep Records immutable for as long as a Workflow History can replay them.
-    Choose a retention policy that covers that period, including Workflow resets.
-    If Records have expired, raise :py:class:`temporalio.exceptions.StreamError`
-    with ``STREAM_ERROR_REASON_EXPIRED`` from
+    A Workflow that replays reads its Records again and must get the same ones.
+    So keep Records unchanged for as long as a Workflow History can replay them,
+    and pick a retention that covers that time, Workflow resets included. Once
+    Records have expired, raise :py:class:`temporalio.exceptions.StreamError` with
+    ``STREAM_ERROR_REASON_EXPIRED`` from
     :py:attr:`temporalio.api.enums.v1.StreamErrorReason`.
 
-    Use :py:class:`temporalio.exceptions.StreamError` for Store errors. These docs
-    omit the ``STREAM_ERROR_REASON_`` prefix from reason names. Other exceptions
-    become ``STORE_UNAVAILABLE`` errors.
+    Raise :py:class:`temporalio.exceptions.StreamError` for Store errors. The SDK
+    turns any other exception into a ``STORE_UNAVAILABLE`` error. These docs leave
+    the ``STREAM_ERROR_REASON_`` prefix off reason names.
 
     .. warning::
         This API is experimental and subject to change.
@@ -33,8 +63,9 @@ class StreamStore(ABC):
     def name(self) -> str:
         """Return the Store name registered in :py:class:`StreamConfig`.
 
-        The name must remain stable. Separate instances of one Store class can
-        use different names.
+        A ``StreamRef`` keeps this name, and later calls find the Store by it, so
+        never change it. Two instances of one Store class can have different
+        names.
         """
         raise NotImplementedError
 
@@ -45,12 +76,12 @@ class StreamStore(ABC):
         *,
         request_id: str,
     ) -> temporalio.api.streamservice.v1.CreateStreamResponse:
-        """Create a Stream, or reuse it if the conflict policy permits.
+        """Create a Stream, or reuse it if the conflict policy allows that.
 
-        Repeated calls with the original nonempty ``request_id`` return
-        ``created=True``, unless the Stream has expired.
+        A resend with the nonempty ``request_id`` that created the Stream returns
+        ``created=True`` again, unless the Stream has expired.
 
-        For an existing Stream with another request id, ``USE_EXISTING`` returns
+        For an existing Stream and another request id, ``USE_EXISTING`` returns
         ``created=False``. ``FAIL`` or an unset policy raises ``ALREADY_EXISTS``.
         """
         raise NotImplementedError
@@ -64,21 +95,24 @@ class StreamStore(ABC):
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """Append one batch of Records from one Producer.
 
-        Write the batch atomically, with contiguous Records in request order.
-        Preserve each Record's body, Producer and attempt when it is read back.
+        Write the whole batch or none of it, with its Records next to each other
+        in request order. Keep each Record's body, Producer and attempt, because
+        readers get them back.
 
         Give each Record a nonempty offset of at most 1,024 bytes. Offsets compare
-        lexicographically as bytes, and a later Record has a larger offset. Never
-        add a Record at or below an offset that a response already returned.
+        as bytes, and a later Record has a larger offset. Never add a Record at or
+        below an offset that a response already returned, because a reader that
+        got that offset would miss the new Record.
 
         A resend has the same Producer, attempt and nonempty ``request_id``.
-        Keep recent request ids for each Producer, including at least its last
-        batch. Return the original offsets for a remembered resend, without
-        duplicating Records. An empty or forgotten request id permits a new write.
+        Keep the recent request ids of each Producer, at least the one of its last
+        batch. For a resend that the Store remembers, return the offsets of the
+        first write and write nothing. An empty or forgotten request id makes a new
+        write.
 
-        Fencing is optional. A Store that fences rejects an attempt older than the
-        Producer's latest writer attempt with ``FENCED``, except for a remembered
-        resend. Missing Streams fail with ``NOT_FOUND``.
+        A Store that fences raises ``FENCED`` for an attempt older than the latest
+        attempt that the Producer wrote with in this Stream, except for a remembered
+        resend. A missing Stream raises ``NOT_FOUND``.
 
         Return the offsets of the first and last Records in the batch.
         """
@@ -90,17 +124,18 @@ class StreamStore(ABC):
     ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
         """Read one page after ``after_offset``, in Stream order.
 
-        * Apply ``max_records`` and ``max_bytes``. Zero uses the Store's default.
-          Include the first Record even if it exceeds ``max_bytes``.
+        * Apply ``max_records`` and ``max_bytes``. Zero means the Store's default.
+          Include the first Record even if it's over ``max_bytes``, so that every
+          read makes progress.
         * Return the stored bodies, Producers and attempts unchanged.
-        * The next read starts after the last returned Record. An empty page
-          leaves ``after_offset`` unchanged.
-        * If no Records are available, wait until one arrives or ``wait`` expires.
-          An unset wait returns immediately. Returning an empty page before the
-          wait expires can cause callers to poll repeatedly.
-        * Accept any offset returned by a response. Raise ``OFFSET_TOO_HIGH`` only
-          if ``after_offset`` exceeds the newest Record's offset.
-        * Missing Streams fail with ``NOT_FOUND``.
+        * The caller starts its next read after the last Record of the page, or
+          at the same ``after_offset`` after an empty page.
+        * If no Records are there, wait until one arrives or ``wait`` ends. With
+          no wait, return immediately. An empty page before the wait ends makes
+          callers poll again and again.
+        * Accept any offset that a response returned. Raise ``OFFSET_TOO_HIGH``
+          only if ``after_offset`` is past the newest Record's offset.
+        * A missing Stream raises ``NOT_FOUND``.
         """
         raise NotImplementedError
 
@@ -110,14 +145,14 @@ class StreamStore(ABC):
     ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
         """Return the newest Record's offset, or empty bytes for an empty Stream.
 
-        Missing Streams fail with ``NOT_FOUND``.
+        A missing Stream raises ``NOT_FOUND``.
         """
         raise NotImplementedError
 
 
 @dataclass(frozen=True)
 class StreamSelectContext:
-    """Context passed to :py:attr:`StreamConfig.store_selector` calls.
+    """What :py:attr:`StreamConfig.store_selector` gets to pick a Store with.
 
     .. warning::
         This API is experimental and subject to change.
@@ -132,50 +167,51 @@ class StreamSelectContext:
 
 @dataclass(frozen=True)
 class StreamConfig:
-    """Stream Stores shared by a client and its Workers.
+    """The Stream Stores of a client and its Workers.
 
-    Appends that exceed :py:attr:`max_record_bytes`, :py:attr:`max_batch_bytes`
-    or :py:attr:`max_batch_records` fail with ``STREAM_ERROR_REASON_TOO_LARGE``
-    before reaching the Store. ``rpc_metadata`` has no effect on Store calls.
+    The SDK checks each append against :py:attr:`max_record_bytes`,
+    :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
+    gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for one that's over. A
+    Store call isn't an RPC of the client, so ``rpc_metadata`` doesn't reach it.
 
     .. warning::
         This API is experimental and subject to change.
     """
 
     stores: Sequence[StreamStore]
-    """Stores available for Stream calls. At least one is required, and each
-    needs a unique, nonempty :py:meth:`StreamStore.name`.
+    """The Stores that Stream calls can use. Give at least one, each with its own
+    nonempty :py:meth:`StreamStore.name`.
     """
 
     store_selector: Callable[[StreamSelectContext], StreamStore] | None = None
-    """Select the Store for a call whose ``StreamRef`` has no Store name.
+    """Pick the Store for a call whose ``StreamRef`` has no Store name.
 
-    Return an instance from :py:attr:`stores`. A selector is required with
-    multiple Stores. Without one, the sole Store handles these calls.
+    Return an instance from :py:attr:`stores`. Several Stores need a selector.
+    Without one, the only Store gets these calls.
     """
 
     max_record_bytes: int = 1536 * 1024
-    """Maximum stored Record size for an append or a live Workflow read.
-
-    Includes its Producer. Defaults to 1.5 MiB and must be at least one.
+    """Largest stored size of one Record, its Producer included, for an append or
+    a live Workflow read. Defaults to 1.5 MiB and must be at least one.
     """
 
     max_batch_bytes: int = 4 * 1024 * 1024
-    """Maximum total stored size of the Records in one append. Defaults to 4 MiB
+    """Largest stored size of all the Records in one append. Defaults to 4 MiB
     and must be at least one.
     """
 
     max_batch_records: int = 1000
-    """Maximum number of Records in one append. Defaults to 1000 and must be at
+    """Largest number of Records in one append. Defaults to 1000 and must be at
     least one.
     """
 
     def __post_init__(self) -> None:
-        """Validate the Stores and the limits.
+        """Check the Stores and the limits in the constructor, so that a bad config
+        fails before the first Stream call.
 
         Raises :exc:`ValueError` for no Store, a limit below one, several Stores
-        without a :py:attr:`store_selector`, an empty Store name, or a duplicate
-        name.
+        without a :py:attr:`store_selector`, an empty Store name, or a name that
+        two Stores share.
         """
         if not self.stores:
             raise ValueError("StreamConfig.stores must contain at least one Store.")

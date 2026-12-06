@@ -44,7 +44,8 @@ class _Stream:
     records: list[temporalio.api.stream.v1.StreamRecord] = field(default_factory=list)
     writers: dict[bytes, _Writer] = field(default_factory=dict)
     changed: asyncio.Event = field(default_factory=asyncio.Event)
-    """Set at the next append that writes, which then puts a new event here."""
+    """The next append that writes sets this event and puts a new one here, so
+    that each wait ends at the first append after it starts."""
 
     @property
     def last_offset(self) -> bytes:
@@ -54,8 +55,9 @@ class _Stream:
 class MemoryStreamStore(temporalio.streams.StreamStore):
     """Stream Store that keeps its Streams in the memory of this process.
 
-    Use it for tests and local runs. It isn't thread-safe, so share one instance
-    only between clients and Workers in the same event loop.
+    Use it for tests and local runs. It keeps asyncio objects of one event loop
+    and isn't thread-safe, so share one instance only between clients and Workers
+    on the same event loop.
 
     The Store has no batch limit of its own. The limits come from the caller's
     :py:class:`temporalio.streams.StreamConfig`. A read with no ``max_records`` or
