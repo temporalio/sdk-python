@@ -586,7 +586,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                         check_conditions=index == 1 or index == 2, jobs=act.jobs
                     )
         except Exception as err:
-            # Store outages must remain retryable even when Workflow failure types include them.
+            # A Stream call that no Store served fails the task, so that the task runs
+            # again, even when the Workflow's failure types include its error.
             if self._streams.task_error:
                 activation_err = self._streams.task_error
             # We want some errors during activation, like those that can happen

@@ -1,4 +1,21 @@
-"""Stream calls of Workflow code."""
+"""Stream calls of Workflow code.
+
+Workflow code must do the same thing each time it replays, but a Store call is I/O
+whose answer can change. So Workflow code never calls a Store itself:
+
+* An append is a command. Core makes the Store call while the Workflow Task is
+  open, gives Workflow code the result in an activation, and records the result in
+  a ``core_stream_append`` marker in History. A replay takes the result from the
+  marker and doesn't call the Store, so it writes nothing.
+* Core has no command for create and describe, so they run as Local Activities of
+  the SDK. History records their results as it does for any Local Activity.
+
+Each append command names its Store: the one that the call's ref names, or else
+the one that the selector picks, or the only Store. So Core fails a replay that ends
+up with another Store. A create or describe passes the Store name to its Local
+Activity, and a create returns a ref with that name, so later calls on the Stream
+keep that Store.
+"""
 
 from __future__ import annotations
 
@@ -41,8 +58,9 @@ _STORE_CALL_ACTIVITY = "__temporal_stream_store_call"
 
 
 class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
-    """Use Local Activities for create and describe because Core has no commands
-    for those operations.
+    """The Stream calls of one Workflow run. Appends become Core commands, and
+    create and describe become Local Activities, because Core has no commands for
+    them.
     """
 
     def __init__(self, instance: _WorkflowInstanceImpl) -> None:
@@ -53,10 +71,11 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     def start(
         self, input: StartNexusOperationInput[Any, OutputT]
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
-        """Schedule before returning so command order matches call order.
+        """Start a Stream call, and add its command before returning, so that the
+        commands keep the order of the calls.
 
-        Cancellation stops the caller's wait. Core still completes appends and
-        reads, so their later results must be discarded.
+        A cancel only stops the caller's wait. Core still finishes appends and
+        reads, so the SDK drops their results when they come.
         """
         instance = self._instance
         instance._assert_not_read_only("start a Stream call")
@@ -140,8 +159,9 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                 activity=_STORE_CALL_ACTIVITY,
                 args=(operation, store, request.SerializeToString(), request_id),
                 activity_id=None,
-                # A call that hangs ends before the heartbeat of the Workflow Task, and an
-                # outage fails the task immediately, so neither writes into History.
+                # Half the task timeout ends a hung call before the Workflow Task
+                # heartbeats, and an outage fails the task immediately, so neither
+                # writes to History.
                 schedule_to_close_timeout=instance._info.task_timeout / 2,
                 schedule_to_start_timeout=None,
                 start_to_close_timeout=None,
@@ -154,7 +174,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                 ret_type=None,
             )
         )
-        # Nothing awaits the Activity once its call is cancelled.
+        # Nothing awaits the Activity once Workflow code cancels its call, so read its
+        # error here, or asyncio logs it as never retrieved.
         activity.add_done_callback(lambda done: done.cancelled() or done.exception())
         return activity
 
@@ -172,7 +193,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         try:
             answer = result.result()
         except temporalio.exceptions.FailureError as err:
-            # A refusal of the Store comes as the failure of the attempt. A timeout comes
+            # A Store refusal comes as the failure of the attempt. A timeout comes
             # inside an Activity failure, which has no Stream details.
             error = _stream_error_from_failure(err.failure) if err.failure else None
             if (
@@ -180,19 +201,24 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                 or error.reason
                 == StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
             ):
-                # Workflow code could catch an error of this call, so the task fails and
-                # nothing goes into History, as for an outage during an append.
+                # Workflow code could catch an error of this call, so fail the task and
+                # keep it out of History, as for an outage during an append.
                 outage = RuntimeError(f"Stream Store call {operation} failed")
                 outage.__cause__ = err
                 raise self._fail_task(outage)
             raise error from err
-        # Replay must retain the Store recorded by create.
+        # The create result has the ref with the Store name, so a replay gets the
+        # Store of the first run.
         if isinstance(request, sdk.CreateStreamRequest):
             return sdk.CreateStreamResponse.FromString(answer)
         return proto.DescribeStreamResponse.FromString(answer)
 
     def _fail_task(self, error: Exception) -> Exception:
-        """Prevent caught errors from recording an unserved call as successful."""
+        """Fail the Workflow Task with ``error``, even if Workflow code catches it.
+
+        Otherwise the task could complete, and History would record a call that no
+        Store served.
+        """
         self.task_error = self._instance._current_activation_error = error
         return error
 
@@ -210,7 +236,11 @@ def _start_call(
     operation: str,
     request: google.protobuf.message.Message,
 ) -> asyncio.Future[Any]:
-    """Use the selected Store in commands so replay can detect routing changes."""
+    """Add the command or Local Activity of one call, with the selected Store's name.
+
+    Core checks the Store of a command on replay. A Local Activity uses the name to
+    call that Store.
+    """
     instance = streams._instance
     stream = sdk.StreamRef(id=_request_ref(request).id, store=store)
     if isinstance(request, sdk.AppendRecordsRequest):
@@ -221,7 +251,9 @@ def _start_call(
         append.bodies.extend(record.body for record in request.records)
         result = streams._appends[seq] = instance.create_future()
         return result
-    # Runs in a chain must retry the same create.
+    # Each run of a chain has the same first execution run id. A later run that
+    # creates the Stream again sends the first request id, and the Store takes it
+    # as a resend.
     request_id = None
     if isinstance(request, sdk.CreateStreamRequest):
         request_id = instance._info.first_execution_run_id
@@ -229,7 +261,9 @@ def _start_call(
 
 
 class _StreamCall(temporalio.workflow.NexusOperationHandle[OutputT]):
-    """Cancel the caller's wait without waiting for the Store call to finish."""
+    """The handle of a Workflow Stream call. A cancel stops the caller's wait, and
+    doesn't wait for the Store call to finish.
+    """
 
     def __init__(self, task: asyncio.Task[OutputT]) -> None:
         self._task = task
@@ -249,7 +283,11 @@ class _StreamCall(temporalio.workflow.NexusOperationHandle[OutputT]):
 async def _stream_store_call(  # pyright: ignore[reportUnusedFunction]
     operation: str, store: str, request: bytes, request_id: str | None
 ) -> bytes:
-    """Record the selected Store in create results so replay keeps the same ref."""
+    """Run a create or a describe of Workflow code as a Local Activity.
+
+    The create result has the ref with the selected Store's name, so a replay keeps
+    the same ref.
+    """
     info = temporalio.activity.info()
     if not info.is_local or operation not in ("CreateStream", "DescribeStream"):
         raise temporalio.exceptions.ApplicationError(
@@ -276,12 +314,15 @@ async def _stream_store_call(  # pyright: ignore[reportUnusedFunction]
 def _stream_error_from_failure(
     failure: temporalio.api.failure.v1.Failure,
 ) -> StreamError | None:
-    """Accept Core's binary details and the default converter's JSON details."""
+    """Return the ``StreamError`` of a failure with Stream details, or ``None``.
+
+    Core writes the details as binary, and the default converter writes them as
+    JSON, so this reads both encodings.
+    """
     details = temporalio.api.stream.v1.StreamErrorDetails()
     for payload in failure.application_failure_info.details.payloads:
         if payload.metadata.get("messageType") != details.DESCRIPTOR.full_name.encode():
             continue
-        # Core writes the details as binary, and the default converter as JSON.
         if payload.metadata.get("encoding") == b"json/protobuf":
             try:
                 google.protobuf.json_format.Parse(payload.data, details)
@@ -310,7 +351,9 @@ def _for_core(
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
     stream_config: Callable[[], temporalio.streams.StreamConfig | None],
 ) -> temporalio.bridge.streams.WorkerStreams:
-    """Resolve Store instances at call time so client replacement takes effect."""
+    """Give Core a caller for each Store. A caller finds its Store at each call, so
+    a Worker's new client takes effect for later calls.
+    """
 
     def store(name: str) -> temporalio.streams.StreamStore:
         current = stream_config()
@@ -320,7 +363,6 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
     names, limits = _for_core(stream_config())
     return temporalio.bridge.streams.WorkerStreams(
         limits=limits,
-        # Client swaps must affect later Store calls.
         stores=[
             (name, _StoreCaller(functools.partial(store, name)))
             for name in sorted(names)

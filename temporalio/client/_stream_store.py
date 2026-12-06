@@ -350,9 +350,16 @@ async def _call_method(
 ) -> google.protobuf.message.Message:
     """Call one Store method, and turn what goes wrong into a ``StreamError``.
 
-    An Activity's retry policy goes by the reason, so an unknown exception becomes
-    ``STORE_UNAVAILABLE``, which the policy retries, and a response of the wrong type
-    becomes ``STORE_CORRUPT``, which it doesn't.
+    Three callers retry on ``STORE_UNAVAILABLE`` and on no other reason:
+
+    * Core resends a Workflow append.
+    * An Activity's retry policy runs the Activity again.
+    * A Workflow create or describe runs as a Local Activity with one attempt, so the
+      SDK fails the Workflow Task instead, and the task's next attempt calls the
+      Store again.
+
+    So an unknown exception becomes ``STORE_UNAVAILABLE``, which they retry, and a
+    response of the wrong type becomes ``STORE_CORRUPT``, which they don't.
     """
     method, _, response_type = _store_operation(operation)
     call = getattr(store, method)
@@ -486,10 +493,14 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
 
 
 class _StoreCaller:  # pyright: ignore[reportUnusedClass]
-    """Keep Store calls on the Python event loop so Core can cancel them."""
+    """Run Core's calls of a Python Store on the Worker's event loop, where Core can
+    cancel them.
+    """
 
     def __init__(self, store: Callable[[], temporalio.streams.StreamStore]) -> None:
-        """Resolve the Store at each call so client replacement takes effect."""
+        """``store`` returns the Store at each call, so a Worker's new client takes
+        effect.
+        """
         self._store = store
 
     async def call(
@@ -499,7 +510,8 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
         request_id: str | None,
         on_task: Callable[[asyncio.Task[Any]], None],
     ) -> bytes:
-        """Register the Python task before any Store work can start.
+        """Give Core the Python task before any Store work starts, so Core can cancel
+        it.
 
         ``on_task`` raises :py:class:`asyncio.CancelledError` if Core already
         dropped the call.
@@ -515,7 +527,7 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
         except StreamError as err:
             unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
             if err.reason == unavailable and err.__cause__:
-                # Core keeps only the text of the error, so the traceback is logged here.
+                # Core keeps only the text of the error, so log the traceback here.
                 logger.warning(
                     "Stream Store failed the %s call", operation, exc_info=err.__cause__
                 )

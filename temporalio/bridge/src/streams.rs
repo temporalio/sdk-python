@@ -29,7 +29,8 @@ enum CallState {
     Done,
 }
 
-// Release this lock before acquiring the GIL to avoid a deadlock with `OnTask`.
+// Release this lock before taking the GIL. `OnTask` takes the lock while it holds the GIL, so
+// the other order can deadlock.
 fn lock(state: &Mutex<CallState>) -> MutexGuard<'_, CallState> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -52,7 +53,8 @@ impl OnTask {
     }
 }
 
-// Dropping a Core future must also stop its Python Store task.
+// Core drops the future of a call when it stops waiting for it. The guard then cancels the
+// Python Store task too, so the Store doesn't go on with a call that nobody waits for.
 struct CallGuard<'a> {
     state: Arc<Mutex<CallState>>,
     task_locals: &'a pyo3_async_runtimes::TaskLocals,
@@ -62,7 +64,7 @@ impl Drop for CallGuard<'_> {
     fn drop(&mut self) {
         let state = std::mem::replace(&mut *lock(&self.state), CallState::Dropped);
         if let CallState::Running(task) = state {
-            // `asyncio` requires cross-thread cancellation to run through its event loop.
+            // `asyncio` needs a cancel from another thread to run on its event loop.
             let _ = Python::try_attach(|py| {
                 let cancel = task.getattr(py, "cancel")?;
                 let event_loop = self.task_locals.event_loop(py);
@@ -133,7 +135,8 @@ fn interpreter_gone<R: WireReason>(operation: &str) -> StreamError<R> {
     ))
 }
 
-// Only Store refusals retain their reason. Other exceptions can be retried.
+// A `StreamError` from the Store keeps its reason. Any other exception becomes
+// `STORE_UNAVAILABLE`, which is retryable.
 fn store_error<R: WireReason>(py: Python<'_>, err: PyErr) -> StreamError<R> {
     let refusal = || -> PyResult<Option<(i32, String)>> {
         let value = err.value(py);

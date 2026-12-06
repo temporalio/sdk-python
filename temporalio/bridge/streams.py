@@ -24,8 +24,8 @@ class StoreCaller(Protocol):
         """Call the Store for a Stream operation with its encoded request, and
         return its encoded response.
 
-        ``request_id`` is that of a create or an append, and ``None`` for the
-        other operations.
+        ``request_id`` is the request id of a create or an append. A read or a
+        describe writes nothing, so it gets ``None``.
         """
         ...
 

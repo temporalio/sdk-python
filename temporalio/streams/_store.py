@@ -170,8 +170,8 @@ class StreamConfig:
     :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
     gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for any violation.
 
-    Workers read this configuration at startup. A replacement client must use
-    the same Store names and limits.
+    A Worker gives Core the Store names and limits when it starts. So a client
+    that replaces the Worker's client must have the same ones.
 
     .. warning::
         This API is experimental and subject to change.
@@ -188,9 +188,10 @@ class StreamConfig:
     Return an instance from :py:attr:`stores`. Several Stores need a selector.
     Without one, the only Store gets these calls.
 
-    Workflow calls can invoke the selector on replay. Return the same Store for
-    the same call. The selector must be safe across threads and must not block
-    or perform I/O. Replayed appends fail if the selected Store differs from
+    A replay of Workflow code calls the selector again. So return the same Store
+    for the same call. Clients and Workflow code both call the selector, Workflow
+    code on the Worker's Workflow threads, so make it thread-safe, and don't block
+    or do I/O in it. Replayed appends fail if the selected Store differs from
     History.
     """
 

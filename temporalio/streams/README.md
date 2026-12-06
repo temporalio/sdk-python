@@ -41,7 +41,11 @@ body.
 
 ## Workflow calls
 
-- Appends are at-least-once. A Workflow Task retry can write its batch again.
-- Store outages and missing Stores fail the Workflow Task. Workflow code cannot suppress those failures.
-- Create and describe calls use Local Activities and pass through Worker interceptors.
-- Await each call before the Workflow completes. Calls left pending can be dropped.
+- Appends are at-least-once. A Workflow Task retry can write its batch again, as a
+  later attempt of the same Producer.
+- A Store outage or a missing Store fails the Workflow Task, even if Workflow code
+  catches the error, so History never records a call that no Store served.
+- Core has no command for create and describe, so they run as Local Activities and
+  pass through Worker interceptors.
+- Await each call before the Workflow completes. Core can drop a call that's still
+  pending when the Workflow completes.

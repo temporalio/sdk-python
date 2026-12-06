@@ -359,8 +359,9 @@ def _calls(store: FaultStore) -> list[tuple[str, str]]:
     return [(type(r).__name__, r.stream_id) for r in store.requests]
 
 
-# On a server with worker commands, a lone Worker polls in a loop after a new client. Marked as
-# `test_workflow_replace_worker_client` and `test_nexus_client_updates_when_worker_client_changes`.
+# On a server with worker commands, a lone Worker polls in a loop after it gets a new
+# client. So this test needs the local server, as `test_workflow_replace_worker_client`
+# and `test_nexus_client_updates_when_worker_client_changes` do.
 @pytest.mark.requires_local_server
 async def test_a_worker_uses_the_stream_config_of_its_new_client(
     client: Client,
