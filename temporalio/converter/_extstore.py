@@ -24,6 +24,7 @@ from typing import Any, ClassVar, TypeVar
 
 from typing_extensions import Self
 
+import temporalio.exceptions
 from temporalio.api.common.v1 import Payload, Payloads
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
 from temporalio.converter._payload_converter import (
@@ -300,11 +301,11 @@ class StorageDriver(ABC):
         raise NotImplementedError
 
 
-class ExternalStorageError(RuntimeError):
+class ExternalStorageError(temporalio.exceptions.TemporalError):
     """A failure to store, retrieve, or decode an externally stored payload.
 
     Workers report a task that fails with one as failed because of external
-    storage. The error that caused it, if any, is its ``__cause__``.
+    storage. The error that caused it, if any, is its :py:attr:`cause`.
     """
 
 

@@ -29,7 +29,7 @@ from temporalio.converter._extstore import (
     _StorageReference,
 )
 from temporalio.converter._payload_converter import JSONProtoPayloadConverter
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, TemporalError
 
 _legacy_ref_converter = JSONPlainPayloadConverter(encoding=_REFERENCE_ENCODING.decode())
 
@@ -767,7 +767,8 @@ class TestExternalStorageError:
             ExternalStorageError, match="^External storage store failed$"
         ) as err:
             await external_storage._store_payload(payload)
-        assert str(err.value.__cause__) == "storage unavailable"
+        assert isinstance(err.value, TemporalError)
+        assert str(err.value.cause) == "storage unavailable"
 
     async def test_application_error_from_driver_is_wrapped(self):
         class _NotFoundDriver(InMemoryTestDriver):
