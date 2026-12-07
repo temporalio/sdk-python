@@ -50,7 +50,6 @@ def workflow_worker() -> Iterator[temporalio.worker._workflow._WorkflowWorker]:
             should_enforce_versioning_behavior=False,
             assert_local_activity_valid=lambda _: None,
             encode_headers=False,
-            max_workflow_task_external_storage_concurrency=3,
         )
 
 
