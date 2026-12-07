@@ -572,8 +572,8 @@ class WorkflowEnvironment:
 
         Raises:
             ValueError: If ``duration`` is not positive.
-            FastForwardInterruptedError: If the schedule stops acting before the
-                fast-forward's full duration has been skipped.
+            FastForwardInterruptedError: If the schedule's ``end_at`` falls
+                before the fast-forward's target time.
             RuntimeError: If called on a V1 or non-time-skipping environment, or
                 if a later fast-forward replaced this one.
             TimeoutError: If ``timeout`` elapses first.
@@ -613,8 +613,8 @@ class WorkflowEnvironment:
 
         Raises:
             ValueError: If ``fast_forward_id`` is empty.
-            FastForwardInterruptedError: If the schedule stops acting before the
-                fast-forward's full duration has been skipped.
+            FastForwardInterruptedError: If the schedule's ``end_at`` falls
+                before the fast-forward's target time.
             RuntimeError: If called on a V1 or non-time-skipping environment.
             TimeoutError: If ``timeout`` elapses first.
         """
