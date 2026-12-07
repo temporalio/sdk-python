@@ -156,6 +156,7 @@ class Client:
         grpc_compression: GrpcCompression = GrpcCompression.GZIP,
         payload_limits: PayloadLimitsConfig = PayloadLimitsConfig(),
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
+        payload_cache: temporalio.converter.PayloadCache | None = None,
     ) -> Self:
         """Connect to a Temporal server.
 
@@ -225,6 +226,15 @@ class Client:
             payload_limits: Warning thresholds for outbound payload/memo sizes. Over-threshold
                 fields are logged but still sent. Set a threshold to 0 to disable it.
             header_codec_behavior: Encoding behavior for headers sent by the client.
+            payload_cache: Payload cache for this client. External storage is
+                currently its only user. If ``None``, the default, payloads are
+                not cached. Calls made with this client record cache metrics
+                tagged with the namespace. Workers created with this client use
+                this cache and record cache metrics for their own tasks, tagged
+                with the namespace and task queue.
+
+                .. warning::
+                    This API is experimental.
         """
         connect_config = temporalio.service.ConnectConfig(
             target_host=target_host,
@@ -262,6 +272,7 @@ class Client:
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
             plugins=plugins,
+            payload_cache=payload_cache,
         )
 
     def __init__(
@@ -275,6 +286,7 @@ class Client:
         default_workflow_query_reject_condition: None
         | (temporalio.common.QueryRejectCondition) = None,
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
+        payload_cache: temporalio.converter.PayloadCache | None = None,
     ):
         """Create a Temporal client from a service client.
 
@@ -284,11 +296,14 @@ class Client:
         config = ClientConfig(
             service_client=service_client,
             namespace=namespace,
-            data_converter=data_converter,
+            data_converter=_with_client_payload_cache(
+                data_converter, payload_cache, service_client, namespace
+            ),
             plugins=plugins,
             interceptors=interceptors,
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
+            payload_cache=payload_cache,
         )
         self._initial_config = config.copy()
 
@@ -298,6 +313,13 @@ class Client:
         self._init_from_config(config)
 
     def _init_from_config(self, config: ClientConfig):
+        config = config.copy()
+        config["data_converter"] = _with_client_payload_cache(
+            config["data_converter"],
+            config.get("payload_cache"),
+            config["service_client"],
+            config["namespace"],
+        )
         self._config = config
 
         # Iterate over interceptors in reverse building the impl
@@ -3037,6 +3059,28 @@ class ClientConnectConfig(TypedDict, total=False):
     grpc_compression: GrpcCompression
     payload_limits: PayloadLimitsConfig
     header_codec_behavior: HeaderCodecBehavior
+    payload_cache: temporalio.converter.PayloadCache | None
+
+
+def _with_client_payload_cache(
+    data_converter: temporalio.converter.DataConverter,
+    payload_cache: temporalio.converter.PayloadCache | None,
+    service_client: temporalio.service.ServiceClient,
+    namespace: str,
+) -> temporalio.converter.DataConverter:
+    """Return ``data_converter`` using ``payload_cache``, if any, recording metrics
+    tagged with ``namespace``.
+    """
+    if payload_cache is None:
+        return data_converter._without_payload_cache()
+    runtime = service_client.config.runtime or temporalio.runtime.Runtime.default()
+    return data_converter._with_payload_cache(
+        payload_cache,
+        namespace,
+        runtime.metric_meter,
+        runtime._metric_prefix,
+        {"namespace": namespace},
+    )
 
 
 class ClientConfig(TypedDict, total=False):
@@ -3051,3 +3095,4 @@ class ClientConfig(TypedDict, total=False):
         temporalio.common.QueryRejectCondition | None
     ]
     header_codec_behavior: Required[HeaderCodecBehavior]
+    payload_cache: temporalio.converter.PayloadCache | None

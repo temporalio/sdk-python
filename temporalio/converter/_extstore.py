@@ -17,8 +17,10 @@ from typing import Any, ClassVar, TypeVar
 
 from typing_extensions import Self
 
+import temporalio.common
 from temporalio.api.common.v1 import Payload, Payloads
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
+from temporalio.converter._payload_cache import PayloadCache, _MetricsPayloadCache
 from temporalio.converter._payload_converter import (
     JSONPlainPayloadConverter,
     JSONProtoPayloadConverter,
@@ -37,6 +39,7 @@ _REFERENCE_MARKER_KEY = "__temporal_external_storage_reference"
 # versions cannot read encoded references. Reading is always on. Set to True in a
 # later release to start writing them.
 _ENCODE_STORAGE_REFERENCES = False
+_CACHE_KEY_PREFIX = "v0/temporal/extstore/"
 
 
 @dataclass
@@ -107,6 +110,22 @@ def _union_seconds(spans: list[tuple[float, float]]) -> float:
         elif end > span_end:
             span_end = end
     return total + (span_end - span_start)
+
+
+def _claim_cache_key(
+    namespace: str, driver_name: str, claim_data: Mapping[str, str]
+) -> str:
+    """Payload cache key for a stored payload's namespace, driver name, and claim."""
+    key = (
+        _CACHE_KEY_PREFIX + _length_prefixed(namespace) + _length_prefixed(driver_name)
+    )
+    for claim_key in sorted(claim_data):
+        key += _length_prefixed(claim_key) + _length_prefixed(claim_data[claim_key])
+    return key
+
+
+def _length_prefixed(value: str) -> str:
+    return f"{len(value.encode())}:{value}"
 
 
 async def _gather_cancel_on_error(
@@ -369,6 +388,24 @@ class ExternalStorage:
     )
     """Selector context derived from :attr:`_store_context`."""
 
+    _payload_cache: _MetricsPayloadCache | None = dataclasses.field(
+        default=None,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    """Cache bound to this instance via :meth:`_with_payload_cache`, or ``None``
+    for no cache.
+    """
+
+    _payload_cache_namespace: str = dataclasses.field(
+        default="",
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    """Namespace bound with :attr:`_payload_cache`, included in every cache key."""
+
     _claim_converter: ClassVar[JSONProtoPayloadConverter] = JSONProtoPayloadConverter()
     _legacy_claim_converter: ClassVar[JSONPlainPayloadConverter] = (
         JSONPlainPayloadConverter(encoding=_REFERENCE_ENCODING.decode())
@@ -431,9 +468,20 @@ class ExternalStorage:
             raise ValueError(f"No driver found with name '{name}'")
         return driver
 
+    def _copy(self) -> ExternalStorage:
+        """Return a copy of this instance, including its private fields."""
+        result = dataclasses.replace(self)
+        object.__setattr__(result, "_store_context", self._store_context)
+        object.__setattr__(result, "_select_context", self._select_context)
+        object.__setattr__(result, "_payload_cache", self._payload_cache)
+        object.__setattr__(
+            result, "_payload_cache_namespace", self._payload_cache_namespace
+        )
+        return result
+
     def _with_store_context(self, ctx: StorageDriverStoreContext) -> ExternalStorage:
         """Return a copy of this instance with ``ctx`` bound as the store context."""
-        result = dataclasses.replace(self)
+        result = self._copy()
         object.__setattr__(result, "_store_context", ctx)
         object.__setattr__(
             result,
@@ -441,6 +489,77 @@ class ExternalStorage:
             StorageDriverSelectContext(target=ctx.target, namespace=ctx.namespace),
         )
         return result
+
+    def _with_payload_cache(
+        self,
+        cache: PayloadCache,
+        namespace: str,
+        metric_meter: temporalio.common.MetricMeter,
+        metric_prefix: str,
+        attributes: temporalio.common.MetricAttributes,
+    ) -> ExternalStorage:
+        """Return an instance that uses ``cache`` with keys for ``namespace``,
+        recording cache metrics with ``metric_meter`` and ``metric_prefix``, tagged
+        with ``attributes``. Returns this instance if it already uses ``cache`` with
+        the same namespace and metrics.
+        """
+        bound = self._payload_cache
+        if (
+            bound is not None
+            and bound._cache is cache
+            and self._payload_cache_namespace == namespace
+            and bound._metric_meter is metric_meter
+            and bound._metric_prefix == metric_prefix
+            and bound._attributes == attributes
+        ):
+            return self
+        result = self._copy()
+        object.__setattr__(
+            result,
+            "_payload_cache",
+            _MetricsPayloadCache(cache, metric_meter, metric_prefix, attributes),
+        )
+        object.__setattr__(result, "_payload_cache_namespace", namespace)
+        return result
+
+    def _without_payload_cache(self) -> ExternalStorage:
+        """Return an instance that uses no payload cache."""
+        if self._payload_cache is None:
+            return self
+        result = self._copy()
+        object.__setattr__(result, "_payload_cache", None)
+        return result
+
+    async def _cache_get(
+        self, driver_name: str, claim_data: Mapping[str, str]
+    ) -> Payload | None:
+        """Look up a stored payload in the cache. A failed lookup is a miss."""
+        if self._payload_cache is None:
+            return None
+        try:
+            return await self._payload_cache.get(
+                _claim_cache_key(self._payload_cache_namespace, driver_name, claim_data)
+            )
+        except Exception:
+            return None
+
+    async def _cache_set(
+        self, driver_name: str, claim_data: Mapping[str, str], payload: Payload
+    ) -> None:
+        """Write a copy of a stored payload to the cache, ignoring failures."""
+        if self._payload_cache is None:
+            return
+        cached_payload = Payload()
+        cached_payload.CopyFrom(payload)
+        try:
+            await self._payload_cache.set(
+                _claim_cache_key(
+                    self._payload_cache_namespace, driver_name, claim_data
+                ),
+                cached_payload,
+            )
+        except Exception:
+            pass
 
     async def _store_payload(self, payload: Payload) -> Payload:
         start_time = time.monotonic()
@@ -452,6 +571,7 @@ class ExternalStorage:
         claims = await driver.store(self._store_context, [payload])
 
         self._validate_claim_length(claims, expected=1, driver=driver)
+        await self._cache_set(driver.name(), claims[0].claim_data, payload)
 
         external_size = payload.ByteSize()
         reference = ExternalStorageReference(
@@ -520,6 +640,9 @@ class ExternalStorage:
             self._validate_claim_length(claims, expected=len(indices), driver=driver)
 
             for i, claim in enumerate(claims):
+                await self._cache_set(
+                    driver.name(), claim.claim_data, indexed_payloads[i][1]
+                )
                 reference = ExternalStorageReference(
                     driver_name=driver.name(),
                     claim_data=claim.claim_data,
@@ -570,8 +693,12 @@ class ExternalStorage:
         if ref is None:
             return payload
 
-        start_time = time.monotonic()
         driver = self._get_driver_by_name(ref.driver_name)
+        cached_payload = await self._cache_get(ref.driver_name, ref.claim_data)
+        if cached_payload is not None:
+            return cached_payload
+
+        start_time = time.monotonic()
         context = StorageDriverRetrieveContext()
         claim = StorageDriverClaim(claim_data=dict(ref.claim_data))
 
@@ -580,6 +707,7 @@ class ExternalStorage:
         self._validate_payload_length(stored_payloads, expected=1, driver=driver)
 
         stored_payload = stored_payloads[0]
+        await self._cache_set(ref.driver_name, ref.claim_data, stored_payload)
 
         ExternalStorage._record_metrics(
             1, stored_payload.ByteSize(), start_time, {driver.name()}
@@ -603,12 +731,27 @@ class ExternalStorage:
 
         results = list(payloads)
 
-        driver_claims: dict[StorageDriver, list[tuple[int, StorageDriverClaim]]] = {}
+        references: list[tuple[int, StorageDriver, ExternalStorageReference]] = []
         for index, payload in enumerate(payloads):
             ref = self._decode_reference(payload)
             if ref is None:
                 continue
-            driver = self._get_driver_by_name(ref.driver_name)
+            references.append((index, self._get_driver_by_name(ref.driver_name), ref))
+
+        cached_payloads: list[Payload | None] = [None] * len(references)
+        if self._payload_cache is not None and references:
+            cached_payloads = await _gather_cancel_on_error(
+                [
+                    self._cache_get(ref.driver_name, ref.claim_data)
+                    for _, _, ref in references
+                ]
+            )
+
+        driver_claims: dict[StorageDriver, list[tuple[int, StorageDriverClaim]]] = {}
+        for (index, driver, ref), cached_payload in zip(references, cached_payloads):
+            if cached_payload is not None:
+                results[index] = cached_payload
+                continue
             claim = StorageDriverClaim(claim_data=dict(ref.claim_data))
             driver_claims.setdefault(driver, []).append((index, claim))
 
@@ -633,17 +776,16 @@ class ExternalStorage:
         for (driver, indexed_claims), stored_payloads in zip(
             driver_claim_list, all_stored
         ):
-            indices = [idx for idx, _ in indexed_claims]
-
             self._validate_payload_length(
                 stored_payloads,
                 expected=len(indexed_claims),
                 driver=driver,
             )
 
-            for idx, stored_payload in zip(indices, stored_payloads):
+            for (idx, claim), stored_payload in zip(indexed_claims, stored_payloads):
                 stored_by_index[idx] = stored_payload
                 external_size += stored_payload.ByteSize()
+                await self._cache_set(driver.name(), claim.claim_data, stored_payload)
 
             external_count += len(stored_payloads)
             driver_names.add(driver.name())
