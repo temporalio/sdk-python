@@ -252,11 +252,17 @@ class WorkflowStreamClient:
     async def __aexit__(self, *_exc: object) -> None:
         """Stop the flusher and flush any remaining buffered entries."""
         if self._flush_task:
+            # A cancel that already reached the task, in the body of the
+            # ``async with``, keeps ``cancelling()`` above zero, and the exit
+            # still flushes the buffer for it. Only a cancel that lands while
+            # the exit waits on the flusher stops the exit.
+            task = asyncio.current_task()
+            cancelling = task.cancelling() if task else 0
             self._flush_task.cancel()
             try:
                 await self._flush_task
             except asyncio.CancelledError:
-                if (task := asyncio.current_task()) and task.cancelling():
+                if task and task.cancelling() > cancelling:
                     raise
             self._flush_task = None
         # Drain both pending and buffer. A single _flush() processes
