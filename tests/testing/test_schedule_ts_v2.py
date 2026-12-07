@@ -23,6 +23,7 @@ from temporalio.client import (
 )
 from temporalio.testing import (
     FastForwardConfig,
+    FastForwardInterruptedError,
     TimeSkippingConfig,
     WorkflowEnvironment,
 )
@@ -694,3 +695,70 @@ async def test_schedule_with_propagation_disabled(
             )
         finally:
             await handle.delete()
+
+
+async def create_schedule_ending_at(
+    client: Client, task_queue: str, end_at: datetime
+) -> ScheduleHandle:
+    """A schedule ending at ``end_at`` whose spec defines no firing times at
+    all."""
+    return await client.create_schedule(
+        "sched-" + str(uuid.uuid4()),
+        Schedule(
+            action=ScheduleActionStartWorkflow(
+                ScheduleTargetWorkflow.run,
+                id="swf-" + str(uuid.uuid4()),
+                task_queue=task_queue,
+                execution_timeout=timedelta(hours=24),
+                task_timeout=timedelta(seconds=1),
+            ),
+            spec=ScheduleSpec(end_at=end_at),
+        ),
+    )
+
+
+async def test_fast_forward_schedule_completes_when_end_at_is_after_target(
+    ts_schedule_env: WorkflowEnvironment,
+) -> None:
+    """end_at after the target means the whole skipped span had a live
+    schedule, even though nothing was scheduled inside it."""
+    # No worker: a schedule with no intervals never fires an action.
+    handle = await create_schedule_ending_at(
+        ts_schedule_env.client,
+        "tq-" + str(uuid.uuid4()),
+        datetime.now(timezone.utc) + timedelta(minutes=30),
+    )
+    try:
+        before = await ts_schedule_env.get_schedule_current_time(handle)
+        assert await ts_schedule_env.fast_forward_schedule(handle, timedelta(minutes=1))
+        after = await ts_schedule_env.get_schedule_current_time(handle)
+        assert after - before >= timedelta(minutes=1), (
+            "the virtual clock must have advanced; time skipping did not engage"
+        )
+    finally:
+        await handle.delete()
+
+
+async def test_fast_forward_schedule_interrupted_when_end_at_is_before_target(
+    ts_schedule_env: WorkflowEnvironment,
+) -> None:
+    """end_at inside the skipped span means the rest of it ran with no
+    schedule left to act."""
+    # No worker: a schedule with no intervals never fires an action.
+    handle = await create_schedule_ending_at(
+        ts_schedule_env.client,
+        "tq-" + str(uuid.uuid4()),
+        datetime.now(timezone.utc) + timedelta(minutes=1),
+    )
+    try:
+        before = await ts_schedule_env.get_schedule_current_time(handle)
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await ts_schedule_env.fast_forward_schedule(handle, timedelta(hours=1))
+        assert "end_at" in str(err.value)
+        assert handle.id in str(err.value)
+        after = await ts_schedule_env.get_schedule_current_time(handle)
+        assert after - before >= timedelta(hours=1), (
+            "the virtual clock must have advanced; time skipping did not engage"
+        )
+    finally:
+        await handle.delete()

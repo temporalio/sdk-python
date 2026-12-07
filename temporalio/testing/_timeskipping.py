@@ -42,9 +42,9 @@ class FastForwardInterruptedError(RuntimeError):
     """A fast-forward was interrupted by its target ending first.
 
     Raised when a workflow ends (completed, failed, timed out or terminated)
-    before its fast-forward reaches the target time, and when a schedule
-    stops acting — it passed its ``end_at`` or ran out of
-    ``remaining_actions`` — partway through one.
+    before its fast-forward reaches the target time, and when a schedule's
+    ``end_at`` falls before that target time, leaving part of the skipped
+    span with no schedule left to act.
 
     .. warning::
        This API is experimental and unstable.
@@ -440,9 +440,8 @@ class TimeSkipper:
 
         Raises:
             ValueError: If ``duration`` is not positive.
-            FastForwardInterruptedError: If the schedule stops acting — past its
-                ``end_at``, or out of ``remaining_actions`` — before the
-                fast-forward's full duration has been skipped.
+            FastForwardInterruptedError: If the schedule's ``end_at`` falls
+                before the fast-forward's target time.
             RuntimeError: If a later fast-forward replaced this one, which means
                 this one can never complete.
             TimeoutError: If ``timeout`` elapses first. The message says what the
@@ -513,10 +512,10 @@ class TimeSkipper:
 
         Raises:
             ValueError: If ``fast_forward_id`` is empty.
-            FastForwardInterruptedError: If the schedule stops acting — past its
-                ``end_at``, or out of ``remaining_actions`` — before the
-                fast-forward's full duration has been skipped. The clock still
-                reached the target; the schedule had nothing left to fire into.
+            FastForwardInterruptedError: If the schedule's ``end_at`` falls
+                before the fast-forward's target time. The clock still reached
+                the target; part of the span it skipped had no schedule left
+                to fire into.
             TimeoutError: If ``timeout`` elapses first. The message says what the
                 schedule was last seen doing, since a schedule's clock only
                 advances while it is idle.
@@ -548,8 +547,11 @@ class TimeSkipper:
                 observed_own_write = True
                 if current_info.has_completed:
                     # The clock reached the target, but the schedule may have
-                    # stopped acting partway: the remaining time was skipped.
-                    stopped = self._schedule_stopped_acting(desc)
+                    # expired partway: the rest was skipped with nothing left
+                    # to fire into.
+                    stopped = self._schedule_expired_before_target(
+                        desc, current_info.target_time
+                    )
                     if stopped is not None:
                         raise FastForwardInterruptedError(
                             f"fast-forward {fast_forward_id!r} on schedule "
@@ -596,34 +598,20 @@ class TimeSkipper:
             await asyncio.sleep(_SCHEDULE_FAST_FORWARD_POLL_INTERVAL.total_seconds())
 
     @staticmethod
-    def _schedule_stopped_acting(
+    def _schedule_expired_before_target(
         desc: temporalio.client.ScheduleDescription,
+        target_time: datetime,
     ) -> str | None:
-        """If a schedule has nothing left to do, return a string saying why,
-        otherwise None.
+        """If a schedule stopped acting inside the span a fast-forward skipped,
+        return a string saying so, otherwise None.
         """
-        state = desc.schedule.state
-        if state.paused:
-            return None
-        if state.limited_actions and state.remaining_actions == 0:
-            return (
-                "the schedule ran out of actions (remaining_actions reached 0) "
-                "before the fast-forward's full duration had been skipped"
-            )
         end_at = desc.schedule.spec.end_at
-        info = desc.info.time_skipping_info
-        current_time = None if info is None else info.current_time
-        if end_at is not None and current_time is not None and current_time >= end_at:
-            return (
-                f"the schedule passed its end_at ({end_at}) before the "
-                "fast-forward's full duration had been skipped"
-            )
-        if not desc.info.next_action_times:
-            return (
-                "the schedule has no further actions scheduled, so it stopped "
-                "before the fast-forward's full duration had been skipped"
-            )
-        return None
+        if end_at is None or end_at >= target_time:
+            return None
+        return (
+            f"the schedule passed its end_at ({end_at}) before the "
+            f"fast-forward reached its target time ({target_time})"
+        )
 
     @staticmethod
     def _schedule_fast_forward_timeout_message(
