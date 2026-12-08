@@ -176,6 +176,8 @@ class TimeSkipper:
         handle: temporalio.client.WorkflowHandle[Any, Any],
         duration: timedelta | float | None = None,
         /,
+        *,
+        enable_propagation: bool = False,
     ) -> bool:
         """Issue a fast-forward on a workflow and wait for it to complete.
 
@@ -189,6 +191,16 @@ class TimeSkipper:
             duration: One-shot advance by this amount (``timedelta`` or
                 seconds as a ``float``). If ``None``, enable unbounded
                 skipping and wait for the workflow to terminate.
+            enable_propagation: Apply the fast-forward's target time to this
+                workflow's children too. The wait still covers only this
+                workflow; children reach the target at their own physical
+                times, so poll each one you need to wait for.
+
+                Rejected when ``duration`` is ``None``: unbounded skipping
+                sends no fast-forward for the flag to live on. Children of an
+                unbounded workflow inherit skipping through
+                :py:attr:`TimeSkippingConfig.disable_propagation` instead,
+                which is already off by default.
 
         Returns:
             For a bounded ``duration``: True if the fast-forward completes.
@@ -197,6 +209,7 @@ class TimeSkipper:
             terminal event).
 
         Raises:
+            ValueError: If ``enable_propagation`` is set without a ``duration``.
             FastForwardInterruptedError: If the workflow chain ends before the
                 fast-forward reaches its target.
             RuntimeError: If a later fast-forward overrides this one.
@@ -204,6 +217,13 @@ class TimeSkipper:
         if duration is not None and not isinstance(duration, timedelta):
             duration = timedelta(seconds=duration)
         if duration is None:
+            if enable_propagation:
+                raise ValueError(
+                    "enable_propagation needs a duration: it sets a field on the "
+                    "fast-forward, and unbounded skipping sends no fast-forward. "
+                    "Children inherit unbounded skipping via the config's "
+                    "disable_propagation, which is off by default."
+                )
             return await self._wait_for_unbounded_fast_forward_completion(handle)
         fast_forward_id = str(uuid.uuid4())
         await self._update_time_skipping_config(
@@ -211,7 +231,9 @@ class TimeSkipper:
             TimeSkippingConfig(
                 enabled=True,
                 fast_forward_config=FastForwardConfig(
-                    id=fast_forward_id, duration=duration
+                    id=fast_forward_id,
+                    duration=duration,
+                    enable_propagation=enable_propagation,
                 ),
                 disable_propagation=self._config.disable_propagation,
                 max_session_skip_count=self._config.max_session_skip_count,
@@ -422,6 +444,7 @@ class TimeSkipper:
         /,
         *,
         timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+        enable_propagation: bool = False,
     ) -> bool:
         """Advance a schedule's virtual clock and wait for the fast-forward.
 
@@ -432,6 +455,10 @@ class TimeSkipper:
                 skip to, so the server rejects unbounded time skipping on one.
             timeout: How long to wait for the fast-forward, as passed to
                 :py:meth:`poll_schedule_fast_forward`. `None` waits forever.
+            enable_propagation: Apply the fast-forward's target time to the
+                workflows this schedule starts. The wait still covers only the
+                schedule; each action reaches the target at its own physical
+                time, so poll each one you need to wait for.
 
         Returns:
             True once the fast-forward reaches its target, and False if it
@@ -459,7 +486,9 @@ class TimeSkipper:
         config = TimeSkippingConfig(
             enabled=True,
             fast_forward_config=FastForwardConfig(
-                id=fast_forward_id, duration=duration
+                id=fast_forward_id,
+                duration=duration,
+                enable_propagation=enable_propagation,
             ),
         )
         # A write replaces the whole config, so carry over the fields it would

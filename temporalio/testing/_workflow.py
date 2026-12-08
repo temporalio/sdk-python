@@ -477,6 +477,8 @@ class WorkflowEnvironment:
         handle: temporalio.client.WorkflowHandle[Any, Any],  # pyright: ignore[reportUnusedParameter]
         duration: timedelta | float | None = None,  # pyright: ignore[reportUnusedParameter]
         /,
+        *,
+        enable_propagation: bool = False,  # pyright: ignore[reportUnusedParameter]
     ) -> bool:
         """Fast-forward this workflow's virtual clock by ``duration``, and wait for it to complete.
 
@@ -491,11 +493,16 @@ class WorkflowEnvironment:
             duration: One-shot advance by this amount (``timedelta`` or
                 seconds as a ``float``). If ``None``, skip time until workflow
                 completion.
+            enable_propagation: Apply the fast-forward's target time to this
+                workflow's children too. The wait still covers only this
+                workflow. Rejected when ``duration`` is ``None``, which sends
+                no fast-forward for the flag to live on.
 
         Returns:
             True if the fast-forward transition is observed.
 
         Raises:
+            ValueError: If ``enable_propagation`` is set without a ``duration``.
             FastForwardInterruptedError: If the workflow ends before the
                 fast-forward reaches its target.
             RuntimeError: If called on a V1 or non-time-skipping environment.
@@ -550,6 +557,7 @@ class WorkflowEnvironment:
         timeout: timedelta  # pyright: ignore[reportUnusedParameter]
         | float
         | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+        enable_propagation: bool = False,  # pyright: ignore[reportUnusedParameter]
     ) -> bool:
         """Advance a schedule's virtual clock by ``duration``, and wait for it.
 
@@ -565,6 +573,9 @@ class WorkflowEnvironment:
                 `float`). Must be positive.
             timeout: How long to wait for the fast-forward. `None` waits
                 forever.
+            enable_propagation: Apply the fast-forward's target time to the
+                workflows this schedule starts. The wait still covers only the
+                schedule.
 
         Returns:
             True once the fast-forward reaches its target; False if it stopped
@@ -1043,8 +1054,12 @@ class _V2WorkflowEnvironment(_HasAServer):
         handle: temporalio.client.WorkflowHandle[Any, Any],
         duration: timedelta | float | None = None,
         /,
+        *,
+        enable_propagation: bool = False,
     ) -> bool:
-        return await self._ts_skipper.fast_forward(handle, duration)
+        return await self._ts_skipper.fast_forward(
+            handle, duration, enable_propagation=enable_propagation
+        )
 
     @contextmanager
     def with_time_skipping_disabled(self) -> Iterator[None]:
@@ -1064,9 +1079,10 @@ class _V2WorkflowEnvironment(_HasAServer):
         /,
         *,
         timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+        enable_propagation: bool = False,
     ) -> bool:
         return await self._ts_skipper.fast_forward_schedule(
-            handle, duration, timeout=timeout
+            handle, duration, timeout=timeout, enable_propagation=enable_propagation
         )
 
     async def poll_schedule_fast_forward(
