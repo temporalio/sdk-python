@@ -130,7 +130,10 @@ async def test_two_activities_with_one_id_write_as_two_producers(
     ran = await run(client, options)
     # The Producer of each Activity has the id of the Activity's scheduled event.
     scheduled = _events(ran.history, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED)
-    page = await store.memory.read_records(ReadRecordsRequest(stream_id="one id"))
+    page = await store.memory.read_records(
+        ReadRecordsRequest(stream_id="one id"),
+        context=temporalio.streams.StreamStoreCallContext(),
+    )
     producers = [record.producer.workflow_activity for record in page.records]
     assert [(p.activity_id, p.scheduled_event_id) for p in producers] == [
         ("one id", event.event_id) for event in scheduled

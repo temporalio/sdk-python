@@ -19,7 +19,7 @@ import temporalio.api.streamservice.v1
 import temporalio.client._stream_store
 import temporalio.streams
 import temporalio.testing
-from tests.helpers.streams import failure_note, run_with_virtual_clock
+from tests.helpers.streams import FaultStore, failure_note, run_with_virtual_clock
 
 _NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
 _EXPIRED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
@@ -464,3 +464,17 @@ async def test_a_dropped_store_call_never_reaches_the_store() -> None:
             "DescribeStream", request, None, on_task
         )
     assert not asked
+
+
+async def test_a_store_call_of_workflow_code_has_no_rpc_metadata() -> None:
+    store = FaultStore()
+    await store.memory.create_stream(
+        temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
+        request_id="",
+        context=_CALL,
+    )
+    request = temporalio.api.streamservice.v1.DescribeStreamRequest(stream_id=_S)
+    await temporalio.client._stream_store._StoreCaller(lambda: store).call(
+        "DescribeStream", request.SerializeToString(), None, lambda _task: None
+    )
+    assert store.contexts == [temporalio.streams.StreamStoreCallContext()]

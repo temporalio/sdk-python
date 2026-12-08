@@ -525,7 +525,11 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
         _, request_type, _ = _store_operation(operation)
         try:
             response = await _call_method(
-                self._store(), operation, request_type.FromString(request), request_id
+                self._store(),
+                operation,
+                request_type.FromString(request),
+                request_id,
+                temporalio.streams.StreamStoreCallContext(),
             )
         except StreamError as err:
             unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
