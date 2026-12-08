@@ -8,15 +8,24 @@ import asyncio
 import uuid
 from datetime import timedelta
 
+import pytest
+
 from temporalio import activity, workflow
 from temporalio.client import Client
 from temporalio.common import (
     ActivitySessionOptions,
     UseWorkflowSession,
+    VersioningBehavior,
+    WorkerDeploymentVersion,
 )
 from temporalio.worker import (
     Interceptor,
+    SingleSessionAdmission,
     StartActivityInput,
+    Worker,
+    WorkerDeploymentConfig,
+    WorkerSessionConfig,
+    WorkerTuner,
     WorkflowInboundInterceptor,
     WorkflowInterceptorClassInput,
     WorkflowOutboundInterceptor,
@@ -163,3 +172,106 @@ async def test_activity_session_scope_resolution(client: Client) -> None:
     # The innermost scope wins, and the outer scope is restored after it
     assert resolved["nested_scope"] is not resolved["in_scope"]
     assert resolved["after_nested_scope"] is resolved["in_scope"]
+
+
+@workflow.defn
+class SingleScopedActivityWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        with workflow.activity_session(IN_SESSION):
+            await run_labeled("in_scope")
+
+
+async def test_session_worker_requires_workflow_cache(client: Client) -> None:
+    with pytest.raises(Exception, match="nonzero workflow cache"):
+        new_worker(
+            client,
+            SingleScopedActivityWorkflow,
+            activities=[session_test_activity],
+            max_cached_workflows=0,
+            session_config=WorkerSessionConfig(),
+        )
+
+
+async def test_single_session_requires_stable_identity(client: Client) -> None:
+    with pytest.raises(Exception, match="stable_identity must be non-empty"):
+        new_worker(
+            client,
+            SingleScopedActivityWorkflow,
+            activities=[session_test_activity],
+            session_config=WorkerSessionConfig(
+                admission=SingleSessionAdmission(stable_identity="")
+            ),
+            tuner=WorkerTuner.create_fixed(activity_slots=1),
+        )
+
+
+@pytest.mark.parametrize("single_session", [False, True])
+async def test_single_session_worker_skips_eager_start(
+    client: Client, single_session: bool
+) -> None:
+    # Eager start bypasses polling, so a single-session worker would skip binding
+    session_config = WorkerSessionConfig(
+        admission=(
+            SingleSessionAdmission(stable_identity=f"session-{uuid.uuid4()}")
+            if single_session
+            else None
+        )
+    )
+    async with new_worker(
+        client,
+        SingleScopedActivityWorkflow,
+        activities=[session_test_activity],
+        session_config=session_config,
+        tuner=WorkerTuner.create_fixed(activity_slots=2),
+    ) as worker:
+        handle = await client.start_workflow(
+            SingleScopedActivityWorkflow.run,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            request_eager_start=True,
+        )
+        assert handle.__temporal_eagerly_started is not single_session
+        await handle.terminate()
+
+
+@pytest.mark.parametrize(
+    "default_behavior,error",
+    [
+        (VersioningBehavior.PINNED, None),
+        (
+            VersioningBehavior.AUTO_UPGRADE,
+            "Single-session workers cannot default to auto-upgrade versioning",
+        ),
+    ],
+    ids=["pinned", "auto-upgrade"],
+)
+async def test_single_session_worker_default_versioning_behavior(
+    client: Client, default_behavior: VersioningBehavior, error: str | None
+) -> None:
+    # Current Server limitation: a workflow bound to a single-session worker can't
+    # move to a new version
+    def create() -> Worker:
+        return new_worker(
+            client,
+            SingleScopedActivityWorkflow,
+            activities=[session_test_activity],
+            session_config=WorkerSessionConfig(
+                admission=SingleSessionAdmission(
+                    stable_identity=f"versioning-{uuid.uuid4()}"
+                )
+            ),
+            deployment_config=WorkerDeploymentConfig(
+                version=WorkerDeploymentVersion(
+                    deployment_name=f"deployment-{uuid.uuid4()}", build_id="1.0"
+                ),
+                use_worker_versioning=True,
+                default_versioning_behavior=default_behavior,
+            ),
+        )
+
+    if error is None:
+        create()
+    else:
+        with pytest.raises(Exception, match=error):
+            create()
