@@ -173,6 +173,10 @@ async def env(env_type: str) -> AsyncGenerator[WorkflowEnvironment, None]:
         "history.enableUpdateCallbacks=true",
         "--dynamic-config-value",
         "activity.enableCallbacks=true",
+        "--dynamic-config-value",
+        "frontend.enableMultiSessionWorkers=true",
+        "--dynamic-config-value",
+        "frontend.enableSingleSessionWorkers=true",
     ]
     if _uses_envconfig_server(env_type):
         env = await _create_env_from_envconfig()
