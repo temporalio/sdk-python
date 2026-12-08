@@ -147,13 +147,10 @@ async def _activate(
     instance: _WorkflowInstanceImpl,
     *jobs: WorkflowActivationJob,
     replaying: bool = False,
-    flags: Sequence[int] = (),
 ) -> WorkflowActivationCompletion:
     # A Worker runs an activation in another thread too, so that the tasks of the
     # Workflow don't run inside the task of the caller.
-    activation = WorkflowActivation(
-        run_id="run", jobs=jobs, is_replaying=replaying, available_internal_flags=flags
-    )
+    activation = WorkflowActivation(run_id="run", jobs=jobs, is_replaying=replaying)
     return await asyncio.to_thread(instance.activate, activation)
 
 

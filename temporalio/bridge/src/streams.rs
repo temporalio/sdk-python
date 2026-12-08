@@ -219,6 +219,6 @@ impl WorkerStreams {
             let runtime = StreamRuntime::new(Arc::new(store), limits);
             (name, Arc::new(runtime))
         });
-        Ok(StreamRuntimes::new(runtimes))
+        StreamRuntimes::new(runtimes).map_err(|err| PyValueError::new_err(err.to_string()))
     }
 }

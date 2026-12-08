@@ -50,8 +50,10 @@ temporalio-sdk-core = { version = "0.13.0", path = "./sdk-core/crates/sdk-core",
     "envconfig",
     "prometheus",
     # Replay must retain the result groups of Stream create and describe Local Activities.
+    # Core adopts this only from release 0.13, so at a 0.12 pin it has no effect yet.
     "disable_workflow_task_chunking",
 ] }
+temporalio-streams = { version = "0.1.0", path = "./sdk-core/crates/streams" }
 tokio = "1.26"
 # Matches the sdk-core client crate's rustls stack; used to build the custom
 # server certificate verifier for TLSConfig.verification_server_name.

@@ -30,7 +30,10 @@ from temporalio.bridge.temporal_sdk_bridge import (
 from temporalio.bridge.temporal_sdk_bridge import (
     PollShutdownError,  # type: ignore # noqa: F401
 )
-from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
+from temporalio.worker._command_aware_visitor import (
+    CommandAwarePayloadVisitor,
+    StoragePayloadVisitor,
+)
 
 
 @dataclass
@@ -317,13 +320,13 @@ async def decode_activation(
     Returns:
         Metrics from any external storage retrieval operations that occurred.
     """
-    await CommandAwarePayloadVisitor(
+    await StoragePayloadVisitor(
         skip_search_attributes=True,
     ).visit(_Visitor(data_converter._decode_reference_payload_sequence), activation)
 
     metrics = temporalio.converter._extstore.StorageOperationMetrics()
     with metrics.track():
-        await CommandAwarePayloadVisitor(
+        await StoragePayloadVisitor(
             skip_search_attributes=True,
             concurrency_limit=storage_concurrency_limit,
         ).visit(
@@ -364,7 +367,7 @@ async def encode_completion(
 
     if data_converter.external_storage:
         with metrics.track():
-            await CommandAwarePayloadVisitor(
+            await StoragePayloadVisitor(
                 skip_search_attributes=True,
                 concurrency_limit=storage_concurrency_limit,
             ).visit(
@@ -372,7 +375,7 @@ async def encode_completion(
                 completion,
             )
 
-    await CommandAwarePayloadVisitor(
+    await StoragePayloadVisitor(
         skip_search_attributes=True,
     ).visit(
         _Visitor(data_converter._encode_reference_payload_sequence),
