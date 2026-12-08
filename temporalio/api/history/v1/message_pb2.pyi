@@ -336,8 +336,8 @@ class WorkflowExecutionStartedEventAttributes(google.protobuf.message.Message):
         self,
     ) -> temporalio.api.common.v1.message_pb2.TimeSkippingStatePropagation:
         """Experimental.
-        The time-skipping state propagated from a previous run of this workflow. This can be nil
-        if no time skipping has occurred or there is no previous run.
+        The time-skipping state inherited from the execution or previous run that started this run.
+        Unset if no time-skipping state was propagated.
         """
 
     @property
@@ -2852,8 +2852,8 @@ class StartChildWorkflowExecutionInitiatedEventAttributes(
         self,
     ) -> temporalio.api.common.v1.message_pb2.TimeSkippingStatePropagation:
         """Experimental.
-        The time-skipping state propagated from the parent workflow. This can be nil if no time skipping
-        has occurred or there is no previous run.
+        The time-skipping state propagated from the parent workflow.
+        Unset if no time-skipping state was propagated.
         """
 
     @property
@@ -4026,7 +4026,7 @@ class WorkflowExecutionTimeSkippingTransitionedEventAttributes(
     google.protobuf.message.Message
 ):
     """Attributes for an event indicating that time skipping state changed for a workflow execution:
-    either time was advanced, or time skipping was stopped automatically due to the fast_forward completing.
+    either time was advanced, or time skipping was stopped automatically when the fast-forward completed.
     The worker_may_ignore field in HistoryEvent should always be set true for this event.
     Experimental. Might change in the future.
     """
@@ -4037,7 +4037,7 @@ class WorkflowExecutionTimeSkippingTransitionedEventAttributes(
     DISABLED_AFTER_FAST_FORWARD_FIELD_NUMBER: builtins.int
     WALL_CLOCK_TIME_FIELD_NUMBER: builtins.int
     disabled_after_fast_forward: builtins.bool
-    """When true, time skipping has been stopped automatically due to a call to fast_forward completing.
+    """When true, time skipping has been stopped automatically because the fast-forward reached its target time.
     (-- api-linter: core::0140::prepositions=disabled
         aip.dev/not-precedent: "after" is used to indicate temporal ordering. --)
     """

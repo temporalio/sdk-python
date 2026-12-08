@@ -19,6 +19,7 @@ import google.protobuf.timestamp_pb2
 
 import temporalio.api.common.v1.message_pb2
 import temporalio.api.nexus.v1.message_pb2
+import temporalio.bridge.proto.common.common_pb2
 
 if sys.version_info >= (3, 10):
     import typing as typing_extensions
@@ -167,6 +168,8 @@ class Start(google.protobuf.message.Message):
     RUN_ID_FIELD_NUMBER: builtins.int
     PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     WORKFLOW_TASK_FIELD_NUMBER: builtins.int
+    SCHEDULED_EVENT_ID_FIELD_NUMBER: builtins.int
+    LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
     workflow_namespace: builtins.str
     """The namespace the workflow lives in"""
     workflow_type: builtins.str
@@ -182,6 +185,10 @@ class Start(google.protobuf.message.Message):
     """
     run_id: builtins.str
     """Run ID of this activity execution. Only set for standalone activities."""
+    scheduled_event_id: builtins.int
+    """For an activity that a workflow scheduled, the event id of its ActivityTaskScheduled event.
+    0 for a local activity, for a standalone activity, and when Core can't read it.
+    """
     @property
     def workflow_execution(
         self,
@@ -260,6 +267,14 @@ class Start(google.protobuf.message.Message):
         Core runs locally keep the value. Unset for other activities.
         """
 
+    @property
+    def local_activity_origin(
+        self,
+    ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
+        """For a local activity, its origin. All its attempts have the same origin, also attempts that
+        Lang schedules again after a timer-backed backoff. Unset for other activities.
+        """
+
     def __init__(
         self,
         *,
@@ -294,6 +309,9 @@ class Start(google.protobuf.message.Message):
         propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
         | None = ...,
         workflow_task: global___WorkflowTaskAttempt | None = ...,
+        scheduled_event_id: builtins.int = ...,
+        local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -302,6 +320,8 @@ class Start(google.protobuf.message.Message):
             b"current_attempt_scheduled_time",
             "heartbeat_timeout",
             b"heartbeat_timeout",
+            "local_activity_origin",
+            b"local_activity_origin",
             "priority",
             b"priority",
             "propagated_nexus_serialization_context",
@@ -343,6 +363,8 @@ class Start(google.protobuf.message.Message):
             b"input",
             "is_local",
             b"is_local",
+            "local_activity_origin",
+            b"local_activity_origin",
             "priority",
             b"priority",
             "propagated_nexus_serialization_context",
@@ -353,6 +375,8 @@ class Start(google.protobuf.message.Message):
             b"run_id",
             "schedule_to_close_timeout",
             b"schedule_to_close_timeout",
+            "scheduled_event_id",
+            b"scheduled_event_id",
             "scheduled_time",
             b"scheduled_time",
             "start_to_close_timeout",

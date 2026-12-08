@@ -55,28 +55,34 @@ class CreateStreamRequest(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    STREAM_REF_FIELD_NUMBER: builtins.int
+    NEW_STREAM_REF_FIELD_NUMBER: builtins.int
     ID_CONFLICT_POLICY_FIELD_NUMBER: builtins.int
     id_conflict_policy: (
         temporalio.api.enums.v1.stream_pb2.StreamIdConflictPolicy.ValueType
     )
     @property
-    def stream_ref(self) -> global___StreamRef:
-        """Required. The Stream to create. Its `id` must not be empty."""
+    def new_stream_ref(self) -> global___StreamRef:
+        """Required. The Stream to create. Its `id` must not be empty. Its name differs from the
+        `stream_ref` of the response, so that generated code takes the created Stream from the
+        response, with the Store that the SDK selected.
+        """
 
     def __init__(
         self,
         *,
-        stream_ref: global___StreamRef | None = ...,
+        new_stream_ref: global___StreamRef | None = ...,
         id_conflict_policy: temporalio.api.enums.v1.stream_pb2.StreamIdConflictPolicy.ValueType = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["stream_ref", b"stream_ref"]
+        self, field_name: typing.Literal["new_stream_ref", b"new_stream_ref"]
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "id_conflict_policy", b"id_conflict_policy", "stream_ref", b"stream_ref"
+            "id_conflict_policy",
+            b"id_conflict_policy",
+            "new_stream_ref",
+            b"new_stream_ref",
         ],
     ) -> None: ...
 
@@ -90,23 +96,26 @@ class CreateStreamResponse(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    REF_FIELD_NUMBER: builtins.int
+    STREAM_REF_FIELD_NUMBER: builtins.int
     CREATED_FIELD_NUMBER: builtins.int
     created: builtins.bool
     """False when `USE_EXISTING` returned a Stream that already existed."""
     @property
-    def ref(self) -> global___StreamRef:
+    def stream_ref(self) -> global___StreamRef:
         """The SDK fills the Store name so that another caller can route the reference."""
 
     def __init__(
         self,
         *,
-        ref: global___StreamRef | None = ...,
+        stream_ref: global___StreamRef | None = ...,
         created: builtins.bool = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["ref", b"ref"]) -> builtins.bool: ...
+    def HasField(
+        self, field_name: typing.Literal["stream_ref", b"stream_ref"]
+    ) -> builtins.bool: ...
     def ClearField(
-        self, field_name: typing.Literal["created", b"created", "ref", b"ref"]
+        self,
+        field_name: typing.Literal["created", b"created", "stream_ref", b"stream_ref"],
     ) -> None: ...
 
 global___CreateStreamResponse = CreateStreamResponse
@@ -119,11 +128,11 @@ class AppendRecordsRequest(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    REF_FIELD_NUMBER: builtins.int
+    STREAM_REF_FIELD_NUMBER: builtins.int
     PRODUCER_FIELD_NUMBER: builtins.int
     RECORDS_FIELD_NUMBER: builtins.int
     @property
-    def ref(self) -> global___StreamRef:
+    def stream_ref(self) -> global___StreamRef:
         """Required."""
 
     @property
@@ -137,7 +146,7 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     def __init__(
         self,
         *,
-        ref: global___StreamRef | None = ...,
+        stream_ref: global___StreamRef | None = ...,
         producer: temporalio.api.stream.v1.message_pb2.Producer | None = ...,
         records: collections.abc.Iterable[
             temporalio.api.stream.v1.message_pb2.AppendRecord
@@ -145,12 +154,15 @@ class AppendRecordsRequest(google.protobuf.message.Message):
         | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["producer", b"producer", "ref", b"ref"]
+        self,
+        field_name: typing.Literal[
+            "producer", b"producer", "stream_ref", b"stream_ref"
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "producer", b"producer", "records", b"records", "ref", b"ref"
+            "producer", b"producer", "records", b"records", "stream_ref", b"stream_ref"
         ],
     ) -> None: ...
 
@@ -164,7 +176,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    REF_FIELD_NUMBER: builtins.int
+    STREAM_REF_FIELD_NUMBER: builtins.int
     AFTER_OFFSET_FIELD_NUMBER: builtins.int
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
@@ -178,7 +190,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     max_bytes: builtins.int
     """One Record can exceed this target unless an SDK hard limit rejects it."""
     @property
-    def ref(self) -> global___StreamRef:
+    def stream_ref(self) -> global___StreamRef:
         """Required."""
 
     @property
@@ -186,14 +198,14 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     def __init__(
         self,
         *,
-        ref: global___StreamRef | None = ...,
+        stream_ref: global___StreamRef | None = ...,
         after_offset: builtins.bytes = ...,
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["ref", b"ref", "wait", b"wait"]
+        self, field_name: typing.Literal["stream_ref", b"stream_ref", "wait", b"wait"]
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -204,8 +216,8 @@ class ReadRecordsRequest(google.protobuf.message.Message):
             b"max_bytes",
             "max_records",
             b"max_records",
-            "ref",
-            b"ref",
+            "stream_ref",
+            b"stream_ref",
             "wait",
             b"wait",
         ],
@@ -221,17 +233,21 @@ class DescribeStreamRequest(google.protobuf.message.Message):
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    REF_FIELD_NUMBER: builtins.int
+    STREAM_REF_FIELD_NUMBER: builtins.int
     @property
-    def ref(self) -> global___StreamRef:
+    def stream_ref(self) -> global___StreamRef:
         """Required."""
 
     def __init__(
         self,
         *,
-        ref: global___StreamRef | None = ...,
+        stream_ref: global___StreamRef | None = ...,
     ) -> None: ...
-    def HasField(self, field_name: typing.Literal["ref", b"ref"]) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["ref", b"ref"]) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream_ref", b"stream_ref"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["stream_ref", b"stream_ref"]
+    ) -> None: ...
 
 global___DescribeStreamRequest = DescribeStreamRequest
