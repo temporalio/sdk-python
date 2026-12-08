@@ -106,6 +106,7 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         request: temporalio.api.streamservice.v1.CreateStreamRequest,
         *,
         request_id: str,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.CreateStreamResponse:
         """See base class."""
         stream_id = request.stream_id
@@ -129,6 +130,7 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         request: temporalio.api.streamservice.v1.AppendRecordsRequest,
         *,
         request_id: str,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
@@ -162,7 +164,10 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         return response
 
     async def read_records(
-        self, request: temporalio.api.streamservice.v1.ReadRecordsRequest
+        self,
+        request: temporalio.api.streamservice.v1.ReadRecordsRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
@@ -197,7 +202,10 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         return temporalio.api.streamservice.v1.ReadRecordsResponse(records=page)
 
     async def describe_stream(
-        self, request: temporalio.api.streamservice.v1.DescribeStreamRequest
+        self,
+        request: temporalio.api.streamservice.v1.DescribeStreamRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
         """See base class."""
         stream = self._stream(request.stream_id)

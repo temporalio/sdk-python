@@ -29,8 +29,8 @@ The Store rules below use these ideas:
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 
 import temporalio.api.streamservice.v1
 
@@ -49,6 +49,9 @@ class StreamStore(ABC):
 
     Raise :py:class:`temporalio.exceptions.StreamError` for Store errors. The SDK
     turns any other exception into a ``STORE_UNAVAILABLE`` error.
+
+    Each method that takes a request also gets a :py:class:`StreamStoreCallContext`
+    with what the call carries besides it, such as its ``rpc_metadata``.
 
     .. warning::
         This API is experimental and subject to change.
@@ -70,6 +73,7 @@ class StreamStore(ABC):
         request: temporalio.api.streamservice.v1.CreateStreamRequest,
         *,
         request_id: str,
+        context: StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.CreateStreamResponse:
         """Create a Stream, or reuse it if the conflict policy allows that.
 
@@ -87,6 +91,7 @@ class StreamStore(ABC):
         request: temporalio.api.streamservice.v1.AppendRecordsRequest,
         *,
         request_id: str,
+        context: StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """Append one batch of Records from one Producer.
 
@@ -115,7 +120,10 @@ class StreamStore(ABC):
 
     @abstractmethod
     async def read_records(
-        self, request: temporalio.api.streamservice.v1.ReadRecordsRequest
+        self,
+        request: temporalio.api.streamservice.v1.ReadRecordsRequest,
+        *,
+        context: StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
         """Read one page after ``after_offset``, in Stream order.
 
@@ -136,13 +144,32 @@ class StreamStore(ABC):
 
     @abstractmethod
     async def describe_stream(
-        self, request: temporalio.api.streamservice.v1.DescribeStreamRequest
+        self,
+        request: temporalio.api.streamservice.v1.DescribeStreamRequest,
+        *,
+        context: StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
         """Return the newest Record's offset, or empty bytes for an empty Stream.
 
         A missing Stream raises ``NOT_FOUND``.
         """
         raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class StreamStoreCallContext:
+    """What a Store call carries besides its request.
+
+    .. warning::
+        This API is experimental and subject to change.
+    """
+
+    rpc_metadata: Mapping[str, str | bytes] = field(default_factory=dict)
+    """The ``rpc_metadata`` passed to the Stream call of client or Activity code.
+
+    The client's own ``rpc_metadata`` isn't here, because it holds headers for the
+    server. Calls of Workflow code have none.
+    """
 
 
 @dataclass(frozen=True)
@@ -166,8 +193,7 @@ class StreamConfig:
 
     The SDK checks each append against :py:attr:`max_record_bytes`,
     :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
-    gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for any violation. A
-    Store call isn't an RPC of the client, so ``rpc_metadata`` doesn't reach it.
+    gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for any violation.
 
     .. warning::
         This API is experimental and subject to change.

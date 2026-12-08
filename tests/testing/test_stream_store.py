@@ -17,12 +17,14 @@ import temporalio.api.enums.v1
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
 import temporalio.exceptions
+import temporalio.streams
 import temporalio.testing
 from tests.helpers.streams import failure_note, run_with_virtual_clock
 
 _NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
 _EXPIRED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
 _FENCED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED
+_CALL = temporalio.streams.StreamStoreCallContext()
 
 # The attempts of each attempt message, earliest first. Where a later attempt wins on
 # one field, its fields after that one are lower. So a Store that compares the fields
@@ -210,6 +212,7 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
     await store.create_stream(
         temporalio.api.streamservice.v1.CreateStreamRequest(stream_id="s"),
         request_id="",
+        context=_CALL,
     )
 
     async def append(
@@ -228,7 +231,7 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
         producer.workflow_task_id = task_id
         producer.attempt.started_event_id = started
         producer.attempt.attempt = attempt
-        return await store.append_records(request, request_id="")
+        return await store.append_records(request, request_id="", context=_CALL)
 
     await append(0, 11, 2)
     await append(11, 19, 1)
@@ -272,7 +275,7 @@ async def _store_script(rng: random.Random) -> None:
                 request_id = rng.choice(["", "r1", "r2"])
                 expected = model.create(request, request_id)
                 answer = await _answer(
-                    store.create_stream(request, request_id=request_id)
+                    store.create_stream(request, request_id=request_id, context=_CALL)
                 )
             case "append" | "again" as op:
                 request = temporalio.api.streamservice.v1.AppendRecordsRequest(
@@ -296,7 +299,7 @@ async def _store_script(rng: random.Random) -> None:
                 appends.append((request, writer, request_id))
                 expected = model.append(request, writer, request_id)
                 answer = await _answer(
-                    store.append_records(request, request_id=request_id)
+                    store.append_records(request, request_id=request_id, context=_CALL)
                 )
             case _:
                 request = temporalio.api.streamservice.v1.ReadRecordsRequest(
@@ -307,7 +310,7 @@ async def _store_script(rng: random.Random) -> None:
                     max_records=rng.randrange(4),
                 )
                 expected = model.read(request)
-                answer = await _answer(store.read_records(request))
+                answer = await _answer(store.read_records(request, context=_CALL))
         assert answer == expected, f"step {step}: {request}"
 
 
@@ -336,6 +339,7 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
         await streams.create_stream(
             temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
             request_id="c",
+            context=_CALL,
         )
         expires_at = loop.time() + retention
         # The window of the client Producer has its last batch, so an append with the
@@ -348,7 +352,7 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
                 case "append":
                     request_id = rng.choice(["", "r"])
                     append = streams.append_records(
-                        _client_append(), request_id=request_id
+                        _client_append(), request_id=request_id, context=_CALL
                     )
                     answer = await _answer(append)
                     expected: Any = (
@@ -361,13 +365,15 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
                     read = temporalio.api.streamservice.v1.ReadRecordsRequest(
                         stream_id=_S
                     )
-                    answer = await _answer(streams.read_records(read))
+                    answer = await _answer(streams.read_records(read, context=_CALL))
                     expected = temporalio.api.streamservice.v1.ReadRecordsResponse
                 case "describe":
                     describe = temporalio.api.streamservice.v1.DescribeStreamRequest(
                         stream_id=_S
                     )
-                    answer = await _answer(streams.describe_stream(describe))
+                    answer = await _answer(
+                        streams.describe_stream(describe, context=_CALL)
+                    )
                     expected = temporalio.api.streamservice.v1.DescribeStreamResponse
                 case _:
                     use_existing = temporalio.api.enums.v1.StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
@@ -375,7 +381,9 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
                         stream_id=_S, id_conflict_policy=use_existing
                     )
                     answer = await _answer(
-                        streams.create_stream(create, request_id=rng.choice("cd"))
+                        streams.create_stream(
+                            create, request_id=rng.choice("cd"), context=_CALL
+                        )
                     )
                     expected = temporalio.api.streamservice.v1.CreateStreamResponse
             if expired:
@@ -408,20 +416,23 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
         await streams.create_stream(
             temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
             request_id="",
+            context=_CALL,
         )
-        first = await streams.append_records(_client_append(), request_id="")
+        first = await streams.append_records(
+            _client_append(), request_id="", context=_CALL
+        )
         request = temporalio.api.streamservice.v1.ReadRecordsRequest(
             stream_id=_S, after_offset=first.last_offset, wait=Duration(seconds=wait)
         )
 
         async def read() -> tuple[float, Any]:
-            response = await _answer(streams.read_records(request))
+            response = await _answer(streams.read_records(request, context=_CALL))
             return loop.time(), response
 
         reader = asyncio.create_task(read())
         if write_in is not None:
             await asyncio.sleep(write_in)
-            await streams.append_records(_client_append(), request_id="")
+            await streams.append_records(_client_append(), request_id="", context=_CALL)
         ended, page = await reader
         assert ended == answered_at
         if outcome == "expired":
