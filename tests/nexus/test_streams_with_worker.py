@@ -75,7 +75,7 @@ async def test_local_activity_producers_survive_timer_retries_and_worker_restart
         queue = first.task_queue
         handle = await client.start_workflow(
             _LocalProducerWorkflow.run,
-            args=[stream.ref.id],
+            args=[stream.stream_ref.id],
             id=queue,
             task_queue=queue,
         )

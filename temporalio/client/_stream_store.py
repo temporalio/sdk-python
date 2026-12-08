@@ -57,12 +57,12 @@ timeout under ten seconds keeps a tenth of itself."""
 
 def _request_ref(request: google.protobuf.message.Message) -> sdk.StreamRef:
     if isinstance(request, sdk.CreateStreamRequest):
-        return request.stream_ref
+        return request.new_stream_ref
     assert isinstance(
         request,
         (sdk.AppendRecordsRequest, sdk.ReadRecordsRequest, sdk.DescribeStreamRequest),
     )
-    return request.ref
+    return request.stream_ref
 
 
 _Message = type[google.protobuf.message.Message]
@@ -413,8 +413,8 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
     if isinstance(response, CreateStreamResponse):
         # Each later call of the created Stream goes to this Store, whatever the
         # selector picks then.
-        ref = sdk.StreamRef(id=_request_ref(request).id, store=store.name())
-        return sdk.CreateStreamResponse(ref=ref, created=response.created)
+        stream_ref = sdk.StreamRef(id=_request_ref(request).id, store=store.name())
+        return sdk.CreateStreamResponse(stream_ref=stream_ref, created=response.created)
     return response
 
 

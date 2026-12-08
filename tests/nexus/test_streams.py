@@ -85,7 +85,7 @@ class _RecordingOutbound(temporalio.client.OutboundInterceptor):
         input: temporalio.client.StartNexusOperationInput[Any, ReturnType],
         call: Awaitable[temporalio.client.NexusOperationHandle[ReturnType]],
     ) -> temporalio.client.NexusOperationHandle[ReturnType]:
-        ref = getattr(input.arg, "stream_ref", None) or input.arg.ref
+        ref = getattr(input.arg, "new_stream_ref", None) or input.arg.stream_ref
         before = ref.store
         try:
             return await call
@@ -257,8 +257,11 @@ async def test_a_client_call_reaches_the_selected_store(
         result = await (activity.run(call) if in_activity else call())
         if operation == "create":
             assert result.created is False
-            assert result.ref == temporalio.nexus.system.stream_service.StreamRef(
-                id="s", store="b" if routing == "selector" else "a"
+            assert (
+                result.stream_ref
+                == temporalio.nexus.system.stream_service.StreamRef(
+                    id="s", store="b" if routing == "selector" else "a"
+                )
             )
     chosen, other = (b, a) if routing == "selector" else (a, b)
     assert chosen.requests == [expected, expected]
@@ -311,8 +314,8 @@ async def test_a_stream_hook_can_change_the_request_and_response() -> None:
                     input,
                     arg=dataclasses.replace(
                         input.arg,
-                        stream_ref=dataclasses.replace(
-                            input.arg.stream_ref, id="changed"
+                        new_stream_ref=dataclasses.replace(
+                            input.arg.new_stream_ref, id="changed"
                         ),
                     ),
                 ),
@@ -333,7 +336,7 @@ async def test_a_stream_hook_can_change_the_request_and_response() -> None:
         rpc_metadata=metadata,
         rpc_timeout=timeout,
     )
-    assert stream.ref.id == "changed"
+    assert stream.stream_ref.id == "changed"
     assert stream.created is False
     assert store.requests == [proto.CreateStreamRequest(stream_id="changed")]
     assert received == [
@@ -409,7 +412,9 @@ async def test_stream_hooks_preserve_the_nexus_input_envelope() -> None:
         interceptors=[_Interceptor(Inspect), _Interceptor(Inspect)],
     )
     request = temporalio.nexus.system.stream_service.models.CreateStreamRequest(
-        stream_ref=temporalio.nexus.system.stream_service.StreamRef[int](id="envelope")
+        new_stream_ref=temporalio.nexus.system.stream_service.StreamRef[int](
+            id="envelope"
+        )
     )
     nexus: temporalio.client.NexusClient[Any] = client.create_nexus_client(
         "temporal.api.streamservice.v1.StreamService",
@@ -484,7 +489,7 @@ def test_the_client_gives_the_handle_of_a_ref_with_its_body_type() -> None:
     assert_type(typed, temporalio.nexus.system.stream_service.client.Stream[int])
     assert_type(by_type, temporalio.nexus.system.stream_service.client.Stream[str])
     assert_type(any_body, temporalio.nexus.system.stream_service.client.Stream[bytes])
-    assert typed.ref == temporalio.nexus.system.stream_service.StreamRef(
+    assert typed.stream_ref == temporalio.nexus.system.stream_service.StreamRef(
         id="s", store="a"
     )
     for stream, body_type, created in (
@@ -493,7 +498,7 @@ def test_the_client_gives_the_handle_of_a_ref_with_its_body_type() -> None:
         (any_body, bytes, None),
     ):
         assert get_args(getattr(stream, "__orig_class__")) == (body_type,)
-        assert get_args(getattr(stream.ref, "__orig_class__")) == (body_type,)
+        assert get_args(getattr(stream.stream_ref, "__orig_class__")) == (body_type,)
         assert stream.created is created
     # The overloads refuse this call statically, so the ref is typed `Any` here.
     mismatched: Any = temporalio.nexus.system.stream_service.StreamRef[int](id="s")
@@ -514,7 +519,7 @@ async def test_a_created_stream_keeps_its_selected_store() -> None:
     selected = b
     await stream.append(1)
     await stream.describe()
-    assert stream.ref.store == "a"
+    assert stream.stream_ref.store == "a"
     assert [type(request) for request in a.requests] == [
         proto.CreateStreamRequest,
         proto.AppendRecordsRequest,
@@ -641,25 +646,25 @@ async def test_a_bad_request_fails_before_the_store() -> None:
     client = _producer_of("client")
 
     def create(**fields: Any) -> tuple[str, Message]:
-        fields = {"stream_ref": ref, **fields}
+        fields = {"new_stream_ref": ref, **fields}
         return "CreateStream", sdk.CreateStreamRequest(**fields)
 
     def append(
         producer: temporalio.api.stream.v1.Producer | None = client, **fields: Any
     ) -> tuple[str, Message]:
         fields = {
-            "ref": ref,
+            "stream_ref": ref,
             "records": [temporalio.api.stream.v1.AppendRecord(body=body)] * 2,
             **fields,
         }
         return "AppendRecords", sdk.AppendRecordsRequest(producer=producer, **fields)
 
     def read(**fields: Any) -> tuple[str, Message]:
-        fields = {"ref": ref, **fields}
+        fields = {"stream_ref": ref, **fields}
         return "ReadRecords", sdk.ReadRecordsRequest(**fields)
 
     def describe(**fields: Any) -> tuple[str, Message]:
-        fields = {"ref": ref, **fields}
+        fields = {"stream_ref": ref, **fields}
         return "DescribeStream", sdk.DescribeStreamRequest(**fields)
 
     activity = {"attempt_scheduled_time": {"seconds": 1}, "attempt": 1}
@@ -675,10 +680,10 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             str,
         ]
     ] = [
-        (create(stream_ref=sdk.StreamRef()), invalid, no_id),
-        (create(stream_ref=long_id), invalid, long_id_message),
+        (create(new_stream_ref=sdk.StreamRef()), invalid, no_id),
+        (create(new_stream_ref=long_id), invalid, long_id_message),
         (create(id_conflict_policy=99), invalid, "The conflict policy 99 is unknown"),
-        (append(ref=sdk.StreamRef()), invalid, no_id),
+        (append(stream_ref=sdk.StreamRef()), invalid, no_id),
         (append(None), invalid, "The request has no Producer"),
         (
             append(temporalio.api.stream.v1.Producer()),
@@ -798,8 +803,8 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             too_large,
             "The batch has 3 Records, more than 2",
         ),
-        (read(ref=sdk.StreamRef()), invalid, no_id),
-        (read(ref=long_id), invalid, long_id_message),
+        (read(stream_ref=sdk.StreamRef()), invalid, no_id),
+        (read(stream_ref=long_id), invalid, long_id_message),
         (
             read(after_offset=b"o" * 1025),
             invalid,
@@ -819,12 +824,12 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             invalid,
             "wait exceeds the protobuf Duration range",
         ),
-        (describe(ref=sdk.StreamRef()), invalid, no_id),
-        (describe(ref=long_id), invalid, long_id_message),
+        (describe(stream_ref=sdk.StreamRef()), invalid, no_id),
+        (describe(stream_ref=long_id), invalid, long_id_message),
         # A request that breaks two rules fails with the rule that Core checks first.
-        (create(stream_ref=sdk.StreamRef(), id_conflict_policy=99), invalid, no_id),
+        (create(new_stream_ref=sdk.StreamRef(), id_conflict_policy=99), invalid, no_id),
         (
-            append(temporalio.api.stream.v1.Producer(), ref=sdk.StreamRef()),
+            append(temporalio.api.stream.v1.Producer(), stream_ref=sdk.StreamRef()),
             invalid,
             no_id,
         ),
@@ -928,7 +933,7 @@ async def test_a_bad_request_fails_before_the_store() -> None:
     longest_id = sdk.StreamRef(id="é" * 2048)
     largest_time = {"seconds": 0, "nanos": 999_999_999}
     taken = [
-        create(stream_ref=longest_id),
+        create(new_stream_ref=longest_id),
         *(append(_producer_of(kind)) for kind in _PRODUCER_KINDS),
         append(
             _producer_of(
@@ -945,11 +950,11 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             )
         ),
         read(
-            ref=longest_id,
+            stream_ref=longest_id,
             after_offset=b"o" * 1024,
             wait={"seconds": 315_576_000_000, "nanos": 999_999_999},
         ),
-        describe(ref=longest_id),
+        describe(stream_ref=longest_id),
     ]
     for _, request in taken:
         temporalio.client._stream_store._check_request(
@@ -1369,7 +1374,7 @@ def test_next_read_resumes_after_the_last_returned_record(
     offsets: list[bytes], expected: bytes
 ) -> None:
     request = temporalio.nexus.system.stream_service.ReadRecordsRequest(
-        ref=temporalio.nexus.system.stream_service.StreamRef[int](id="s"),
+        stream_ref=temporalio.nexus.system.stream_service.StreamRef[int](id="s"),
         after_offset=b"a",
     )
     page = temporalio.nexus.system.stream_service.ReadRecordsResponse(

@@ -2987,7 +2987,7 @@ class Client:
     @overload
     def get_stream(
         self,
-        ref: StreamRef[_BodyT],
+        stream_ref: StreamRef[_BodyT],
         *,
         created: bool | None = None,
         body_type: None = None,
@@ -2996,7 +2996,7 @@ class Client:
     @overload
     def get_stream(
         self,
-        ref: StreamRef[_BodyT] | StreamRef[object],
+        stream_ref: StreamRef[_BodyT] | StreamRef[object],
         *,
         created: bool | None = None,
         body_type: type[_BodyT],
@@ -3004,20 +3004,20 @@ class Client:
 
     def get_stream(
         self,
-        ref: StreamRef[Any],
+        stream_ref: StreamRef[Any],
         *,
         created: bool | None = None,
         body_type: Any = None,
     ) -> Stream[Any]:
-        """Return a handle for the Stream of ``ref``. It makes no Store call, so it
-        doesn't check that the Stream exists.
+        """Return a handle for the Stream of ``stream_ref``. It makes no Store call,
+        so it doesn't check that the Stream exists.
 
         .. warning::
            This API is experimental and unstable.
 
         Args:
-            ref: The ref of the Stream. A typed ref, such as ``StreamRef[str]``,
-                gives the type of the Record bodies.
+            stream_ref: The ref of the Stream. A typed ref, such as
+                ``StreamRef[str]``, gives the type of the Record bodies.
             created: The ``created`` value of the handle. ``None`` means unknown.
             body_type: The type of the Record bodies. ``None`` means the type of a
                 typed ref, else ``object``. With a typed ref other than
@@ -3029,7 +3029,9 @@ class Client:
         Raises:
             TypeError: ``body_type`` differs from the type of a typed ref.
         """
-        return _StreamCalls(self).get_stream(ref, created=created, body_type=body_type)
+        return _StreamCalls(self).get_stream(
+            stream_ref, created=created, body_type=body_type
+        )
 
     def list_nexus_operations(
         self,
