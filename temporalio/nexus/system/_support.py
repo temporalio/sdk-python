@@ -1,8 +1,11 @@
 import collections.abc
+import dataclasses
 import typing
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import google.protobuf.duration_pb2
+import google.protobuf.message
+import google.protobuf.timestamp_pb2
 
 import temporalio.api.common.v1.message_pb2 as common_pb2
 import temporalio.api.enums.v1.workflow_pb2 as workflow_enums_pb2
@@ -12,12 +15,224 @@ import temporalio.api.workflow.v1
 import temporalio.common
 import temporalio.converter
 import temporalio.nexus.system
+from temporalio.converter._payload_converter import _get_transfer_type_converter
+
+if typing.TYPE_CHECKING:
+    import temporalio.activity
+    import temporalio.client
+    from temporalio.nexus.system.stream_service.models import (
+        Producer,
+        ReadRecordsRequest,
+        ReadRecordsResponse,
+        StreamRecord,
+        Timestamp,
+    )
+
+_BodyT = typing.TypeVar("_BodyT")
+_ModelT = typing.TypeVar("_ModelT")
 
 
 class SignalWithStartWorkflowModelRequest(typing.Protocol):
     namespace: str
     id: str
     workflow: str | collections.abc.Callable[..., collections.abc.Awaitable[object]]
+
+
+def model_to_proto(
+    model: object,
+    payload_converter: temporalio.converter.PayloadConverter,
+    failure_converter: temporalio.converter.FailureConverter,
+) -> google.protobuf.message.Message:
+    """Convert a system Nexus model straight to its proto message.
+
+    A Nexus call would wrap the model in a payload first. A Stream call that goes to a
+    Store or to Core needs the proto itself, so this skips the payload. The converters
+    still encode the user values inside the model, such as record bodies.
+    """
+    converter = _get_transfer_type_converter(type(model))
+    if converter is None:
+        raise TypeError(f"{type(model).__name__} is not a system Nexus model")
+    with temporalio.nexus.system._user_converter_context(
+        temporalio.nexus.system._SystemNexusUserConverters(
+            payload_converter, failure_converter
+        )
+    ):
+        return converter.to_transfer_type(model)
+
+
+def model_from_proto(
+    proto: google.protobuf.message.Message,
+    model_type: type[_ModelT],
+    payload_converter: temporalio.converter.PayloadConverter,
+    failure_converter: temporalio.converter.FailureConverter,
+) -> _ModelT:
+    """Convert a proto message back to a ``model_type`` model."""
+    converter = _get_transfer_type_converter(model_type)
+    if converter is None:
+        raise TypeError(f"{model_type} is not a system Nexus model")
+    with temporalio.nexus.system._user_converter_context(
+        temporalio.nexus.system._SystemNexusUserConverters(
+            payload_converter, failure_converter
+        )
+    ):
+        return converter.from_transfer_type(proto, model_type)
+
+
+def default_producer(
+    nexus_client: "temporalio.client.NexusClient[typing.Any]",
+) -> "Producer":
+    """Return the Producer for a write from Activity code or from a client.
+
+    In an Activity, the write belongs to the current attempt of that Activity. Outside
+    one, it belongs to the client. A client has one random Producer id for its whole
+    life, and no attempt, so a Store never fences its writes.
+    """
+    import temporalio.activity
+    from temporalio.nexus.system.stream_service import models
+
+    if temporalio.activity.in_activity():
+        return activity_producer(temporalio.activity.info())
+    client: temporalio.client.Client = nexus_client._client  # type: ignore[attr-defined]
+    return models.Producer(
+        kind=models.ProducerKindClient(
+            models.ClientProducer(
+                namespace=client.namespace, id=client._stream_producer_id
+            )
+        )
+    )
+
+
+def workflow_producer() -> "Producer":
+    """Return the Producer for a write from Workflow code.
+
+    It leaves the Workflow Task id at zero and the attempt empty. Only Core knows the
+    current Workflow Task, so Core fills them in when it sends the write.
+    """
+    from temporalio.nexus.system.stream_service import models
+    from temporalio.workflow import info
+
+    return models.Producer(
+        kind=models.ProducerKindWorkflow(
+            models.WorkflowProducer(
+                namespace=info().namespace,
+                workflow_id=info().workflow_id,
+                run_id=info().run_id,
+                workflow_task_id=0,
+            )
+        )
+    )
+
+
+def activity_producer(info: "temporalio.activity.Info") -> "Producer":
+    """Return the Producer for the current attempt of an Activity.
+
+    Local, Workflow and Standalone Activities each have their own kind of Producer,
+    because each kind has different ids that stay the same across retries.
+    """
+    from temporalio.nexus.system.stream_service import models
+
+    workflow_id, run_id = info.workflow_id or "", info.workflow_run_id or ""
+    if info.is_local:
+        task = info._workflow_task
+        if task is None:
+            raise RuntimeError(
+                "Local Activity has no Workflow Task, which its Producer requires"
+            )
+        origin = info._local_activity_origin  # pyright: ignore[reportPrivateUsage]
+        if origin is None:
+            raise RuntimeError(
+                "Local Activity has no scheduling origin for its Producer"
+            )
+        workflow_task_id, activity_id = origin
+        local_attempt = models.LocalActivityAttempt(
+            task=models.WorkflowTaskAttempt(
+                started_event_id=task.started_event_id,
+                attempt=task.attempt,
+                started_time=_timestamp(task.started_time)
+                if task.started_time
+                else None,
+            ),
+            attempt=info.attempt,
+        )
+        return models.Producer(
+            kind=models.ProducerKindLocalActivity(
+                models.LocalActivityProducer(
+                    namespace=info.namespace,
+                    workflow_id=workflow_id,
+                    run_id=run_id,
+                    workflow_task_id=workflow_task_id,
+                    activity_id=activity_id,
+                    attempt=local_attempt,
+                )
+            )
+        )
+    attempt = models.ActivityAttempt(
+        attempt_scheduled_time=_timestamp(info.current_attempt_scheduled_time),
+        attempt=info.attempt,
+    )
+    if run_id:
+        # Core leaves zero when it couldn't read the scheduled event. The model has no
+        # id for that case, so pass None.
+        scheduled_event_id = info._scheduled_event_id or None  # pyright: ignore[reportPrivateUsage]
+        return models.Producer(
+            kind=models.ProducerKindWorkflowActivity(
+                models.WorkflowActivityProducer(
+                    namespace=info.namespace,
+                    workflow_id=workflow_id,
+                    run_id=run_id,
+                    activity_id=info.activity_id,
+                    scheduled_event_id=scheduled_event_id,
+                    attempt=attempt,
+                )
+            )
+        )
+    if not info.activity_run_id:
+        raise RuntimeError(
+            "Standalone Activity has no run id, which its Producer requires"
+        )
+    return models.Producer(
+        kind=models.ProducerKindStandaloneActivity(
+            models.StandaloneActivityProducer(
+                namespace=info.namespace,
+                activity_id=info.activity_id,
+                run_id=info.activity_run_id,
+                attempt=attempt,
+            )
+        )
+    )
+
+
+def _timestamp(time: datetime) -> "Timestamp":
+    from temporalio.nexus.system.stream_service import models
+
+    proto = google.protobuf.timestamp_pb2.Timestamp()
+    proto.FromDatetime(time)
+    return models.Timestamp(seconds=proto.seconds, nanos=proto.nanos)
+
+
+DEFAULT_READ_WAIT = timedelta(minutes=1)
+"""How long ``read`` and ``read_pages`` wait for new records after the first page, if
+the caller sets no wait. Without it, a reader at the end of a Stream would poll in a
+busy loop."""
+
+
+def next_read_request(
+    request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
+) -> "ReadRecordsRequest[_BodyT] | None":
+    # An empty page doesn't end a Stream, so the next read starts after the same offset.
+    return dataclasses.replace(
+        request,
+        after_offset=response.records[-1].offset
+        if response.records
+        else request.after_offset,
+        wait=DEFAULT_READ_WAIT if request.wait is None else request.wait,
+    )
+
+
+def resume_read_request(
+    request: "ReadRecordsRequest[_BodyT]", item: "StreamRecord[_BodyT]"
+) -> "ReadRecordsRequest[_BodyT]":
+    return dataclasses.replace(request, after_offset=item.offset)
 
 
 def retry_policy_from_proto(

@@ -194,3 +194,7 @@ __all__ = [
     "TEMPORAL_SYSTEM_ENDPOINT",
     "is_system_endpoint",
 ]
+
+# `temporalio.workflow` and the generated Workflow modules of a system service import each
+# other. This module imports it last, so a program can import any of them first.
+import temporalio.workflow  # noqa: E402  # pyright: ignore[reportUnusedImport]
