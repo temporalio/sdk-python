@@ -399,7 +399,6 @@ fn fixed_server_name_verifier(
 }
 
 /// The process default rustls provider if one is installed, else aws-lc-rs.
-/// Core's client selects its provider the same way.
 fn crypto_provider() -> Arc<CryptoProvider> {
     CryptoProvider::get_default()
         .cloned()
