@@ -263,7 +263,11 @@ manifest-path = "temporalio/bridge/Cargo.toml"
 module-name = "temporalio.bridge.temporal_sdk_bridge"
 python-packages = ["temporalio"]
 include = ["LICENSE"]
-exclude = ["temporalio/bridge/target/**/*", "temporalio/bridge/sdk-core/.git"]
+exclude = [
+    "temporalio/bridge/target/**/*", 
+    "temporalio/bridge/sdk-core/.git",
+    { path = "temporalio/bridge/sdk-core/**/*", format = "wheel" },
+]
 
 [tool.uv]
 # Prevent uv commands from building the package by default
