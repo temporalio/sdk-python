@@ -1,0 +1,1 @@
+Workers send worker heartbeats every 10 seconds by default instead of every minute. An explicit `worker_heartbeat_interval` passed to `Runtime` still takes precedence. This does not change Activity heartbeats.

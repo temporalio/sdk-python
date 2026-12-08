@@ -121,7 +121,7 @@ class Runtime:
         self,
         *,
         telemetry: TelemetryConfig,
-        worker_heartbeat_interval: timedelta | None = timedelta(seconds=60),
+        worker_heartbeat_interval: timedelta | None = timedelta(seconds=10),
         disable_environment_info: bool = False,
     ) -> None:
         """Create a runtime with the provided configuration.
@@ -131,8 +131,9 @@ class Runtime:
         Args:
             telemetry: Telemetry configuration when not supplying
                 ``runtime_options``.
-            worker_heartbeat_interval: Interval for worker heartbeats. ``None``
-                disables heartbeating. Interval must be between 1s and 60s.
+            worker_heartbeat_interval: Interval for worker heartbeats, defaulting
+                to 10 seconds. ``None`` disables heartbeating. A configured
+                interval must be between 1s and 60s.
             disable_environment_info: Whether to omit runtime, hosting, and
                 platform information from worker heartbeats.
 

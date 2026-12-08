@@ -132,6 +132,7 @@ class Worker:
         max_task_queue_activities_per_second: float | None = None,
         max_eager_activity_reservations_per_workflow_task: int = 3,
         use_workflow_task_lease: bool = False,
+        speculative_workflow_task_on_activity_completion: bool = False,
         max_workflow_task_lease_duration: timedelta | None = None,
         max_workflow_task_lease_events: int | None = None,
         omit_completed_speculative_activity_inputs: bool = False,
@@ -277,10 +278,18 @@ class Worker:
                 be positive. To disable eager activity execution, set
                 ``disable_eager_activity_execution`` to ``True``.
             use_workflow_task_lease: Experimental. Request Workflow Task leases.
-                Tasks without a lease use normal timeouts and Workflow Task
-                heartbeating, including on older Servers.
-            max_workflow_task_lease_duration: Experimental. Checkpoint a leased
-                Workflow Task after this duration.
+                Tasks without a lease deadline use normal timeouts and Workflow
+                Task heartbeating, including on older Servers.
+            speculative_workflow_task_on_activity_completion: Experimental.
+                Let successful Activity results resume a cached Workflow without
+                a Server Workflow Task. Requires Server and namespace support
+                for progress commits. Use an unversioned task queue with
+                compatible workers or a pinned worker deployment. Disables
+                Workflow Task leases and speculative Activities and Timers on
+                this worker, even when Activity completion falls back to the
+                normal path.
+            max_workflow_task_lease_duration: Experimental. Optionally checkpoint a
+                leased Workflow Task sooner than the Server's deadline.
             max_workflow_task_lease_events: Experimental. Checkpoint a leased
                 Workflow Task at this many speculative commands and events. If
                 both limits are set, the first one reached wins.
@@ -407,6 +416,7 @@ class Worker:
             max_task_queue_activities_per_second=max_task_queue_activities_per_second,
             max_eager_activity_reservations_per_workflow_task=max_eager_activity_reservations_per_workflow_task,
             use_workflow_task_lease=use_workflow_task_lease,
+            speculative_workflow_task_on_activity_completion=speculative_workflow_task_on_activity_completion,
             max_workflow_task_lease_duration=max_workflow_task_lease_duration,
             max_workflow_task_lease_events=max_workflow_task_lease_events,
             omit_completed_speculative_activity_inputs=omit_completed_speculative_activity_inputs,
@@ -722,6 +732,9 @@ class Worker:
                     "max_eager_activity_reservations_per_workflow_task"
                 ],  # type: ignore[reportTypedDictNotRequiredAccess]
                 use_workflow_task_lease=config.get("use_workflow_task_lease", False),
+                speculative_workflow_task_on_activity_completion=config.get(
+                    "speculative_workflow_task_on_activity_completion", False
+                ),
                 max_workflow_task_lease_duration_micros=(
                     lease_duration // timedelta(microseconds=1)
                     if (
@@ -1104,6 +1117,7 @@ class WorkerConfig(TypedDict, total=False):
     max_task_queue_activities_per_second: float | None
     max_eager_activity_reservations_per_workflow_task: int
     use_workflow_task_lease: bool
+    speculative_workflow_task_on_activity_completion: bool
     max_workflow_task_lease_duration: timedelta | None
     max_workflow_task_lease_events: int | None
     omit_completed_speculative_activity_inputs: bool

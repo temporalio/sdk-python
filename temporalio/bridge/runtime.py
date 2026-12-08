@@ -99,7 +99,7 @@ class RuntimeOptions:
     """Python representation of the Rust struct for runtime options."""
 
     telemetry: TelemetryConfig
-    worker_heartbeat_interval_millis: int | None = 60_000  # 60s
+    worker_heartbeat_interval_millis: int | None = 10_000  # 10s
     disable_environment_info: bool = False
 
 

@@ -1,4 +1,6 @@
 from .request_response_pb2 import (
+    CommitWorkflowProgressRequest,
+    CommitWorkflowProgressResponse,
     CountActivityExecutionsRequest,
     CountActivityExecutionsResponse,
     CountNexusOperationExecutionsRequest,
@@ -246,10 +248,13 @@ from .request_response_pb2 import (
     UpdateWorkflowExecutionResponse,
     ValidateWorkerDeploymentVersionComputeConfigRequest,
     ValidateWorkerDeploymentVersionComputeConfigResponse,
+    WorkflowProgressItem,
     WorkflowTaskCommandOrEvent,
 )
 
 __all__ = [
+    "CommitWorkflowProgressRequest",
+    "CommitWorkflowProgressResponse",
     "CountActivityExecutionsRequest",
     "CountActivityExecutionsResponse",
     "CountNexusOperationExecutionsRequest",
@@ -497,6 +502,7 @@ __all__ = [
     "UpdateWorkflowExecutionResponse",
     "ValidateWorkerDeploymentVersionComputeConfigRequest",
     "ValidateWorkerDeploymentVersionComputeConfigResponse",
+    "WorkflowProgressItem",
     "WorkflowTaskCommandOrEvent",
 ]
 

@@ -240,6 +240,12 @@ class WorkflowServiceStub:
     no longer valid due to activity timeout, already being completed, or never having existed.
     """
 
+    CommitWorkflowProgress: grpc.UnaryUnaryMultiCallable[
+        temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressRequest,
+        temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressResponse,
+    ]
+    """Conditionally commits a successful activity result and the local workflow progress it triggered."""
+
     RespondActivityTaskCompletedById: grpc.UnaryUnaryMultiCallable[
         temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedByIdRequest,
         temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedByIdResponse,
@@ -1517,6 +1523,12 @@ class WorkflowServiceAsyncStub:
     and a new workflow task created for the workflow. Fails with `NotFound` if the task token is
     no longer valid due to activity timeout, already being completed, or never having existed.
     """
+
+    CommitWorkflowProgress: grpc.aio.UnaryUnaryMultiCallable[
+        temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressRequest,
+        temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressResponse,
+    ]
+    """Conditionally commits a successful activity result and the local workflow progress it triggered."""
 
     RespondActivityTaskCompletedById: grpc.aio.UnaryUnaryMultiCallable[
         temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedByIdRequest,
@@ -2907,6 +2919,19 @@ class WorkflowServiceServicer(metaclass=abc.ABCMeta):
         and a new workflow task created for the workflow. Fails with `NotFound` if the task token is
         no longer valid due to activity timeout, already being completed, or never having existed.
         """
+
+    @abc.abstractmethod
+    def CommitWorkflowProgress(
+        self,
+        request: temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressRequest,
+        context: _ServicerContext,
+    ) -> typing.Union[
+        temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressResponse,
+        collections.abc.Awaitable[
+            temporalio.api.workflowservice.v1.request_response_pb2.CommitWorkflowProgressResponse
+        ],
+    ]:
+        """Conditionally commits a successful activity result and the local workflow progress it triggered."""
 
     @abc.abstractmethod
     def RespondActivityTaskCompletedById(

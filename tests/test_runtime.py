@@ -442,7 +442,7 @@ def test_runtime_options_invalid_heartbeat() -> None:
         )
 
 
-def test_runtime_environment_info_option(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_runtime_worker_options(monkeypatch: pytest.MonkeyPatch) -> None:
     captured_options = []
 
     class MockRuntime:
@@ -455,11 +455,22 @@ def test_runtime_environment_info_option(monkeypatch: pytest.MonkeyPatch) -> Non
     )
 
     Runtime(telemetry=TelemetryConfig())
-    Runtime(telemetry=TelemetryConfig(), disable_environment_info=True)
+    Runtime(
+        telemetry=TelemetryConfig(),
+        worker_heartbeat_interval=timedelta(seconds=3),
+        disable_environment_info=True,
+    )
+    Runtime(telemetry=TelemetryConfig(), worker_heartbeat_interval=None)
 
+    assert [option.worker_heartbeat_interval_millis for option in captured_options] == [
+        10_000,
+        3_000,
+        None,
+    ]
     assert [option.disable_environment_info for option in captured_options] == [
         False,
         True,
+        False,
     ]
 
 

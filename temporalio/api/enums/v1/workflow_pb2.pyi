@@ -33,6 +33,8 @@ class _WorkflowHistoryFormatEnumTypeWrapper(
     WORKFLOW_HISTORY_FORMAT_LEGACY: _WorkflowHistoryFormat.ValueType  # 1
     WORKFLOW_HISTORY_FORMAT_COMMANDS_AND_EVENTS: _WorkflowHistoryFormat.ValueType  # 2
     """Workflow Tasks complete with an ordered commands_and_events stream."""
+    WORKFLOW_HISTORY_FORMAT_EVENT_DRIVEN: _WorkflowHistoryFormat.ValueType  # 3
+    """Workflow code may advance from committed activity results without a new Workflow Task."""
 
 class WorkflowHistoryFormat(
     _WorkflowHistoryFormat, metaclass=_WorkflowHistoryFormatEnumTypeWrapper
@@ -47,6 +49,8 @@ WORKFLOW_HISTORY_FORMAT_UNSPECIFIED: WorkflowHistoryFormat.ValueType  # 0
 WORKFLOW_HISTORY_FORMAT_LEGACY: WorkflowHistoryFormat.ValueType  # 1
 WORKFLOW_HISTORY_FORMAT_COMMANDS_AND_EVENTS: WorkflowHistoryFormat.ValueType  # 2
 """Workflow Tasks complete with an ordered commands_and_events stream."""
+WORKFLOW_HISTORY_FORMAT_EVENT_DRIVEN: WorkflowHistoryFormat.ValueType  # 3
+"""Workflow code may advance from committed activity results without a new Workflow Task."""
 global___WorkflowHistoryFormat = WorkflowHistoryFormat
 
 class _WorkflowIdReusePolicy:

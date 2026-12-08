@@ -27,6 +27,24 @@ class WorkflowService:
         self._client = client
         self._service = "workflow"
 
+    async def commit_workflow_progress(
+        self,
+        req: temporalio.api.workflowservice.v1.CommitWorkflowProgressRequest,
+        retry: bool = False,
+        metadata: Mapping[str, str | bytes] = {},
+        timeout: timedelta | None = None,
+    ) -> temporalio.api.workflowservice.v1.CommitWorkflowProgressResponse:
+        """Invokes the WorkflowService.commit_workflow_progress rpc method."""
+        return await self._client._rpc_call(
+            rpc="commit_workflow_progress",
+            req=req,
+            service=self._service,
+            resp_type=temporalio.api.workflowservice.v1.CommitWorkflowProgressResponse,
+            retry=retry,
+            metadata=metadata,
+            timeout=timeout,
+        )
+
     async def count_activity_executions(
         self,
         req: temporalio.api.workflowservice.v1.CountActivityExecutionsRequest,

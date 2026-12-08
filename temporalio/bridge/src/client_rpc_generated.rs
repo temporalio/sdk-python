@@ -20,6 +20,15 @@ impl ClientRef {
         let mut connection = self.connection.clone();
         self.runtime.future_into_py(py, async move {
             let bytes = match call.rpc.as_str() {
+                "commit_workflow_progress" => {
+                    rpc_call!(
+                        connection,
+                        call,
+                        WorkflowService,
+                        workflow_service,
+                        commit_workflow_progress
+                    )
+                }
                 "count_activity_executions" => {
                     rpc_call!(
                         connection,

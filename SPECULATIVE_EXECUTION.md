@@ -8,6 +8,7 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
 
 - **Speculative commands:** An ordinary Activity or Timer marked `try_execute_locally=True` can run on the worker before the Workflow Task commits. A short sequence can avoid extra dispatches and Workflow Tasks. At a checkpoint the worker reports the commands and results in order for replay; unfinished work can hand off to the Server. This is separate from the marker-based Local Activity API. Speculative work isn't durable until the checkpoint commits.
 - **Workflow Task leases:** `Worker(..., use_workflow_task_lease=True)` requests a lease backed by worker heartbeats. The worker only uses it when the Server grants it on the current Workflow Task. A lease lets the task run past its ordinary timeout, subject to the Server cap. Without a grant, Core uses the normal timeout and Workflow Task heartbeating as needed. Set `max_workflow_task_lease_duration` or `max_workflow_task_lease_events` to checkpoint sooner.
+- **Activity-driven Speculative Workflow Tasks:** Set `speculative_workflow_task_on_activity_completion=True` on the worker. If the Server has `history.enableWorkflowProgressCommit` enabled for the namespace, Core can process successful results from ordinary Activities in a cached Workflow without creating another Server Workflow Task. This worker mode disables Workflow Task leases and treats `try_execute_locally` as ordinary Activity or Timer execution, even on fallback.
 
 ## Try it from Python
 
@@ -94,6 +95,44 @@ and both commands run speculatively, the Workflow completes in one Workflow Task
 three-second Timer exceeds the two-second task timeout. Speculation is a hint, so handoff and
 additional Workflow Tasks are valid.
 
+### Enable Activity-driven Speculative Workflow Tasks in Python
+
+Use the matching Server and install this SDK branch. In an existing project,
+[add it as a Git dependency](#use-the-sdk-in-an-existing-python-project); no SDK
+checkout is needed.
+Enable progress commits in the Server's dynamic config for your namespace:
+
+```yaml
+history.enableWorkflowProgressCommit:
+  - value: true
+    constraints: { namespace: default }
+```
+
+In your worker's async entry point, keep your existing Workflow and Activity
+registrations and enable the option. Use a dedicated test task queue with only
+workers that support `EVENT_DRIVEN` history. No Worker Deployment setup is required:
+
+```python
+from temporalio.worker import Worker
+
+worker = Worker(
+    client,
+    task_queue="activity-progress-demo",
+    workflows=[MyWorkflow],
+    activities=[my_activity],
+    speculative_workflow_task_on_activity_completion=True,
+)
+await worker.run()
+```
+
+Start a **new** Workflow on `activity-progress-demo`; existing histories do not switch
+formats. Use a Workflow that awaits ordinary Activities in series, with enough time
+left on each Activity to commit its result (try a 30-second Start-to-Close timeout for
+short Activities). In the history, successful progress commits record Activity results
+and the next commands without an intervening Workflow Task. A cache miss or an
+ineligible result still uses a regular Workflow Task. This mode does not use leases or
+`try_execute_locally`.
+
 ### Try a long-running entity
 
 With the same Server and SDK setup, run:
@@ -147,11 +186,42 @@ The Update checkpoint budget defaults to five seconds from Workflow Task receipt
 acceptance or the outcome only after commit. Unsupported commands, such as starting a long
 Server Timer, still force a checkpoint.
 
+#### Compare Activity execution on the same trace
+
+Pass `--activity-comparison` to run just `local`, `speculative`, and `leased`. Register
+`activitytrace-local`, `activitytrace-speculative`, and `activitytrace-leased` for this example:
+
+```sh
+uv run --no-sync python scripts/benchmark_workflow_history.py /path/to/history.json \
+  --activity-comparison --namespace-prefix activitytrace \
+  --sqlite /path/to/main.db --workflows 4
+```
+
+Each cohort runs the same work, including any successful Local Activities recorded as
+markers in the source. Regular Activities keep their observed run durations, per-argument
+data sizes, result data sizes, and timeouts where the execution mode supports them. Local
+Activity markers record result sizes but not inputs or separate start and finish events.
+The benchmark models each with a 120-byte input and a 60-second start-to-close timeout,
+and splits the source Workflow Task's elapsed time evenly across its Local Activity markers.
+It does not copy or decrypt payloads or reproduce the source codec's metadata.
+
+By default, all Timers stay Server-side so the comparison only changes Activity execution.
+Add `--speculate-short-timers` to opt Timers of at most 160 seconds into speculation in
+the speculative cohorts. The SDK still checks the remaining Workflow Task budget.
+Fired Timers longer than 160 seconds are divided by 3,600 and always stay Server-side;
+shorter Timers keep their original delays.
+
+The report counts Timers that fire and Activities that finish inside their scheduling
+Workflow Task. It separately reports Local Activity markers and counts speculative
+Activity completions after the original Workflow Task timeout. It cold-replays every
+generated history.
+
 ## Use the SDK in an existing Python project
 
-From your project's root, add the branch as a direct Git dependency. `uv` fetches the pinned
-Core submodule and builds the native bridge; you don't need a separate SDK checkout. Install
-Rust 1.100, the native build tools, and `protoc` as above before running this command:
+From your project's root, use an up-to-date `uv` to add the branch as a direct Git dependency.
+`uv` fetches the pinned Core submodule and builds the native bridge; you don't need a separate SDK
+checkout. Install Rust 1.100, the native build tools, and `protoc` as above before running this
+command:
 
 ```sh
 RUSTUP_TOOLCHAIN=1.100 uv add \
@@ -160,8 +230,13 @@ RUSTUP_TOOLCHAIN=1.100 uv add \
 
 Commit `pyproject.toml` and `uv.lock` so teammates install the same SDK commit. Use a commit SHA
 instead of the branch name if you want the pin to stay fixed even when regenerating the lockfile.
-Connect your app to the matching Server and set `use_workflow_task_lease=True` on its worker and
-`try_execute_locally=True` on the Activities or Timers you want to run speculatively.
+Connect your app to the matching Server and choose a worker mode:
+
+- **Activity-driven Speculative Workflow Tasks:** [Enable the namespace flag](#enable-activity-driven-speculative-workflow-tasks-in-python)
+  and set `speculative_workflow_task_on_activity_completion=True` on `Worker`. No
+  `deployment_config` or Workflow code changes are required on an unversioned queue.
+- **Speculative Activities and Timers:** Set `use_workflow_task_lease=True` on `Worker` if you want
+  a lease, and `try_execute_locally=True` on the Activities or Timers you want to run speculatively.
 
 The Server's [namespace rollout controls](https://github.com/temporalio/temporal/blob/klassenq/speculative-execution/docs/development/speculative-activities-and-timers.md#namespace-rollout-controls)
 can disable new lease grants and speculative execution independently. The worker falls back to

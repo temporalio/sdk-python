@@ -4551,6 +4551,8 @@ class HistoryEvent(google.protobuf.message.Message):
     LINKS_FIELD_NUMBER: builtins.int
     PRINCIPAL_FIELD_NUMBER: builtins.int
     EVENT_GROUP_MARKERS_FIELD_NUMBER: builtins.int
+    LAST_PROCESSED_EVENT_ID_FIELD_NUMBER: builtins.int
+    WORKFLOW_PROGRESS_METADATA_FIELD_NUMBER: builtins.int
     WORKFLOW_EXECUTION_STARTED_EVENT_ATTRIBUTES_FIELD_NUMBER: builtins.int
     WORKFLOW_EXECUTION_COMPLETED_EVENT_ATTRIBUTES_FIELD_NUMBER: builtins.int
     WORKFLOW_EXECUTION_FAILED_EVENT_ATTRIBUTES_FIELD_NUMBER: builtins.int
@@ -4638,6 +4640,8 @@ class HistoryEvent(google.protobuf.message.Message):
     type which it does not understand, it must error unless this is true. If it is true, it's
     acceptable for the event type and/or attributes to be uninterpretable.
     """
+    last_processed_event_id: builtins.int
+    """Largest event ID delivered when the activation that produced this command began."""
     @property
     def event_time(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
     @property
@@ -4671,6 +4675,12 @@ class HistoryEvent(google.protobuf.message.Message):
         temporalio.api.sdk.v1.event_group_marker_pb2.EventGroupMarker
     ]:
         """Event group markers attached to this event."""
+
+    @property
+    def workflow_progress_metadata(
+        self,
+    ) -> temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata:
+        """SDK flags first used by the activation started by this input event."""
 
     @property
     def workflow_execution_started_event_attributes(
@@ -4930,6 +4940,9 @@ class HistoryEvent(google.protobuf.message.Message):
             temporalio.api.sdk.v1.event_group_marker_pb2.EventGroupMarker
         ]
         | None = ...,
+        last_processed_event_id: builtins.int = ...,
+        workflow_progress_metadata: temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata
+        | None = ...,
         workflow_execution_started_event_attributes: global___WorkflowExecutionStartedEventAttributes
         | None = ...,
         workflow_execution_completed_event_attributes: global___WorkflowExecutionCompletedEventAttributes
@@ -5167,6 +5180,8 @@ class HistoryEvent(google.protobuf.message.Message):
             b"workflow_execution_update_completed_event_attributes",
             "workflow_execution_update_rejected_event_attributes",
             b"workflow_execution_update_rejected_event_attributes",
+            "workflow_progress_metadata",
+            b"workflow_progress_metadata",
             "workflow_properties_modified_event_attributes",
             b"workflow_properties_modified_event_attributes",
             "workflow_properties_modified_externally_event_attributes",
@@ -5228,6 +5243,8 @@ class HistoryEvent(google.protobuf.message.Message):
             b"external_workflow_execution_cancel_requested_event_attributes",
             "external_workflow_execution_signaled_event_attributes",
             b"external_workflow_execution_signaled_event_attributes",
+            "last_processed_event_id",
+            b"last_processed_event_id",
             "links",
             b"links",
             "marker_recorded_event_attributes",
@@ -5314,6 +5331,8 @@ class HistoryEvent(google.protobuf.message.Message):
             b"workflow_execution_update_completed_event_attributes",
             "workflow_execution_update_rejected_event_attributes",
             b"workflow_execution_update_rejected_event_attributes",
+            "workflow_progress_metadata",
+            b"workflow_progress_metadata",
             "workflow_properties_modified_event_attributes",
             b"workflow_properties_modified_event_attributes",
             "workflow_properties_modified_externally_event_attributes",

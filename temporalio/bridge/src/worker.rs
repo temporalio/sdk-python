@@ -66,6 +66,7 @@ pub struct WorkerConfig {
     storage_drivers: HashSet<String>,
     disable_payload_error_limit: bool,
     use_workflow_task_lease: bool,
+    speculative_workflow_task_on_activity_completion: bool,
     max_workflow_task_lease_duration_micros: Option<u64>,
     max_workflow_task_lease_events: Option<usize>,
     omit_completed_speculative_activity_inputs: bool,
@@ -735,6 +736,9 @@ fn convert_worker_config(
         .maybe_client_identity_override(conf.identity_override)
         .max_cached_workflows(conf.max_cached_workflows)
         .use_workflow_task_lease(conf.use_workflow_task_lease)
+        .speculative_workflow_task_on_activity_completion(
+            conf.speculative_workflow_task_on_activity_completion,
+        )
         .maybe_max_workflow_task_lease_duration(
             conf.max_workflow_task_lease_duration_micros
                 .map(Duration::from_micros),

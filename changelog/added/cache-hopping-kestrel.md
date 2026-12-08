@@ -1,0 +1,1 @@
+Workers can opt in to processing successful Activity results in a cached Workflow without a separate Workflow Task on compatible Servers. An unversioned worker does not need a deployment. This mode disables Workflow Task leases and speculative Activities and Timers on that worker.

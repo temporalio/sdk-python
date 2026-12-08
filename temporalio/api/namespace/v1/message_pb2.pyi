@@ -62,6 +62,8 @@ class NamespaceInfo(google.protobuf.message.Message):
         STANDALONE_ACTIVITY_START_DELAY_FIELD_NUMBER: builtins.int
         STANDALONE_ACTIVITY_BATCH_OPERATIONS_FIELD_NUMBER: builtins.int
         STANDALONE_ACTIVITY_OPERATOR_COMMANDS_FIELD_NUMBER: builtins.int
+        STANDALONE_NEXUS_OPERATION_BATCH_OPERATIONS_FIELD_NUMBER: builtins.int
+        WORKFLOW_PROGRESS_COMMIT_FIELD_NUMBER: builtins.int
         eager_workflow_start: builtins.bool
         """True if the namespace supports eager workflow start."""
         sync_update: builtins.bool
@@ -101,6 +103,10 @@ class NamespaceInfo(google.protobuf.message.Message):
         """True if the namespace supports batch operations for standalone activities."""
         standalone_activity_operator_commands: builtins.bool
         """True if the namespace supports standalone activity operator commands."""
+        standalone_nexus_operation_batch_operations: builtins.bool
+        """True if the namespace supports batch operations on standalone Nexus operations."""
+        workflow_progress_commit: builtins.bool
+        """True if the namespace supports activity-initiated workflow progress commits."""
         def __init__(
             self,
             *,
@@ -121,6 +127,8 @@ class NamespaceInfo(google.protobuf.message.Message):
             standalone_activity_start_delay: builtins.bool = ...,
             standalone_activity_batch_operations: builtins.bool = ...,
             standalone_activity_operator_commands: builtins.bool = ...,
+            standalone_nexus_operation_batch_operations: builtins.bool = ...,
+            workflow_progress_commit: builtins.bool = ...,
         ) -> None: ...
         def ClearField(
             self,
@@ -145,6 +153,8 @@ class NamespaceInfo(google.protobuf.message.Message):
                 b"standalone_activity_start_delay",
                 "standalone_nexus_operation",
                 b"standalone_nexus_operation",
+                "standalone_nexus_operation_batch_operations",
+                b"standalone_nexus_operation_batch_operations",
                 "sync_update",
                 b"sync_update",
                 "worker_commands",
@@ -155,6 +165,8 @@ class NamespaceInfo(google.protobuf.message.Message):
                 b"worker_poll_complete_on_shutdown",
                 "workflow_pause",
                 b"workflow_pause",
+                "workflow_progress_commit",
+                b"workflow_progress_commit",
                 "workflow_task_completion_pagination",
                 b"workflow_task_completion_pagination",
                 "workflow_update_callbacks",

@@ -24,6 +24,7 @@ import temporalio.service
 import temporalio.worker._worker
 from temporalio import activity, workflow
 from temporalio.api.workflowservice.v1 import (
+    DescribeNamespaceRequest,
     DescribeWorkerDeploymentRequest,
     DescribeWorkerDeploymentResponse,
     SetWorkerDeploymentCurrentVersionRequest,
@@ -48,6 +49,7 @@ from temporalio.worker import (
     FixedSizeSlotSupplier,
     NexusSlotInfo,
     PollerBehaviorAutoscaling,
+    Replayer,
     ResourceBasedSlotConfig,
     ResourceBasedSlotSupplier,
     ResourceBasedTunerConfig,
@@ -71,6 +73,95 @@ from tests.helpers import (
 )
 from tests.helpers.fork import _ForkTestResult, _TestFork
 from tests.helpers.nexus import make_nexus_endpoint_name
+
+
+class ActivityProgressSteps:
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    @activity.defn
+    async def step(self, index: int) -> int:
+        if index == 0:
+            self.started.set()
+            await self.release.wait()
+        return index + 1
+
+
+@workflow.defn
+class ActivityProgressWorkflow:
+    @workflow.run
+    async def run(self, try_execute_locally: bool) -> int:
+        index = 0
+        for _ in range(3):
+            index = await workflow.execute_activity_method(
+                ActivityProgressSteps.step,
+                index,
+                start_to_close_timeout=timedelta(seconds=30),
+                try_execute_locally=try_execute_locally,
+            )
+        return index
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_activity_driven_workflow_progress(
+    client: Client, env: WorkflowEnvironment, enabled: bool
+) -> None:
+    if env.supports_time_skipping_v1:
+        pytest.skip("Test Server doesn't support workflow progress commits")
+    namespace = await client.workflow_service.describe_namespace(
+        DescribeNamespaceRequest(namespace=client.namespace)
+    )
+    if not namespace.namespace_info.capabilities.workflow_progress_commit:
+        pytest.skip(
+            "Requires a Server namespace with workflow progress commits enabled"
+        )
+
+    steps = ActivityProgressSteps()
+    async with new_worker(
+        client,
+        ActivityProgressWorkflow,
+        activities=[steps.step],
+        speculative_workflow_task_on_activity_completion=enabled,
+        use_workflow_task_lease=enabled,
+    ) as worker:
+        async with asyncio.timeout(25):
+            handle = await client.start_workflow(
+                ActivityProgressWorkflow.run,
+                enabled,
+                id=str(uuid.uuid4()),
+                task_queue=worker.task_queue,
+            )
+            await steps.started.wait()
+
+            async def initial_task_committed() -> None:
+                assert any(
+                    event.event_type
+                    == temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+                    for event in (await handle.fetch_history()).events
+                )
+
+            await assert_eventually(initial_task_committed)
+            steps.release.set()
+            assert await handle.result() == 3
+            history = await handle.fetch_history()
+
+    event_types = [event.event_type for event in history.events]
+    assert event_types.index(
+        temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+    ) < event_types.index(
+        temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
+    )
+    assert (
+        event_types.count(
+            temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+        )
+        == 3
+    )
+    assert event_types.count(
+        temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_STARTED
+    ) == (1 if enabled else 4)
+    await Replayer(workflows=[ActivityProgressWorkflow]).replay_workflow(history)
 
 
 def test_load_default_worker_binary_id():

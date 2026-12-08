@@ -108,6 +108,11 @@ class WorkflowServiceStub(object):
             request_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedRequest.SerializeToString,
             response_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedResponse.FromString,
         )
+        self.CommitWorkflowProgress = channel.unary_unary(
+            "/temporal.api.workflowservice.v1.WorkflowService/CommitWorkflowProgress",
+            request_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.CommitWorkflowProgressRequest.SerializeToString,
+            response_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.CommitWorkflowProgressResponse.FromString,
+        )
         self.RespondActivityTaskCompletedById = channel.unary_unary(
             "/temporal.api.workflowservice.v1.WorkflowService/RespondActivityTaskCompletedById",
             request_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedByIdRequest.SerializeToString,
@@ -856,6 +861,12 @@ class WorkflowServiceServicer(object):
         and a new workflow task created for the workflow. Fails with `NotFound` if the task token is
         no longer valid due to activity timeout, already being completed, or never having existed.
         """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def CommitWorkflowProgress(self, request, context):
+        """Conditionally commits a successful activity result and the local workflow progress it triggered."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
         raise NotImplementedError("Method not implemented!")
@@ -2006,6 +2017,11 @@ def add_WorkflowServiceServicer_to_server(servicer, server):
             request_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedRequest.FromString,
             response_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedResponse.SerializeToString,
         ),
+        "CommitWorkflowProgress": grpc.unary_unary_rpc_method_handler(
+            servicer.CommitWorkflowProgress,
+            request_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.CommitWorkflowProgressRequest.FromString,
+            response_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.CommitWorkflowProgressResponse.SerializeToString,
+        ),
         "RespondActivityTaskCompletedById": grpc.unary_unary_rpc_method_handler(
             servicer.RespondActivityTaskCompletedById,
             request_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedByIdRequest.FromString,
@@ -3017,6 +3033,35 @@ class WorkflowService(object):
             "/temporal.api.workflowservice.v1.WorkflowService/RespondActivityTaskCompleted",
             temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedRequest.SerializeToString,
             temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def CommitWorkflowProgress(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/temporal.api.workflowservice.v1.WorkflowService/CommitWorkflowProgress",
+            temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.CommitWorkflowProgressRequest.SerializeToString,
+            temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.CommitWorkflowProgressResponse.FromString,
             options,
             channel_credentials,
             insecure,

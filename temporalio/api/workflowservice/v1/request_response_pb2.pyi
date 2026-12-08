@@ -5,12 +5,15 @@ isort:skip_file
 
 import builtins
 import collections.abc
+import typing
+
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
 import google.protobuf.field_mask_pb2
 import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
+
 import temporalio.api.activity.v1.message_pb2
 import temporalio.api.batch.v1.message_pb2
 import temporalio.api.command.v1.message_pb2
@@ -49,7 +52,6 @@ import temporalio.api.update.v1.message_pb2
 import temporalio.api.version.v1.message_pb2
 import temporalio.api.worker.v1.message_pb2
 import temporalio.api.workflow.v1.message_pb2
-import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -1464,6 +1466,7 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     SPECULATIVE_EXECUTION_DISABLED_FIELD_NUMBER: builtins.int
     SUPPORTS_DEFERRED_CANCELLATIONS_FIELD_NUMBER: builtins.int
     SUPPORTS_DEFERRED_UPDATES_FIELD_NUMBER: builtins.int
+    WORKFLOW_TASK_LEASE_DEADLINE_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """A unique identifier for this task"""
     previous_started_event_id: builtins.int
@@ -1613,6 +1616,12 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             according to the weights.
         """
 
+    @property
+    def workflow_task_lease_deadline(self) -> google.protobuf.timestamp_pb2.Timestamp:
+        """Experimental. The Server's hard deadline for this leased attempt, in wall-clock time.
+        Worker heartbeats do not extend this deadline. Workers should checkpoint before it.
+        """
+
     def __init__(
         self,
         *,
@@ -1653,6 +1662,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
         speculative_execution_disabled: builtins.bool = ...,
         supports_deferred_cancellations: builtins.bool = ...,
         supports_deferred_updates: builtins.bool = ...,
+        workflow_task_lease_deadline: google.protobuf.timestamp_pb2.Timestamp
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1673,6 +1684,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             b"workflow_execution",
             "workflow_execution_task_queue",
             b"workflow_execution_task_queue",
+            "workflow_task_lease_deadline",
+            b"workflow_task_lease_deadline",
             "workflow_type",
             b"workflow_type",
         ],
@@ -1724,6 +1737,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             b"workflow_execution_task_queue",
             "workflow_history_format",
             b"workflow_history_format",
+            "workflow_task_lease_deadline",
+            b"workflow_task_lease_deadline",
             "workflow_task_lease_enabled",
             b"workflow_task_lease_enabled",
             "workflow_type",
@@ -1862,8 +1877,8 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
         temporalio.api.enums.v1.workflow_pb2.WorkflowHistoryFormat.ValueType
     )
     """The worker's choice of history format for this execution. On its first
-    successful Workflow Task completion, COMMANDS_AND_EVENTS selects the
-    ordered stream and LEGACY selects commands. Unspecified means LEGACY for
+    successful Workflow Task completion, COMMANDS_AND_EVENTS and EVENT_DRIVEN
+    select the ordered stream, while LEGACY selects commands. Unspecified means LEGACY for
     older SDKs. Later completions must use the selected format; upgrading a
     worker does not change an existing execution's history ordering.
     """
@@ -2163,6 +2178,264 @@ class RespondWorkflowTaskCompletedResponse(google.protobuf.message.Message):
     ) -> None: ...
 
 global___RespondWorkflowTaskCompletedResponse = RespondWorkflowTaskCompletedResponse
+
+@typing.final
+class CommitWorkflowProgressRequest(google.protobuf.message.Message):
+    """Conditionally records an activity result and the workflow progress it triggered.
+    The activity task token authorizes the first result. No Workflow Task is created
+    for the local activation represented by this request.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    NAMESPACE_FIELD_NUMBER: builtins.int
+    ACTIVITY_TASK_TOKEN_FIELD_NUMBER: builtins.int
+    COMPLETED_RESULT_FIELD_NUMBER: builtins.int
+    IDENTITY_FIELD_NUMBER: builtins.int
+    RESOURCE_ID_FIELD_NUMBER: builtins.int
+    EXPECTED_NEXT_EVENT_ID_FIELD_NUMBER: builtins.int
+    TIME_ANCHOR_EVENT_ID_FIELD_NUMBER: builtins.int
+    ACTIVITY_COMPLETED_OFFSET_FIELD_NUMBER: builtins.int
+    ITEMS_FIELD_NUMBER: builtins.int
+    PENDING_ACTIVITIES_FIELD_NUMBER: builtins.int
+    ELAPSED_SINCE_ANCHOR_AT_SEND_FIELD_NUMBER: builtins.int
+    SDK_METADATA_FIELD_NUMBER: builtins.int
+    DEPLOYMENT_OPTIONS_FIELD_NUMBER: builtins.int
+    WORKER_VERSION_STAMP_FIELD_NUMBER: builtins.int
+    namespace: builtins.str
+    """Namespace of the workflow execution."""
+    activity_task_token: builtins.bytes
+    """Server-issued token for the initiating activity attempt."""
+    identity: builtins.str
+    """Identity of the reporting worker."""
+    resource_id: builtins.str
+    """Resource routing identifier."""
+    expected_next_event_id: builtins.int
+    """Next history event ID observed before executing the local activation."""
+    time_anchor_event_id: builtins.int
+    """WorkflowTaskStarted event used as the time anchor."""
+    @property
+    def completed_result(self) -> temporalio.api.common.v1.message_pb2.Payloads: ...
+    @property
+    def activity_completed_offset(self) -> google.protobuf.duration_pb2.Duration:
+        """Elapsed time from anchor delivery when the initiating activity completed."""
+
+    @property
+    def items(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___WorkflowProgressItem
+    ]:
+        """Commands and later local results in causal order."""
+
+    @property
+    def pending_activities(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___PendingActivityHandoff
+    ]:
+        """Still-running activities scheduled by commands in items."""
+
+    @property
+    def elapsed_since_anchor_at_send(self) -> google.protobuf.duration_pb2.Duration:
+        """Elapsed time from anchor delivery when the request was sent."""
+
+    @property
+    def sdk_metadata(
+        self,
+    ) -> temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata:
+        """SDK flags and identity first used while processing the initiating result."""
+
+    @property
+    def deployment_options(
+        self,
+    ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
+        """Deployment used by the reporting worker."""
+
+    @property
+    def worker_version_stamp(
+        self,
+    ) -> temporalio.api.common.v1.message_pb2.WorkerVersionStamp:
+        """Legacy worker version stamp used by the reporting worker."""
+
+    def __init__(
+        self,
+        *,
+        namespace: builtins.str = ...,
+        activity_task_token: builtins.bytes = ...,
+        completed_result: temporalio.api.common.v1.message_pb2.Payloads | None = ...,
+        identity: builtins.str = ...,
+        resource_id: builtins.str = ...,
+        expected_next_event_id: builtins.int = ...,
+        time_anchor_event_id: builtins.int = ...,
+        activity_completed_offset: google.protobuf.duration_pb2.Duration | None = ...,
+        items: collections.abc.Iterable[global___WorkflowProgressItem] | None = ...,
+        pending_activities: collections.abc.Iterable[global___PendingActivityHandoff]
+        | None = ...,
+        elapsed_since_anchor_at_send: google.protobuf.duration_pb2.Duration
+        | None = ...,
+        sdk_metadata: temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata
+        | None = ...,
+        deployment_options: temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions
+        | None = ...,
+        worker_version_stamp: temporalio.api.common.v1.message_pb2.WorkerVersionStamp
+        | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "activity_completed_offset",
+            b"activity_completed_offset",
+            "activity_outcome",
+            b"activity_outcome",
+            "completed_result",
+            b"completed_result",
+            "deployment_options",
+            b"deployment_options",
+            "elapsed_since_anchor_at_send",
+            b"elapsed_since_anchor_at_send",
+            "sdk_metadata",
+            b"sdk_metadata",
+            "worker_version_stamp",
+            b"worker_version_stamp",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "activity_completed_offset",
+            b"activity_completed_offset",
+            "activity_outcome",
+            b"activity_outcome",
+            "activity_task_token",
+            b"activity_task_token",
+            "completed_result",
+            b"completed_result",
+            "deployment_options",
+            b"deployment_options",
+            "elapsed_since_anchor_at_send",
+            b"elapsed_since_anchor_at_send",
+            "expected_next_event_id",
+            b"expected_next_event_id",
+            "identity",
+            b"identity",
+            "items",
+            b"items",
+            "namespace",
+            b"namespace",
+            "pending_activities",
+            b"pending_activities",
+            "resource_id",
+            b"resource_id",
+            "sdk_metadata",
+            b"sdk_metadata",
+            "time_anchor_event_id",
+            b"time_anchor_event_id",
+            "worker_version_stamp",
+            b"worker_version_stamp",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["activity_outcome", b"activity_outcome"]
+    ) -> typing.Literal["completed_result"] | None: ...
+
+global___CommitWorkflowProgressRequest = CommitWorkflowProgressRequest
+
+@typing.final
+class WorkflowProgressItem(google.protobuf.message.Message):
+    """One command or locally produced result in a progress commit."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    COMMAND_FIELD_NUMBER: builtins.int
+    EVENT_FIELD_NUMBER: builtins.int
+    ELAPSED_SINCE_ANCHOR_FIELD_NUMBER: builtins.int
+    SDK_METADATA_FIELD_NUMBER: builtins.int
+    @property
+    def command(self) -> temporalio.api.command.v1.message_pb2.Command: ...
+    @property
+    def event(self) -> temporalio.api.history.v1.message_pb2.HistoryEvent: ...
+    @property
+    def elapsed_since_anchor(self) -> google.protobuf.duration_pb2.Duration:
+        """Elapsed time from anchor delivery when this item occurred."""
+
+    @property
+    def sdk_metadata(
+        self,
+    ) -> temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata:
+        """SDK flags first used by the activation started by this terminal result."""
+
+    def __init__(
+        self,
+        *,
+        command: temporalio.api.command.v1.message_pb2.Command | None = ...,
+        event: temporalio.api.history.v1.message_pb2.HistoryEvent | None = ...,
+        elapsed_since_anchor: google.protobuf.duration_pb2.Duration | None = ...,
+        sdk_metadata: temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata
+        | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "command",
+            b"command",
+            "elapsed_since_anchor",
+            b"elapsed_since_anchor",
+            "event",
+            b"event",
+            "sdk_metadata",
+            b"sdk_metadata",
+            "value",
+            b"value",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "command",
+            b"command",
+            "elapsed_since_anchor",
+            b"elapsed_since_anchor",
+            "event",
+            b"event",
+            "sdk_metadata",
+            b"sdk_metadata",
+            "value",
+            b"value",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["value", b"value"]
+    ) -> typing.Literal["command", "event"] | None: ...
+
+global___WorkflowProgressItem = WorkflowProgressItem
+
+@typing.final
+class CommitWorkflowProgressResponse(google.protobuf.message.Message):
+    """Returns server-issued tokens for activities adopted by the progress commit."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ACTIVITY_TASKS_FIELD_NUMBER: builtins.int
+    @property
+    def activity_tasks(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___PollActivityTaskQueueResponse
+    ]:
+        """Activities still running locally after the batch was committed."""
+
+    def __init__(
+        self,
+        *,
+        activity_tasks: collections.abc.Iterable[global___PollActivityTaskQueueResponse]
+        | None = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["activity_tasks", b"activity_tasks"]
+    ) -> None: ...
+
+global___CommitWorkflowProgressResponse = CommitWorkflowProgressResponse
 
 @typing.final
 class RespondWorkflowTaskFailedRequest(google.protobuf.message.Message):
@@ -5832,6 +6105,7 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
         SERVER_SCALED_DEPLOYMENTS_FIELD_NUMBER: builtins.int
         SERVER_SCALED_PROVIDER_CLOUD_RUN_FIELD_NUMBER: builtins.int
         WORKFLOW_COMMANDS_AND_EVENTS_FIELD_NUMBER: builtins.int
+        WORKFLOW_PROGRESS_COMMIT_FIELD_NUMBER: builtins.int
         signal_and_query_header: builtins.bool
         """True if signal and query headers are supported."""
         internal_error_differentiation: builtins.bool
@@ -5882,6 +6156,10 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
         """The server supports worker-selected workflow history format and
         ordered commands_and_events completions with worker-reported timing.
         """
+        workflow_progress_commit: builtins.bool
+        """The server supports activity-initiated conditional workflow progress commits.
+        DescribeNamespace reports whether they are enabled for a namespace.
+        """
         def __init__(
             self,
             *,
@@ -5899,6 +6177,7 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
             server_scaled_deployments: builtins.bool = ...,
             server_scaled_provider_cloud_run: builtins.bool = ...,
             workflow_commands_and_events: builtins.bool = ...,
+            workflow_progress_commit: builtins.bool = ...,
         ) -> None: ...
         def ClearField(
             self,
@@ -5931,6 +6210,8 @@ class GetSystemInfoResponse(google.protobuf.message.Message):
                 b"upsert_memo",
                 "workflow_commands_and_events",
                 b"workflow_commands_and_events",
+                "workflow_progress_commit",
+                b"workflow_progress_commit",
             ],
         ) -> None: ...
 
@@ -12001,7 +12282,11 @@ class RecordWorkerHeartbeatRequest(google.protobuf.message.Message):
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.worker.v1.message_pb2.WorkerHeartbeat
-    ]: ...
+    ]:
+        """Reports the workers in this group. A heartbeat renews the worker's lease for all
+        Workflow Task attempts bound to its worker instance key.
+        """
+
     def __init__(
         self,
         *,
@@ -14694,6 +14979,7 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
     CANCEL_ACTIVITY_SCHEDULED_COMMAND_POSITION_FIELD_NUMBER: builtins.int
     DEFERRED_CANCELLATION_FIELD_NUMBER: builtins.int
     DEFERRED_UPDATE_FIELD_NUMBER: builtins.int
+    SDK_METADATA_FIELD_NUMBER: builtins.int
     cancel_activity_scheduled_command_position: builtins.int
     """For a RequestCancelActivityTask command targeting an Activity started speculatively
     in this stream, use the one-based position of its preceding ScheduleActivityTask
@@ -14725,6 +15011,14 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
         valid offset and is represented by a present zero Duration.
         """
 
+    @property
+    def sdk_metadata(
+        self,
+    ) -> temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata:
+        """SDK flags first used by an activation started by this terminal result.
+        Used only by EVENT_DRIVEN history.
+        """
+
     def __init__(
         self,
         *,
@@ -14734,6 +15028,8 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
         cancel_activity_scheduled_command_position: builtins.int = ...,
         deferred_cancellation: builtins.bool = ...,
         deferred_update: builtins.bool = ...,
+        sdk_metadata: temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -14744,6 +15040,8 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
             b"elapsed_since_task_delivery",
             "event",
             b"event",
+            "sdk_metadata",
+            b"sdk_metadata",
             "value",
             b"value",
         ],
@@ -14763,6 +15061,8 @@ class WorkflowTaskCommandOrEvent(google.protobuf.message.Message):
             b"elapsed_since_task_delivery",
             "event",
             b"event",
+            "sdk_metadata",
+            b"sdk_metadata",
             "value",
             b"value",
         ],
