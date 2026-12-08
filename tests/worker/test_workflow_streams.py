@@ -283,7 +283,7 @@ class _ScriptWorkflow:
                     id=call.stream, store=call.store, body_type=int
                 )
                 streams[call.stream] = stream
-                call.outcome = (stream.ref.store, stream.created)
+                call.outcome = (stream.stream_ref.store, stream.created)
                 return
             stream = streams.get(call.stream) or temporalio.streams.workflow.get_stream(
                 ModelRef[int](id=call.stream, store=call.store)
@@ -375,7 +375,7 @@ def _resolve_call(
     else:
         answer: Message = (
             CreateStreamResponse(
-                ref=StreamRef(id=call.stream, store="b"), created=created
+                stream_ref=StreamRef(id=call.stream, store="b"), created=created
             )
             if call.operation == "create"
             else DescribeStreamResponse(last_offset=b"last%d" % seq)
@@ -404,7 +404,9 @@ async def test_create_reports_an_existing_stream_as_not_created(
 ) -> None:
     async def existing(_self: Any, request: Any, _output_type: Any = None) -> Any:
         answer = asyncio.get_running_loop().create_future()
-        answer.set_result(CreateStreamResult(ref=request.stream_ref, created=False))
+        answer.set_result(
+            CreateStreamResult(stream_ref=request.new_stream_ref, created=False)
+        )
         return answer
 
     if intercepted:
@@ -507,13 +509,13 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
                     "first-run" if call.operation == "create" else None
                 )
                 if call.operation == "create":
-                    assert CreateStreamRequest.FromString(raw).stream_ref == StreamRef(
-                        id=call.stream
-                    )
+                    assert CreateStreamRequest.FromString(
+                        raw
+                    ).new_stream_ref == StreamRef(id=call.stream)
                 else:
-                    assert DescribeStreamRequest.FromString(raw).ref == StreamRef(
-                        id=call.stream, store="a"
-                    )
+                    assert DescribeStreamRequest.FromString(
+                        raw
+                    ).stream_ref == StreamRef(id=call.stream, store="a")
                 if call.cancel:
                     cancelled.append(seq)
             jobs.append(_resolve_call(call, seq))
@@ -548,7 +550,7 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
     assert _Script.local_activities == [_STORE_CALL] * 4
     for operation, request in _Script.intercepted:
         if operation == "create":
-            assert request.stream_ref.store is None
+            assert request.new_stream_ref.store is None
     assert (
         await _activate(
             instance, WorkflowActivationJob(remove_from_cache=RemoveFromCache())

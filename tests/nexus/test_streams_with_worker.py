@@ -67,7 +67,7 @@ async def _answers(
                     id=stream_id, store=store, id_conflict_policy=policy, body_type=int
                 )
                 streams[stream_id] = stream
-                answers.append([stream.ref.store, stream.created])
+                answers.append([stream.stream_ref.store, stream.created])
             elif operation == "append":
                 appended = await stream.append(*args[0])
                 answers.append(
@@ -257,7 +257,8 @@ async def test_workflow_task_retries_write_as_one_producer(client: Client) -> No
     # Fail the second task after it writes, so its retry writes to the same Stream.
     store.faults["create_stream"].append(raises(ConnectionError("down")))
     ran = await run(
-        client, RunOptions(_WorkflowTaskProducerWorkflow, [stream.ref.id], replay=True)
+        client,
+        RunOptions(_WorkflowTaskProducerWorkflow, [stream.stream_ref.id], replay=True),
     )
     assert ran.result is None
     [first, second] = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED)
@@ -351,7 +352,7 @@ class _SwapWorkflow:
         await workflow.execute_activity(
             _append_to, shared, start_to_close_timeout=timedelta(seconds=10)
         )
-        return created.ref.store
+        return created.stream_ref.store
 
 
 def _calls(store: FaultStore) -> list[tuple[str, str]]:
