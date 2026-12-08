@@ -332,6 +332,7 @@ async def _call_method(
     operation: str,
     request: google.protobuf.message.Message,
     request_id: str | None,
+    context: temporalio.streams.StreamStoreCallContext,
 ) -> google.protobuf.message.Message:
     """Call one Store method, and turn what goes wrong into a ``StreamError``.
 
@@ -343,9 +344,9 @@ async def _call_method(
     call = getattr(store, method)
     try:
         if request_id is None:
-            response = await call(request)
+            response = await call(request, context=context)
         else:
-            response = await call(request, request_id=request_id)
+            response = await call(request, request_id=request_id, context=context)
     except StreamError:
         raise
     except Exception as err:
@@ -370,6 +371,7 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
     operation: str,
     request: google.protobuf.message.Message,
     request_id: str | None,
+    context: temporalio.streams.StreamStoreCallContext,
     timeout: timedelta | None = None,
 ) -> google.protobuf.message.Message:
     """Run one Stream call of client or Activity code against ``store``.
@@ -399,7 +401,9 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
         async with asyncio.timeout(timeout.total_seconds() if timeout else None):
-            response = await _call_method(store, operation, store_request, request_id)
+            response = await _call_method(
+                store, operation, store_request, request_id, context
+            )
     except TimeoutError as err:
         raise StreamError(
             f"The Stream Store '{store.name()}' didn't answer the {operation} call "
@@ -444,6 +448,7 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         input.operation,
         request,
         request_id,
+        temporalio.streams.StreamStoreCallContext(rpc_metadata=input.rpc_metadata),
         input.rpc_timeout,
     )
     result_type = (

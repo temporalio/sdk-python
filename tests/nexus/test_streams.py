@@ -202,7 +202,9 @@ async def test_a_client_call_reaches_the_selected_store(
     )
     for store in stores:
         await store.memory.create_stream(
-            proto.CreateStreamRequest(stream_id="s"), request_id="setup"
+            proto.CreateStreamRequest(stream_id="s"),
+            request_id="setup",
+            context=temporalio.streams.StreamStoreCallContext(),
         )
         store.faults["read_records"].extend([answers(proto.ReadRecordsResponse())] * 2)
     stream = client.get_stream(
@@ -346,6 +348,34 @@ async def test_a_stream_hook_can_change_the_request_and_response() -> None:
             metadata,
             timeout,
         )
+    ]
+    assert store.contexts == [
+        temporalio.streams.StreamStoreCallContext(rpc_metadata=metadata)
+    ]
+
+
+async def test_a_store_gets_the_rpc_metadata_of_each_call() -> None:
+    store = FaultStore()
+    service_client = Mock(spec=temporalio.service.ServiceClient)
+    service_client.config = Mock(rpc_metadata={"authorization": "for the server"})
+    client = temporalio.client.Client(
+        service_client, stream_config=temporalio.streams.StreamConfig([store])
+    )
+    # The client's own metadata holds headers for the server, so no Store gets it.
+    assert client.rpc_metadata == {"authorization": "for the server"}
+    stream = await client.create_stream(
+        id="s", body_type=int, rpc_metadata={"call": "create"}
+    )
+    await stream.append(1, rpc_metadata={"call": "append"})
+    await stream.read_page(rpc_metadata={"call": b"read"})
+    await stream.describe(rpc_metadata={"call": "describe"})
+    await stream.append(2)
+    assert [context.rpc_metadata for context in store.contexts] == [
+        {"call": "create"},
+        {"call": "append"},
+        {"call": b"read"},
+        {"call": "describe"},
+        {},
     ]
 
 
@@ -924,7 +954,13 @@ async def test_a_bad_request_fails_before_the_store() -> None:
             with failure_note(f"{message}, with a codec: {codec is not None}"):
                 with pytest.raises(temporalio.streams.StreamError) as raised:
                     await temporalio.client._stream_store._call_store(
-                        store, limits, codec, operation, request, None
+                        store,
+                        limits,
+                        codec,
+                        operation,
+                        request,
+                        None,
+                        temporalio.streams.StreamStoreCallContext(),
                     )
                 assert (raised.value.reason, raised.value.message) == (reason, message)
     assert not store.calls
@@ -1299,10 +1335,13 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
             self.reads: list[proto.ReadRecordsRequest] = []
 
         async def read_records(
-            self, request: proto.ReadRecordsRequest
+            self,
+            request: proto.ReadRecordsRequest,
+            *,
+            context: temporalio.streams.StreamStoreCallContext,
         ) -> proto.ReadRecordsResponse:
             self.reads.append(request)
-            return await super().read_records(request)
+            return await super().read_records(request, context=context)
 
     def waits(store: ReadLog) -> list[timedelta | None]:
         return [

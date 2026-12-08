@@ -144,6 +144,8 @@ class FaultStore(temporalio.streams.StreamStore):
         self.calls: list[tuple[Any, str | None]] = []
         """Each request, with its request id, which is ``None`` for a read and a
         describe."""
+        self.contexts: list[temporalio.streams.StreamStoreCallContext] = []
+        """The context of each call in :py:attr:`calls`."""
         self.faults: dict[str, collections.deque[Fault]] = collections.defaultdict(
             collections.deque
         )
@@ -161,36 +163,51 @@ class FaultStore(temporalio.streams.StreamStore):
         request: temporalio.api.streamservice.v1.CreateStreamRequest,
         *,
         request_id: str,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.CreateStreamResponse:
-        return await self._call("create_stream", request, request_id)
+        return await self._call("create_stream", request, context, request_id)
 
     async def append_records(
         self,
         request: temporalio.api.streamservice.v1.AppendRecordsRequest,
         *,
         request_id: str,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
-        return await self._call("append_records", request, request_id)
+        return await self._call("append_records", request, context, request_id)
 
     async def read_records(
-        self, request: temporalio.api.streamservice.v1.ReadRecordsRequest
+        self,
+        request: temporalio.api.streamservice.v1.ReadRecordsRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
-        return await self._call("read_records", request)
+        return await self._call("read_records", request, context)
 
     async def describe_stream(
-        self, request: temporalio.api.streamservice.v1.DescribeStreamRequest
+        self,
+        request: temporalio.api.streamservice.v1.DescribeStreamRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
-        return await self._call("describe_stream", request)
+        return await self._call("describe_stream", request, context)
 
     async def _call(
-        self, method: str, request: Message, request_id: str | None = None
+        self,
+        method: str,
+        request: Message,
+        context: temporalio.streams.StreamStoreCallContext,
+        request_id: str | None = None,
     ) -> Any:
         self.calls.append((request, request_id))
+        self.contexts.append(context)
 
         async def call() -> Any:
             if request_id is None:
-                return await getattr(self.memory, method)(request)
-            return await getattr(self.memory, method)(request, request_id=request_id)
+                return await getattr(self.memory, method)(request, context=context)
+            return await getattr(self.memory, method)(
+                request, request_id=request_id, context=context
+            )
 
         if self.faults[method]:
             return await self.faults[method].popleft()(call)
