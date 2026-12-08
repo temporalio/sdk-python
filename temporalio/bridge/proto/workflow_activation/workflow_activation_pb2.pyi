@@ -49,7 +49,7 @@ class WorkflowActivation(google.protobuf.message.Message):
     3. random-seed-updates
     4. signals/updates
     5. all others
-    6. local activity resolutions
+    6. Stream results and local activity resolutions
     7. queries
     8. evictions
 
@@ -65,6 +65,10 @@ class WorkflowActivation(google.protobuf.message.Message):
      in that same activation (prime example: cancelling not-wait-for-cancel activities). So, we do
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
+    * Stream results share the local activity slot, for the same reason. Within the slot, results of
+     both kinds are in the order Core receives them. Each result's marker records the index of its
+     activation (counted from 0 within its workflow task) and its position in the slot, and replay
+     delivers the result in the activation with that index, at that position.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -250,6 +254,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
     DO_UPDATE_FIELD_NUMBER: builtins.int
     RESOLVE_NEXUS_OPERATION_START_FIELD_NUMBER: builtins.int
     RESOLVE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
+    RESOLVE_STREAM_APPEND_FIELD_NUMBER: builtins.int
     REMOVE_FROM_CACHE_FIELD_NUMBER: builtins.int
     @property
     def initialize_workflow(self) -> global___InitializeWorkflow:
@@ -325,6 +330,10 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         """A nexus operation resolved."""
 
     @property
+    def resolve_stream_append(self) -> global___ResolveStreamAppend:
+        """A Stream append resolved."""
+
+    @property
     def remove_from_cache(self) -> global___RemoveFromCache:
         """Remove the workflow identified by the [WorkflowActivation] containing this job from the
         cache after performing the activation. It is guaranteed that this will be the only job
@@ -353,6 +362,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         do_update: global___DoUpdate | None = ...,
         resolve_nexus_operation_start: global___ResolveNexusOperationStart | None = ...,
         resolve_nexus_operation: global___ResolveNexusOperation | None = ...,
+        resolve_stream_append: global___ResolveStreamAppend | None = ...,
         remove_from_cache: global___RemoveFromCache | None = ...,
     ) -> None: ...
     def HasField(
@@ -386,6 +396,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_request_cancel_external_workflow",
             "resolve_signal_external_workflow",
             b"resolve_signal_external_workflow",
+            "resolve_stream_append",
+            b"resolve_stream_append",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -425,6 +437,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_request_cancel_external_workflow",
             "resolve_signal_external_workflow",
             b"resolve_signal_external_workflow",
+            "resolve_stream_append",
+            b"resolve_stream_append",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -452,6 +466,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             "do_update",
             "resolve_nexus_operation_start",
             "resolve_nexus_operation",
+            "resolve_stream_append",
             "remove_from_cache",
         ]
         | None
@@ -1645,3 +1660,80 @@ class RemoveFromCache(google.protobuf.message.Message):
     ) -> None: ...
 
 global___RemoveFromCache = RemoveFromCache
+
+@typing.final
+class ResolveStreamAppend(google.protobuf.message.Message):
+    """The result of an `AppendToStream` command."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    APPENDED_FIELD_NUMBER: builtins.int
+    FAILED_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `AppendToStream` command."""
+    @property
+    def appended(self) -> global___StreamAppended: ...
+    @property
+    def failed(self) -> temporalio.api.failure.v1.message_pb2.Failure:
+        """The append failed. The failure has an `ApplicationFailureInfo` with type
+        `stream_<reason>` (such as `stream_fenced`) and `non_retryable` set. Its details are one
+        `binary/protobuf` payload holding a `temporalio.api.stream.v1.StreamErrorDetails`.
+        """
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        appended: global___StreamAppended | None = ...,
+        failed: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "appended", b"appended", "failed", b"failed", "status", b"status"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "appended",
+            b"appended",
+            "failed",
+            b"failed",
+            "seq",
+            b"seq",
+            "status",
+            b"status",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["status", b"status"]
+    ) -> typing.Literal["appended", "failed"] | None: ...
+
+global___ResolveStreamAppend = ResolveStreamAppend
+
+@typing.final
+class StreamAppended(google.protobuf.message.Message):
+    """Offsets of the first and last Records written by the append."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    FIRST_OFFSET_FIELD_NUMBER: builtins.int
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    first_offset: builtins.bytes
+    last_offset: builtins.bytes
+    def __init__(
+        self,
+        *,
+        first_offset: builtins.bytes = ...,
+        last_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "first_offset", b"first_offset", "last_offset", b"last_offset"
+        ],
+    ) -> None: ...
+
+global___StreamAppended = StreamAppended
