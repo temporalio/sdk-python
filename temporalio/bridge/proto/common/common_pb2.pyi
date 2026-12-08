@@ -69,6 +69,32 @@ build ID.
 global___VersioningIntent = VersioningIntent
 
 @typing.final
+class LocalActivityOrigin(google.protobuf.message.Message):
+    """Identifies one local activity in its workflow run, over all its attempts. A timer-backed backoff
+    schedules the next attempt as a new local activity, but that attempt keeps this origin.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    ACTIVITY_ID_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the command that scheduled the first attempt."""
+    activity_id: builtins.str
+    """The activity id of the first attempt."""
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        activity_id: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["activity_id", b"activity_id", "seq", b"seq"]
+    ) -> None: ...
+
+global___LocalActivityOrigin = LocalActivityOrigin
+
+@typing.final
 class NamespacedWorkflowExecution(google.protobuf.message.Message):
     """Identifying information about a particular workflow execution, including namespace"""
 
