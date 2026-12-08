@@ -1,1 +1,1 @@
-Add experimental Stream Stores, a memory Store, and buffered appends.
+Add experimental Stream Stores and a memory Store.

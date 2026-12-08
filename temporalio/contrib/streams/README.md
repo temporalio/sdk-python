@@ -10,39 +10,6 @@ Stores, Producers, attempts, request ids, fencing and offsets.
 `temporalio.contrib.workflow_streams` is a separate API that stores events in
 Workflow state.
 
-## `BufferedAppender`
-
-Each append is one Store call. `BufferedAppender` turns the frequent appends of client or Activity
-code into fewer, larger calls.
-
-```python
-from temporalio.contrib.streams import BufferedAppender
-
-async with BufferedAppender(stream) as tokens:
-    async for token in model_tokens():
-        tokens.append(token)
-```
-
-`append` returns immediately. When no write is running, the appender starts one on
-the next turn of the event loop with the buffered Records. Records that arrive
-during a write form the next batch. Writes run one at a time, so Records keep their
-order.
-
-`async with` flushes before exit. Without it, call `await tokens.flush()` before
-the Activity ends. Otherwise the last write can run after the Activity ends, even
-after a write of a later attempt, and nobody gets its error.
-
-The buffer has no size limit. Await `flush()` from time to time if the code appends
-faster than the Store writes. Set the appender's `max_batch_records` to stay within the
-client's batch count limit. The client's byte limits still apply.
-
-A failed batch stops later writes, so readers never see a gap. Later `append` and
-`flush` calls raise that error, or `RuntimeError` if the write was cancelled.
-`unwritten` counts the Records in the failed batch and the buffer behind it. The
-Store may still have the failed batch, if only its answer got lost.
-
-Workflow code doesn't use the appender. It passes all its values to one `append` call.
-
 ## Store a Producer
 
 `current_producer()` returns the running Activity attempt's Producer. Use
