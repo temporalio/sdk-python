@@ -3,8 +3,7 @@
 The server doesn't run Stream calls. The generated Stream client starts each call
 as a system Nexus operation, and the end of the client's interceptor chain sends it
 here instead, to a Store of the client's ``StreamConfig``. This module checks each
-request the way Core checks the calls of Workflow code, so both paths refuse the
-same requests.
+request the way the Stream runtime in Core's ``temporalio-streams`` crate does.
 """
 
 from __future__ import annotations
@@ -158,8 +157,8 @@ _PRODUCER_IDS: dict[str, tuple[tuple[str, str], ...]] = {
 def _check_request(
     request: google.protobuf.message.Message, limits: tuple[int, int, int]
 ) -> None:
-    """Check a Store request the way SDK Core's Stream runtime does, so that client
-    and Workflow code get the same error for the same request.
+    """Check a Store request the way the Stream runtime in Core's ``temporalio-streams``
+    crate does.
 
     ``limits`` are the ``max_record_bytes``, ``max_batch_bytes`` and
     ``max_batch_records`` of a Stream config.
@@ -385,8 +384,6 @@ async def _call_store(  # pyright: ignore[reportUnusedFunction]
             if appended.HasField("body"):
                 [body] = await codec.encode([appended.body])
                 appended.body.CopyFrom(body)
-    # SDK Core checks the appends and reads of Workflow code the same way, so each
-    # path refuses the same requests before its Store gets them.
     _check_request(store_request, limits)
     if (
         isinstance(store_request, ReadRecordsRequest)
