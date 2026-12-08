@@ -1465,22 +1465,6 @@ class FastForwardConfig:
     enable_propagation: bool = False
     """If true, this fast-forward's target time also applies to executions
     started by this one — a parent's child workflows, or a schedule's actions.
-    By default a fast-forward is confined to this execution and its chain of
-    runs.
-
-    Each execution completes the fast-forward at its own physical time, so
-    waiting on this one says nothing about the others; poll each execution
-    whose fast-forward you need to wait for.
-
-    What propagates is the absolute target time, not a fresh duration
-    computed per execution. An execution that starts with nothing in flight
-    will usually skip straight to that target and complete its fast-forward
-    immediately — and a completed fast-forward disables time skipping, so
-    everything that execution does afterwards runs in real time.
-
-    Distinct from :py:attr:`TimeSkippingConfig.disable_propagation`, which
-    governs whether those executions inherit
-    :py:attr:`TimeSkippingConfig.enabled`."""
 
     def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
         proto = temporalio.api.common.v1.FastForwardConfig(

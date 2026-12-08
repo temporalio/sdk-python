@@ -494,9 +494,7 @@ class WorkflowEnvironment:
                 seconds as a ``float``). If ``None``, skip time until workflow
                 completion.
             enable_propagation: Apply the fast-forward's target time to this
-                workflow's children too. The wait still covers only this
-                workflow. Rejected when ``duration`` is ``None``, which sends
-                no fast-forward for the flag to live on.
+                workflow's children too. Must be non-zero.
 
         Returns:
             True if the fast-forward transition is observed.
@@ -574,8 +572,7 @@ class WorkflowEnvironment:
             timeout: How long to wait for the fast-forward. `None` waits
                 forever.
             enable_propagation: Apply the fast-forward's target time to the
-                workflows this schedule starts. The wait still covers only the
-                schedule.
+                workflows this schedule starts.
 
         Returns:
             True once the fast-forward reaches its target; False if it stopped

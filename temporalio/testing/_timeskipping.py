@@ -192,15 +192,7 @@ class TimeSkipper:
                 seconds as a ``float``). If ``None``, enable unbounded
                 skipping and wait for the workflow to terminate.
             enable_propagation: Apply the fast-forward's target time to this
-                workflow's children too. The wait still covers only this
-                workflow; children reach the target at their own physical
-                times, so poll each one you need to wait for.
-
-                Rejected when ``duration`` is ``None``: unbounded skipping
-                sends no fast-forward for the flag to live on. Children of an
-                unbounded workflow inherit skipping through
-                :py:attr:`TimeSkippingConfig.disable_propagation` instead,
-                which is already off by default.
+                workflow's children too. Must be present and non-zero.
 
         Returns:
             For a bounded ``duration``: True if the fast-forward completes.
@@ -219,10 +211,7 @@ class TimeSkipper:
         if duration is None:
             if enable_propagation:
                 raise ValueError(
-                    "enable_propagation needs a duration: it sets a field on the "
-                    "fast-forward, and unbounded skipping sends no fast-forward. "
-                    "Children inherit unbounded skipping via the config's "
-                    "disable_propagation, which is off by default."
+                    "enable_propagation needs a non-zero duration"
                 )
             return await self._wait_for_unbounded_fast_forward_completion(handle)
         fast_forward_id = str(uuid.uuid4())
@@ -456,9 +445,7 @@ class TimeSkipper:
             timeout: How long to wait for the fast-forward, as passed to
                 :py:meth:`poll_schedule_fast_forward`. `None` waits forever.
             enable_propagation: Apply the fast-forward's target time to the
-                workflows this schedule starts. The wait still covers only the
-                schedule; each action reaches the target at its own physical
-                time, so poll each one you need to wait for.
+                workflows this schedule starts.
 
         Returns:
             True once the fast-forward reaches its target, and False if it

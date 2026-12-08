@@ -888,10 +888,6 @@ async def _child_state_propagation(propagate: bool) -> Any:
             env.client, ParentTimeSkippingWorkflow, SleepWorkflow
         ) as worker:
             child_id = f"child-{uuid.uuid4()}"
-            # A propagated target is absolute, so the child skips straight to it
-            # on startup, completes the fast-forward, and loses time skipping.
-            # Everything it does after that runs in real time, so keep its sleep
-            # short or this test waits out the whole thing.
             handle = await env.client.start_workflow(
                 ParentTimeSkippingWorkflow.run,
                 args=[child_id, worker.task_queue, 1.0],
