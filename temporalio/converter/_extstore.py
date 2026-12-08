@@ -305,7 +305,8 @@ class ExternalStorageError(temporalio.exceptions.TemporalError):
     """A failure to store, retrieve, or decode an externally stored payload.
 
     Workers report a task that fails with one as failed because of external
-    storage. The error that caused it, if any, is its :py:attr:`cause`.
+    storage. The error that caused it, if any, is its
+    :py:attr:`temporalio.exceptions.TemporalError.cause`.
     """
 
 
