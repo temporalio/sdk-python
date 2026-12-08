@@ -96,7 +96,7 @@ def _expected_producer(writer: _WriterInfo) -> temporalio.api.stream.v1.Producer
     kind.activity_id = writer.activity_id
     kind.attempt.attempt = writer.attempt
     if writer.kind == "local_activity":
-        kind.workflow_task_id, kind.activity_id = writer.event_id, "original"
+        kind.seq, kind.activity_id = writer.event_id, "original"
         task = kind.attempt.task
         task.started_event_id, task.attempt = writer.event_id + 3, writer.attempt + 1
         task.started_time.CopyFrom(time)
