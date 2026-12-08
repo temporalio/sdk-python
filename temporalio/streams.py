@@ -40,19 +40,15 @@ class StreamStore(ABC):
 
     Clients and Workers on different event loops can share a Store, and Workflow
     threads call :py:meth:`name`, so make each method thread-safe and safe for
-    concurrent calls. Make create and append idempotent for the request ids that
-    the Store keeps, because callers resend them.
+    concurrent calls. Make create and append idempotent for the request ids,
+    because callers resend them.
 
     A Workflow that replays reads its Records again and must get the same ones.
-    So keep Records unchanged for as long as a Workflow History can replay them,
-    and pick a retention that covers that time, Workflow resets included. Once
-    Records have expired, raise :py:class:`temporalio.exceptions.StreamError` with
-    ``STREAM_ERROR_REASON_EXPIRED`` from
-    :py:attr:`temporalio.api.enums.v1.StreamErrorReason`.
+    So keep Records for as long as a Workflow History can replay them,
+    and pick a retention that covers that time.
 
     Raise :py:class:`temporalio.exceptions.StreamError` for Store errors. The SDK
-    turns any other exception into a ``STORE_UNAVAILABLE`` error. These docs leave
-    the ``STREAM_ERROR_REASON_`` prefix off reason names.
+    turns any other exception into a ``STORE_UNAVAILABLE`` error.
 
     .. warning::
         This API is experimental and subject to change.
@@ -106,7 +102,7 @@ class StreamStore(ABC):
         A resend has the same Producer, attempt and nonempty ``request_id``.
         Keep the recent request ids of each Producer, at least the one of its last
         batch. For a resend that the Store remembers, return the offsets of the
-        first write and write nothing. An empty or forgotten request id makes a new
+        first write (don't write again). An empty or forgotten request id makes a new
         write.
 
         A Store that fences raises ``FENCED`` for an attempt older than the latest
@@ -170,7 +166,7 @@ class StreamConfig:
 
     The SDK checks each append against :py:attr:`max_record_bytes`,
     :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
-    gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for one that's over. A
+    gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for any violation. A
     Store call isn't an RPC of the client, so ``rpc_metadata`` doesn't reach it.
 
     .. warning::
