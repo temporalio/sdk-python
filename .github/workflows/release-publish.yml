@@ -93,9 +93,11 @@ jobs:
           fi
           # Use uv, not pip. uv reads the exclude-newer cooldown from
           # ../pyproject.toml, so this test resolves the same dependency
-          # versions as CI.
-          uv pip install --python ./.venv/$bindir/python pytest pytest_asyncio grpcio pydantic opentelemetry-api opentelemetry-sdk
-          uv pip install --python ./.venv/$bindir/python ../dist/*.whl
+          # versions as CI. Give uv the venv directory, not the interpreter
+          # path. On Windows, the interpreter is python.exe, and uv does not
+          # add .exe to a path.
+          uv pip install --python ./.venv pytest pytest_asyncio grpcio pydantic opentelemetry-api opentelemetry-sdk
+          uv pip install --python ./.venv ../dist/*.whl
           ./.venv/$bindir/python -m pytest -s tests/worker/test_workflow.py -k test_workflow_hello
 
       - name: Test Alpine wheel
