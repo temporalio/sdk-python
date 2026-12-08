@@ -479,16 +479,16 @@ class NexusOperationError(FailureError):
 class StreamError(ApplicationError):
     """Error raised when a Stream call fails.
 
-    Client, Activity and Workflow code all get this error with no wrapper, and
-    :py:attr:`reason` says why the call failed. Only
+    Client, Activity and Workflow code all get this error, and
+    :py:attr:`reason` contains the failure reason. Only
     ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` is retryable: the Store failed or
-    didn't answer, so another try can succeed. Each other reason is an answer about
+    didn't answer, so another try can succeed. Each other reason is about
     the request (``INVALID_ARGUMENT``, ``TOO_LARGE``), the Stream (such as
     ``NOT_FOUND``, ``FENCED`` or ``OFFSET_TOO_HIGH``) or the Store itself
-    (``STORE_CORRUPT``). ``UNSUPPORTED`` means that the Store or the caller can't do
-    something that the call needs, and ``UNSPECIFIED`` stands for a reason that this
-    SDK doesn't know. A blind retry rarely helps with those, so the caller decides
-    what to do.
+    (``STORE_CORRUPT``). ``UNSUPPORTED`` means that the Store or the caller can't
+    handle the request, and ``UNSPECIFIED`` is there for a reason that this SDK
+    doesn't support (yet). A blind retry rarely helps with those, so the caller
+    decides what to do.
 
     .. warning::
         This API is experimental and subject to change.
@@ -505,8 +505,6 @@ class StreamError(ApplicationError):
         super().__init__(
             message,
             temporalio.api.stream.v1.StreamErrorDetails(reason=reason),
-            # Core builds the same type for a failure of this reason, so code that
-            # matches on the type works for both.
             type="stream_"
             + reasons.Name(reason).removeprefix("STREAM_ERROR_REASON_").lower(),
             non_retryable=reason != reasons.STREAM_ERROR_REASON_STORE_UNAVAILABLE,
@@ -520,7 +518,7 @@ class StreamError(ApplicationError):
 
     def __reduce__(self) -> Any:
         """Return the parts that ``copy`` and ``pickle`` build the error from."""
-        # The default rebuilds the error from `args` alone, which has no reason.
+        # The default rebuilds the error from `args` alone, which has no "reason".
         _, *rest = tuple(super().__reduce__())
         return functools.partial(type(self), reason=self._reason), *rest
 
