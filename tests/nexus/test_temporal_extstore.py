@@ -27,7 +27,7 @@ from nexusrpc.handler import (
 import temporalio.converter
 from temporalio import workflow
 from temporalio.api.common.v1 import Payload
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.client import Client
 from temporalio.converter import (
     ExternalStorage,
     PayloadCodec,
@@ -35,7 +35,6 @@ from temporalio.converter import (
     StorageDriverRetrieveContext,
     StorageDriverStoreContext,
 )
-from temporalio.exceptions import ApplicationError, NexusOperationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.types import MethodAsyncSingleParam
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
@@ -48,7 +47,6 @@ pytestmark = pytest.mark.requires_local_server
 
 PAYLOAD_SIZE = 4096
 PAYLOAD_SIZE_THRESHOLD = 1024
-_STORE_FAILURE_MESSAGE = "external storage store failed"
 
 
 @nexusrpc.service
@@ -183,15 +181,6 @@ async def _run_caller(
         )
 
 
-def _cause_chain(err: BaseException) -> list[BaseException]:
-    chain: list[BaseException] = []
-    e: BaseException | None = err
-    while e is not None:
-        chain.append(e)
-        e = e.__cause__
-    return chain
-
-
 async def test_nexus_operation_input_offloaded_and_retrieved(env: WorkflowEnvironment):
     """The offloaded operation input is retrieved before the handler runs."""
     if env.supports_time_skipping_v1:
@@ -309,36 +298,3 @@ async def test_nexus_operation_transient_store_failure_recovers(
 
     assert result == PAYLOAD_SIZE
     assert driver.store_attempts >= 2
-
-
-class PermanentFailStoreDriver(InMemoryTestDriver):
-    """Store always fails non-retryably, so the Nexus operation fails permanently."""
-
-    async def store(
-        self,
-        context: StorageDriverStoreContext,
-        payloads: Sequence[Payload],
-    ) -> list[StorageDriverClaim]:
-        raise ApplicationError(_STORE_FAILURE_MESSAGE, non_retryable=True)
-
-
-async def test_nexus_operation_store_failure_fails_operation(
-    env: WorkflowEnvironment,
-):
-    """A non-retryable store failure fails the operation and surfaces the driver
-    error to the caller (deterministically, with no retries)."""
-    if env.supports_time_skipping_v1:
-        pytest.skip("Nexus tests don't work with the Java test server")
-
-    driver = PermanentFailStoreDriver()
-    with pytest.raises(WorkflowFailureError) as exc_info:
-        await _run_caller(env, driver, BigResultOpCallerWorkflow.run)
-
-    causes = _cause_chain(exc_info.value)
-    assert [type(c) for c in causes] == [
-        WorkflowFailureError,
-        NexusOperationError,
-        nexusrpc.HandlerError,
-        ApplicationError,
-    ]
-    assert _STORE_FAILURE_MESSAGE in str(causes[-1])

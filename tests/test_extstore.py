@@ -24,11 +24,12 @@ from temporalio.converter import (
 )
 from temporalio.converter._extstore import (
     _REFERENCE_ENCODING,
+    ExternalStorageError,
     StorageOperationMetrics,
     _StorageReference,
 )
 from temporalio.converter._payload_converter import JSONProtoPayloadConverter
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, TemporalError
 
 _legacy_ref_converter = JSONPlainPayloadConverter(encoding=_REFERENCE_ENCODING.decode())
 
@@ -212,10 +213,10 @@ class TestDataConverterExternalStorage:
 
 
 class TestDriverError:
-    """Tests for ValueError raised when a driver violates its contract."""
+    """Tests for the error raised when a driver violates its contract."""
 
     async def test_encode_wrong_claim_count_raises_runtime_error(self):
-        """store() returning fewer claims than payloads must raise ValueError."""
+        """store() returning fewer claims than payloads must fail the store."""
 
         class _NoClaimsDriver(InMemoryTestDriver):
             async def store(
@@ -231,13 +232,17 @@ class TestDriverError:
             )
         )
         with pytest.raises(
-            ValueError,
-            match=f"Driver '{driver.name()}' returned 0 claims, expected 1",
-        ):
+            ExternalStorageError, match="^External storage store failed$"
+        ) as err:
             await converter.encode(["x" * 200])
+        assert isinstance(err.value.__cause__, ValueError)
+        assert (
+            str(err.value.__cause__)
+            == f"Driver '{driver.name()}' returned 0 claims, expected 1"
+        )
 
     async def test_decode_wrong_payload_count_raises_runtime_error(self):
-        """retrieve() returning fewer payloads than claims must raise ValueError."""
+        """retrieve() returning fewer payloads than claims must fail the retrieve."""
         good_converter = DataConverter(
             external_storage=ExternalStorage(
                 drivers=[InMemoryTestDriver()],
@@ -262,10 +267,14 @@ class TestDriverError:
             )
         )
         with pytest.raises(
-            ValueError,
-            match=f"Driver '{driver.name()}' returned 0 payloads, expected 1",
-        ):
+            ExternalStorageError, match="^External storage retrieve failed$"
+        ) as err:
             await bad_converter.decode(encoded, [str])
+        assert isinstance(err.value.__cause__, ValueError)
+        assert (
+            str(err.value.__cause__)
+            == f"Driver '{driver.name()}' returned 0 payloads, expected 1"
+        )
 
     async def test_store_cancels_in_flight_driver_on_error(self):
         """When one driver raises during concurrent store, other in-flight drivers are cancelled."""
@@ -311,10 +320,14 @@ class TestDriverError:
         )
 
         with pytest.raises(
-            ValueError,
-            match="^failed to store payloads because remote service is unavailable$",
-        ):
+            ExternalStorageError, match="^External storage store failed$"
+        ) as err:
             await converter.encode(["payload_a", "payload_b"])
+        assert isinstance(err.value.__cause__, ValueError)
+        assert (
+            str(err.value.__cause__)
+            == "failed to store payloads because remote service is unavailable"
+        )
 
         assert store_cancelled.is_set()
 
@@ -366,10 +379,14 @@ class TestDriverError:
         encoded = await converter.encode(["payload_a", "payload_b"])
 
         with pytest.raises(
-            ValueError,
-            match="^failed to retrieve a payload because the object key does not exist$",
-        ):
+            ExternalStorageError, match="^External storage retrieve failed$"
+        ) as err:
             await converter.decode(encoded, [str, str])
+        assert isinstance(err.value.__cause__, ValueError)
+        assert (
+            str(err.value.__cause__)
+            == "failed to retrieve a payload because the object key does not exist"
+        )
 
         assert retrieve_cancelled.is_set()
 
@@ -536,7 +553,7 @@ class TestPayloadCodecWithExternalStorage:
         ).encode(["x" * 200])
 
         with pytest.raises(
-            RuntimeError,
+            ExternalStorageError,
             match=r"\[TMPRL1106\] Encountered an encoded external storage reference that could not be decoded",
         ):
             await DataConverter(external_storage=external_storage).decode(
@@ -555,7 +572,7 @@ class TestPayloadCodecWithExternalStorage:
         encoded[0].metadata["__temporal_external_storage_reference"] = b"true"
 
         with pytest.raises(
-            RuntimeError,
+            ExternalStorageError,
             match=r"\[TMPRL1106\] Encountered an encoded external storage reference that could not be decoded",
         ):
             await converter.decode(encoded, [str])
@@ -624,7 +641,7 @@ class TestPayloadCodecWithExternalStorage:
             ),
         ).encode(["x" * 200])
 
-        with pytest.raises(RuntimeError, match=r"\[TMPRL1105\]"):
+        with pytest.raises(ExternalStorageError, match=r"\[TMPRL1105\]"):
             await DataConverter().decode(encoded, [str])
 
 
@@ -667,6 +684,112 @@ async def test_encoded_references_read_while_writing_them_is_off(
     )
 
     assert await converter.decode(encoded, [str]) == ["x" * 200]
+
+
+class _UnavailableCodec(PayloadCodec):
+    """Codec that fails every payload that carries external payload sizes, which
+    only references do."""
+
+    async def encode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        if any(p.external_payloads for p in payloads):
+            raise ValueError("codec unavailable")
+        return list(payloads)
+
+    async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        raise ValueError("codec unavailable")
+
+
+class TestExternalStorageError:
+    """Failures of the reference passes are external storage errors."""
+
+    @pytest.mark.usefixtures("encode_storage_references")
+    async def test_reference_encode_failure(self):
+        converter = DataConverter(
+            payload_codec=_UnavailableCodec(),
+            external_storage=ExternalStorage(
+                drivers=[InMemoryTestDriver()], payload_size_threshold=50
+            ),
+        )
+        with pytest.raises(
+            ExternalStorageError, match="^External storage reference encode failed$"
+        ) as err:
+            await converter.encode(["x" * 200])
+        assert str(err.value.__cause__) == "codec unavailable"
+
+    @pytest.mark.usefixtures("encode_storage_references")
+    async def test_reference_decode_failure(self):
+        external_storage = ExternalStorage(
+            drivers=[InMemoryTestDriver()], payload_size_threshold=50
+        )
+        encoded = await DataConverter(
+            payload_codec=RecordingPayloadCodec("binary/dc-encoded"),
+            external_storage=external_storage,
+        ).encode(["x" * 200])
+        with pytest.raises(
+            ExternalStorageError, match="^External storage reference decode failed$"
+        ) as err:
+            await DataConverter(
+                payload_codec=_UnavailableCodec(), external_storage=external_storage
+            ).decode(encoded, [str])
+        assert str(err.value.__cause__) == "codec unavailable"
+
+    async def test_unmarked_reference_without_external_storage(self):
+        encoded = await DataConverter(
+            external_storage=ExternalStorage(
+                drivers=[InMemoryTestDriver()], payload_size_threshold=50
+            ),
+        ).encode(["x" * 200])
+        with pytest.raises(ExternalStorageError, match=r"\[TMPRL1105\]"):
+            await DataConverter().decode(encoded, [str])
+
+    async def test_failure_reference_without_external_storage(self):
+        failure = Failure()
+        await DataConverter(
+            external_storage=ExternalStorage(
+                drivers=[InMemoryTestDriver()], payload_size_threshold=50
+            ),
+        ).encode_failure(ApplicationError("boom", "x" * 200), failure)
+        with pytest.raises(ExternalStorageError, match=r"\[TMPRL1105\]"):
+            await DataConverter().decode_failure(failure)
+
+    async def test_single_payload_store_failure(self):
+        class _UnavailableDriver(InMemoryTestDriver):
+            async def store(
+                self, context: StorageDriverStoreContext, payloads: Sequence[Payload]
+            ) -> list[StorageDriverClaim]:
+                raise ValueError("storage unavailable")
+
+        external_storage = ExternalStorage(
+            drivers=[_UnavailableDriver()], payload_size_threshold=50
+        )
+        [payload] = await DataConverter().encode(["x" * 200])
+        with pytest.raises(
+            ExternalStorageError, match="^External storage store failed$"
+        ) as err:
+            await external_storage._store_payload(payload)
+        assert isinstance(err.value, TemporalError)
+        assert str(err.value.cause) == "storage unavailable"
+
+    async def test_application_error_from_driver_is_wrapped(self):
+        class _NotFoundDriver(InMemoryTestDriver):
+            async def retrieve(
+                self,
+                context: StorageDriverRetrieveContext,
+                claims: Sequence[StorageDriverClaim],
+            ) -> list[Payload]:
+                raise ApplicationError("not found", non_retryable=True)
+
+        converter = DataConverter(
+            external_storage=ExternalStorage(
+                drivers=[_NotFoundDriver()], payload_size_threshold=50
+            ),
+        )
+        encoded = await converter.encode(["x" * 200])
+        with pytest.raises(
+            ExternalStorageError, match="^External storage retrieve failed$"
+        ) as err:
+            await converter.decode(encoded, [str])
+        assert isinstance(err.value.__cause__, ApplicationError)
 
 
 class TestMultiDriver:
@@ -847,7 +970,7 @@ class TestMultiDriver:
 
     async def test_selector_returns_unregistered_driver_raises(self):
         """A selector that returns a driver instance not present in
-        ExternalStorage.drivers raises ValueError during encode."""
+        ExternalStorage.drivers fails the store during encode."""
         registered = InMemoryTestDriver("registered")
         unregistered = InMemoryTestDriver("unregistered")
 
@@ -859,8 +982,9 @@ class TestMultiDriver:
             )
         )
 
-        with pytest.raises(ValueError):
+        with pytest.raises(ExternalStorageError) as err:
             await converter.encode(["x" * 200])
+        assert isinstance(err.value.__cause__, ValueError)
 
     async def test_selector_dispatches_drivers_concurrently(self):
         started_a = asyncio.Event()
