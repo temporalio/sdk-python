@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
+from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest
 from temporalio.client import Client, WorkflowHistory
 from temporalio.worker import Replayer, Worker
 
@@ -443,6 +444,14 @@ class Benchmark:
         verify_replay: bool = False,
     ) -> None:
         client = await Client.connect(self.address, namespace=namespace)
+        if mode == "activity-progress":
+            description = await client.workflow_service.describe_namespace(
+                DescribeNamespaceRequest(namespace=namespace)
+            )
+            if not description.namespace_info.capabilities.workflow_progress_commit:
+                raise ValueError(
+                    f"Enable history.enableWorkflowProgressCommit for {namespace}"
+                )
         prefix = f"trace-{mode}-{uuid4().hex[:8]}"
         activities = SyntheticActivities(self.actions)
         before = history_writes(self.metrics, namespace)
@@ -453,6 +462,8 @@ class Benchmark:
             workflows=[HistoryCostBenchmark],
             activities=[activities.run, activities.run_profiled],
             use_workflow_task_lease=mode == "leased",
+            speculative_workflow_task_on_activity_completion=mode
+            == "activity-progress",
             omit_completed_speculative_activity_inputs=omit_inputs,
             defer_server_commands_during_speculation=defer_commands,
             speculative_update_checkpoint_timeout=(
@@ -488,6 +499,7 @@ class Benchmark:
         same_task_activities_past_timeout = 0
         same_task_timers = 0
         local_activities = 0
+        activity_progress_commits = 0
         update_latencies = []
         expected_activities = self.expected[
             EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
@@ -499,6 +511,10 @@ class Benchmark:
             markers: Counter[str] = Counter()
             for event in history.events:
                 if event.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
+                    if mode == "activity-progress":
+                        activity_progress_commits += event.HasField(
+                            "workflow_progress_metadata"
+                        )
                     scheduled_id = event.activity_task_completed_event_attributes.scheduled_event_id
                     checkpoint_id = events_by_id[
                         scheduled_id
@@ -596,6 +612,8 @@ class Benchmark:
                     ),
                     "same_task_timers_per_run": same_task_timers / runs,
                     "cold_replayed_histories": runs if verify_replay else None,
+                    "activity_progress_commits_per_run": activity_progress_commits
+                    / runs,
                     "update_result_median_ms": (
                         round(median(update_latencies) * 1000, 1)
                         if update_latencies
@@ -661,6 +679,11 @@ async def main() -> None:
         "--activity-comparison",
         action="store_true",
         help="Compare local, speculative, and leased Activities; default to Server Timers",
+    )
+    parser.add_argument(
+        "--include-activity-progress",
+        action="store_true",
+        help="Include Activity-driven Speculative Workflow Tasks and their ordinary Activity control",
     )
     parser.add_argument(
         "--speculate-short-timers",
@@ -740,10 +763,12 @@ async def main() -> None:
         {key: counts[key] for key in types},
         result_size=result_size,
     )
-    cohorts = [
-        (mode, f"{args.namespace_prefix}-{mode}", False)
-        for mode in (ACTIVITY_COMPARISON_MODES if args.activity_comparison else MODES)
-    ]
+    modes = ACTIVITY_COMPARISON_MODES if args.activity_comparison else MODES
+    if args.include_activity_progress:
+        if args.activity_comparison:
+            modes = ("ordinary", *modes)
+        modes = (*modes, "activity-progress")
+    cohorts = [(mode, f"{args.namespace_prefix}-{mode}", False) for mode in modes]
     if not args.activity_comparison:
         cohorts.append(("leased", f"{args.namespace_prefix}-omit", True))
     async with asyncio.timeout(300):
@@ -760,7 +785,8 @@ async def main() -> None:
                         if mode in ("speculative", "leased")
                         else None
                     ),
-                    verify_replay=args.activity_comparison,
+                    verify_replay=args.activity_comparison
+                    or args.include_activity_progress,
                 )
                 for mode, namespace, omit_inputs in cohorts
             ),

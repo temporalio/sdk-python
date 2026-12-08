@@ -216,6 +216,27 @@ Workflow Task. It separately reports Local Activity markers and counts speculati
 Activity completions after the original Workflow Task timeout. It cold-replays every
 generated history.
 
+#### Include Activity-driven Speculative Workflow Tasks
+
+Add `--include-activity-progress` to either comparison. Register the
+`<namespace-prefix>-activity-progress` namespace and enable `history.enableWorkflowProgressCommit`
+for it. With the default namespace prefix, register `trace-activity-progress` in addition
+to the five namespaces listed above, then run:
+
+```sh
+uv run --no-sync python scripts/benchmark_workflow_history.py /path/to/history.json \
+  --include-activity-progress \
+  --sqlite /path/to/main.db --workflows 4
+```
+
+If you also pass `--activity-comparison`, register `<namespace-prefix>-ordinary` for the
+control in addition to the activity-comparison namespaces.
+
+The `ordinary` and `activity-progress` cohorts run the same standard Activities and
+Server Timers without Workflow Task leases. The report counts successful progress commits
+from history and cold-replays the generated histories. A configured worker can still show
+zero commits if none of the Activity results qualify for the fast path.
+
 ## Use the SDK in an existing Python project
 
 From your project's root, use an up-to-date `uv` to add the branch as a direct Git dependency.
@@ -230,6 +251,9 @@ RUSTUP_TOOLCHAIN=1.100 uv add \
 
 Commit `pyproject.toml` and `uv.lock` so teammates install the same SDK commit. Use a commit SHA
 instead of the branch name if you want the pin to stay fixed even when regenerating the lockfile.
+If your project already tracks the branch, refresh it with
+`RUSTUP_TOOLCHAIN=1.100 uv sync --upgrade-package temporalio`.
+
 Connect your app to the matching Server and choose a worker mode:
 
 - **Activity-driven Speculative Workflow Tasks:** [Enable the namespace flag](#enable-activity-driven-speculative-workflow-tasks-in-python)

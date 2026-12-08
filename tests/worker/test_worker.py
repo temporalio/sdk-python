@@ -91,21 +91,31 @@ class ActivityProgressSteps:
 @workflow.defn
 class ActivityProgressWorkflow:
     @workflow.run
-    async def run(self, try_execute_locally: bool) -> int:
+    async def run(self, try_execute_locally: bool, mixed_completion: bool) -> int:
         index = 0
         for _ in range(3):
-            index = await workflow.execute_activity_method(
+            step = workflow.start_activity_method(
                 ActivityProgressSteps.step,
                 index,
                 start_to_close_timeout=timedelta(seconds=30),
                 try_execute_locally=try_execute_locally,
             )
+            if index == 0 and mixed_completion:
+                asyncio.create_task(workflow.sleep(60))
+            index = await step
         return index
 
 
-@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize(
+    ("enabled", "mixed_completion", "expected_tasks"),
+    [(False, False, 4), (True, False, 1), (True, True, 2)],
+)
 async def test_activity_driven_workflow_progress(
-    client: Client, env: WorkflowEnvironment, enabled: bool
+    client: Client,
+    env: WorkflowEnvironment,
+    enabled: bool,
+    mixed_completion: bool,
+    expected_tasks: int,
 ) -> None:
     if env.supports_time_skipping_v1:
         pytest.skip("Test Server doesn't support workflow progress commits")
@@ -128,7 +138,7 @@ async def test_activity_driven_workflow_progress(
         async with asyncio.timeout(25):
             handle = await client.start_workflow(
                 ActivityProgressWorkflow.run,
-                enabled,
+                args=[enabled, mixed_completion],
                 id=str(uuid.uuid4()),
                 task_queue=worker.task_queue,
             )
@@ -147,20 +157,38 @@ async def test_activity_driven_workflow_progress(
             history = await handle.fetch_history()
 
     event_types = [event.event_type for event in history.events]
-    assert event_types.index(
+    assert (
+        temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED
+        not in event_types
+    )
+    first_completion = event_types.index(
         temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
-    ) < event_types.index(
+    )
+    first_schedule = event_types.index(
         temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
     )
+    if mixed_completion:
+        assert (
+            first_schedule
+            < event_types.index(
+                temporalio.api.enums.v1.EventType.EVENT_TYPE_TIMER_STARTED
+            )
+            < first_completion
+        )
+    else:
+        assert first_completion < first_schedule
     assert (
         event_types.count(
             temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
         )
         == 3
     )
-    assert event_types.count(
-        temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_STARTED
-    ) == (1 if enabled else 4)
+    assert (
+        event_types.count(
+            temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_STARTED
+        )
+        == expected_tasks
+    )
     await Replayer(workflows=[ActivityProgressWorkflow]).replay_workflow(history)
 
 
