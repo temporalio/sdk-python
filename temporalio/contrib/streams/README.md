@@ -19,13 +19,3 @@ A read needs a body type to decode the Records, so pass `body_type=` or a typed 
 such as `StreamRef[str](id=...)` to `get_stream`. A ref without a body type raises
 `TypeError` when read. A Stream from `create_stream` without a body type accepts any
 body.
-
-With no `wait`, an iterator asks for its first page right away, then waits up to a
-minute for each later page, so a reader at the end of a Stream doesn't busy-loop. An
-explicit `wait` applies to every page, and a wait of zero returns one empty page after
-another on an idle Stream.
-
-A positive `rpc_timeout` caps the wait of client and Activity reads below that
-timeout, so the Store can answer before the timeout fails the read. An Activity that
-heartbeats between Records needs a `wait` shorter than its heartbeat timeout, or a
-separate heartbeat task.
