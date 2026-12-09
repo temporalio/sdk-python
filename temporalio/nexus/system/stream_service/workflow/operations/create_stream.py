@@ -32,10 +32,10 @@ async def _create_stream(
         output_type=CreateStreamResult[body_type],
     )
     result = await handle
-    if result.ref is None:
-        raise RuntimeError("CreateStream answered without `ref`")
+    if result.stream_ref is None:
+        raise RuntimeError("CreateStream answered without `stream_ref`")
     return Stream[body_type](
-        ref=result.ref,
+        stream_ref=result.stream_ref,
         created=result.created,
     )
 
@@ -76,12 +76,12 @@ async def create_stream(
     """
     if body_type is None:
         body_type = typing.Any
-    stream_ref = StreamRef(
+    new_stream_ref = StreamRef(
         id=id,
         store=store,
     )
     request = CreateStreamRequest(
-        stream_ref=stream_ref,
+        new_stream_ref=new_stream_ref,
         id_conflict_policy=id_conflict_policy,
     )
     return await _create_stream(request, body_type)

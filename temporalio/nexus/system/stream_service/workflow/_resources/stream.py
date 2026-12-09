@@ -29,22 +29,22 @@ BodyT = typing.TypeVar("BodyT")
 class Stream(typing.Generic[BodyT]):
     """One Stream. Build it from a stream-ref, or get it from a create."""
 
-    ref: StreamRef[BodyT]
+    stream_ref: StreamRef[BodyT]
     created: bool | None
 
     def __init__(
         self,
-        ref: StreamRef[BodyT],
+        stream_ref: StreamRef[BodyT],
         created: bool | None,
     ) -> None:
         if type(self) is not Stream:
             raise TypeError("Generic resource subclasses are not supported")
-        self.ref = ref
+        self.stream_ref = stream_ref
         self.created = created
 
     @property
     def body_type(self) -> type[BodyT]:
-        arguments = typing.get_args(getattr(self.ref, "__orig_class__", None))
+        arguments = typing.get_args(getattr(self.stream_ref, "__orig_class__", None))
         return typing.cast("type[BodyT]", arguments[0] if arguments else object)
 
     async def append(
@@ -53,7 +53,7 @@ class Stream(typing.Generic[BodyT]):
     ) -> AppendRecordsResponse:
         """Append values, and return the offsets of the batch."""
         request = AppendRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             records=[AppendRecord(body=value) for value in records],
             producer=_support.workflow_producer(),
         )
@@ -71,7 +71,7 @@ class Stream(typing.Generic[BodyT]):
         Record.
         """
         request = ReadRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
@@ -101,7 +101,7 @@ class Stream(typing.Generic[BodyT]):
                 limits.
         """
         request = ReadRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
@@ -140,7 +140,7 @@ class Stream(typing.Generic[BodyT]):
                 limits.
         """
         request = ReadRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
@@ -164,7 +164,7 @@ class Stream(typing.Generic[BodyT]):
     ) -> DescribeStreamResponse:
         """Return the newest offset of the Stream."""
         request = DescribeStreamRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
         )
         handle = await _describe_stream(request)
         return await handle
@@ -172,7 +172,7 @@ class Stream(typing.Generic[BodyT]):
 
 @typing.overload
 def get_stream(
-    ref: StreamRef[BodyT],
+    stream_ref: StreamRef[BodyT],
     *,
     created: bool | None = None,
     body_type: None = None,
@@ -181,7 +181,7 @@ def get_stream(
 
 @typing.overload
 def get_stream(
-    ref: StreamRef[BodyT] | StreamRef[object],
+    stream_ref: StreamRef[BodyT] | StreamRef[object],
     *,
     created: bool | None = None,
     body_type: type[BodyT],
@@ -189,22 +189,22 @@ def get_stream(
 
 
 def get_stream(
-    ref: StreamRef[typing.Any],
+    stream_ref: StreamRef[typing.Any],
     *,
     created: bool | None = None,
     body_type: typing.Any = None,
 ) -> Stream[typing.Any]:
     """Return the ``Stream`` handle for this ref."""
-    arguments = typing.get_args(getattr(ref, "__orig_class__", None))
+    arguments = typing.get_args(getattr(stream_ref, "__orig_class__", None))
     # None means no explicit type, so use the ref's type argument, else object.
     if body_type is None:
         body_type = arguments[0] if arguments else object
     elif arguments and arguments[0] is not object and arguments[0] != body_type:
         raise TypeError("The decoding type must match the typed ref")
     if arguments != (body_type,):
-        ref = StreamRef[body_type](id=ref.id, store=ref.store)
+        stream_ref = StreamRef[body_type](id=stream_ref.id, store=stream_ref.store)
     return Stream[body_type](
-        ref=ref,
+        stream_ref=stream_ref,
         created=created,
     )
 

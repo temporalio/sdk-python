@@ -33,7 +33,7 @@ BodyT = typing.TypeVar("BodyT")
 class Stream(typing.Generic[BodyT]):
     """One Stream. Build it from a stream-ref, or get it from a create."""
 
-    ref: StreamRef[BodyT]
+    stream_ref: StreamRef[BodyT]
     created: bool | None
 
     def __init__(
@@ -41,18 +41,18 @@ class Stream(typing.Generic[BodyT]):
         nexus_client: temporalio.client.NexusClient[typing.Any],
         /,
         *,
-        ref: StreamRef[BodyT],
+        stream_ref: StreamRef[BodyT],
         created: bool | None,
     ) -> None:
         self._nexus_client: temporalio.client.NexusClient[typing.Any] = nexus_client
         if type(self) is not Stream:
             raise TypeError("Generic resource subclasses are not supported")
-        self.ref = ref
+        self.stream_ref = stream_ref
         self.created = created
 
     @property
     def body_type(self) -> type[BodyT]:
-        arguments = typing.get_args(getattr(self.ref, "__orig_class__", None))
+        arguments = typing.get_args(getattr(self.stream_ref, "__orig_class__", None))
         return typing.cast("type[BodyT]", arguments[0] if arguments else object)
 
     async def append(
@@ -64,7 +64,7 @@ class Stream(typing.Generic[BodyT]):
     ) -> AppendRecordsResponse:
         """Append values, and return the offsets of the batch."""
         request = AppendRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             producer=(
                 (_support.default_producer(self._nexus_client))
                 if producer is None
@@ -95,7 +95,7 @@ class Stream(typing.Generic[BodyT]):
         Record.
         """
         request = ReadRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
@@ -135,7 +135,7 @@ class Stream(typing.Generic[BodyT]):
                 limits.
         """
         request = ReadRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
@@ -185,7 +185,7 @@ class Stream(typing.Generic[BodyT]):
                 limits.
         """
         request = ReadRecordsRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
@@ -214,7 +214,7 @@ class Stream(typing.Generic[BodyT]):
     ) -> DescribeStreamResponse:
         """Return the newest offset of the Stream."""
         request = DescribeStreamRequest(
-            ref=self.ref,
+            stream_ref=self.stream_ref,
         )
         handle = await self._nexus_client.start_operation(
             operation=StreamService.describe_stream,

@@ -48,7 +48,7 @@ class StreamServiceClientExtension(abc.ABC):
     @typing.overload
     def get_stream(
         self,
-        ref: StreamRef[BodyT],
+        stream_ref: StreamRef[BodyT],
         *,
         created: bool | None = None,
         body_type: None = None,
@@ -56,33 +56,33 @@ class StreamServiceClientExtension(abc.ABC):
     @typing.overload
     def get_stream(
         self,
-        ref: StreamRef[BodyT] | StreamRef[object],
+        stream_ref: StreamRef[BodyT] | StreamRef[object],
         *,
         created: bool | None = None,
         body_type: type[BodyT],
     ) -> Stream[BodyT]: ...
     def get_stream(
         self,
-        ref: StreamRef[typing.Any],
+        stream_ref: StreamRef[typing.Any],
         *,
         created: bool | None = None,
         body_type: typing.Any = None,
     ) -> Stream[typing.Any]:
         """Return the ``Stream`` handle for this ref."""
-        arguments = typing.get_args(getattr(ref, "__orig_class__", None))
+        arguments = typing.get_args(getattr(stream_ref, "__orig_class__", None))
         # None means no explicit type, so use the ref's type argument, else object.
         if body_type is None:
             body_type = arguments[0] if arguments else object
         elif arguments and arguments[0] is not object and arguments[0] != body_type:
             raise TypeError("The decoding type must match the typed ref")
         if arguments != (body_type,):
-            ref = StreamRef[body_type](id=ref.id, store=ref.store)
+            stream_ref = StreamRef[body_type](id=stream_ref.id, store=stream_ref.store)
         return Stream[body_type](
             self.create_nexus_client(
                 service=StreamService,
                 endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT,
             ),
-            ref=ref,
+            stream_ref=stream_ref,
             created=created,
         )
 
@@ -107,11 +107,11 @@ class StreamServiceClientExtension(abc.ABC):
             rpc_timeout=rpc_timeout,
         )
         result = await handle.result()
-        if result.ref is None:
-            raise RuntimeError("CreateStream answered without `ref`")
+        if result.stream_ref is None:
+            raise RuntimeError("CreateStream answered without `stream_ref`")
         resource = Stream[body_type](
             nexus_client,
-            ref=result.ref,
+            stream_ref=result.stream_ref,
             created=result.created,
         )
         return resource
@@ -160,12 +160,12 @@ class StreamServiceClientExtension(abc.ABC):
         """
         if body_type is None:
             body_type = typing.Any
-        stream_ref = StreamRef(
+        new_stream_ref = StreamRef(
             id=id,
             store=store,
         )
         request = CreateStreamRequest(
-            stream_ref=stream_ref,
+            new_stream_ref=new_stream_ref,
             id_conflict_policy=id_conflict_policy,
         )
         return await self._stream_service_create_stream(

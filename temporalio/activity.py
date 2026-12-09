@@ -182,7 +182,7 @@ class Info:
     apart. Zero if Core couldn't read it."""
 
     _local_activity_origin: tuple[int, str] | None = None
-    """Workflow Task id and Activity id of the first schedule of this Local Activity.
+    """Command seq and Activity id of the first schedule of this Local Activity.
     Retries keep them, so that every attempt writes to a Stream as the same Producer."""
 
     @property

@@ -23,7 +23,7 @@ from temporalio.api.stream.v1 import (
 )
 
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n temporal/api/sdk/v1/stream.proto\x12\x13temporal.api.sdk.v1\x1a\x1egoogle/protobuf/duration.proto\x1a"temporal/api/enums/v1/stream.proto\x1a$temporal/api/stream/v1/message.proto"&\n\tStreamRef\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05store\x18\x02 \x01(\t"\x94\x01\n\x13\x43reateStreamRequest\x12\x32\n\nstream_ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12I\n\x12id_conflict_policy\x18\x02 \x01(\x0e\x32-.temporal.api.enums.v1.StreamIdConflictPolicy"T\n\x14\x43reateStreamResponse\x12+\n\x03ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12\x0f\n\x07\x63reated\x18\x02 \x01(\x08"\xae\x01\n\x14\x41ppendRecordsRequest\x12+\n\x03ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12\x32\n\x08producer\x18\x02 \x01(\x0b\x32 .temporal.api.stream.v1.Producer\x12\x35\n\x07records\x18\x03 \x03(\x0b\x32$.temporal.api.stream.v1.AppendRecord"\xa8\x01\n\x12ReadRecordsRequest\x12+\n\x03ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12\x14\n\x0c\x61\x66ter_offset\x18\x02 \x01(\x0c\x12\x13\n\x0bmax_records\x18\x03 \x01(\x05\x12\x11\n\tmax_bytes\x18\x04 \x01(\x03\x12\'\n\x04wait\x18\x05 \x01(\x0b\x32\x19.google.protobuf.Duration"D\n\x15\x44\x65scribeStreamRequest\x12+\n\x03ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRefBy\n\x16io.temporal.api.sdk.v1B\x0bStreamProtoP\x01Z\x1dgo.temporal.io/api/sdk/v1;sdk\xaa\x02\x15Temporalio.Api.Sdk.V1\xea\x02\x18Temporalio::Api::Sdk::V1b\x06proto3'
+    b'\n temporal/api/sdk/v1/stream.proto\x12\x13temporal.api.sdk.v1\x1a\x1egoogle/protobuf/duration.proto\x1a"temporal/api/enums/v1/stream.proto\x1a$temporal/api/stream/v1/message.proto"&\n\tStreamRef\x12\n\n\x02id\x18\x01 \x01(\t\x12\r\n\x05store\x18\x02 \x01(\t"\x98\x01\n\x13\x43reateStreamRequest\x12\x36\n\x0enew_stream_ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12I\n\x12id_conflict_policy\x18\x02 \x01(\x0e\x32-.temporal.api.enums.v1.StreamIdConflictPolicy"[\n\x14\x43reateStreamResponse\x12\x32\n\nstream_ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12\x0f\n\x07\x63reated\x18\x02 \x01(\x08"\xb5\x01\n\x14\x41ppendRecordsRequest\x12\x32\n\nstream_ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12\x32\n\x08producer\x18\x02 \x01(\x0b\x32 .temporal.api.stream.v1.Producer\x12\x35\n\x07records\x18\x03 \x03(\x0b\x32$.temporal.api.stream.v1.AppendRecord"\xaf\x01\n\x12ReadRecordsRequest\x12\x32\n\nstream_ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRef\x12\x14\n\x0c\x61\x66ter_offset\x18\x02 \x01(\x0c\x12\x13\n\x0bmax_records\x18\x03 \x01(\x05\x12\x11\n\tmax_bytes\x18\x04 \x01(\x03\x12\'\n\x04wait\x18\x05 \x01(\x0b\x32\x19.google.protobuf.Duration"K\n\x15\x44\x65scribeStreamRequest\x12\x32\n\nstream_ref\x18\x01 \x01(\x0b\x32\x1e.temporal.api.sdk.v1.StreamRefBy\n\x16io.temporal.api.sdk.v1B\x0bStreamProtoP\x01Z\x1dgo.temporal.io/api/sdk/v1;sdk\xaa\x02\x15Temporalio.Api.Sdk.V1\xea\x02\x18Temporalio::Api::Sdk::V1b\x06proto3'
 )
 
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, globals())
@@ -34,13 +34,13 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     _STREAMREF._serialized_start = 163
     _STREAMREF._serialized_end = 201
     _CREATESTREAMREQUEST._serialized_start = 204
-    _CREATESTREAMREQUEST._serialized_end = 352
-    _CREATESTREAMRESPONSE._serialized_start = 354
-    _CREATESTREAMRESPONSE._serialized_end = 438
-    _APPENDRECORDSREQUEST._serialized_start = 441
-    _APPENDRECORDSREQUEST._serialized_end = 615
-    _READRECORDSREQUEST._serialized_start = 618
-    _READRECORDSREQUEST._serialized_end = 786
-    _DESCRIBESTREAMREQUEST._serialized_start = 788
-    _DESCRIBESTREAMREQUEST._serialized_end = 856
+    _CREATESTREAMREQUEST._serialized_end = 356
+    _CREATESTREAMRESPONSE._serialized_start = 358
+    _CREATESTREAMRESPONSE._serialized_end = 449
+    _APPENDRECORDSREQUEST._serialized_start = 452
+    _APPENDRECORDSREQUEST._serialized_end = 633
+    _READRECORDSREQUEST._serialized_start = 636
+    _READRECORDSREQUEST._serialized_end = 811
+    _DESCRIBESTREAMREQUEST._serialized_start = 813
+    _DESCRIBESTREAMREQUEST._serialized_end = 888
 # @@protoc_insertion_point(module_scope)

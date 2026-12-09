@@ -2364,6 +2364,7 @@ class PollActivityTaskQueueResponse(google.protobuf.message.Message):
     POLLER_GROUP_INFOS_FIELD_NUMBER: builtins.int
     POLLER_GROUPS_INFO_FIELD_NUMBER: builtins.int
     PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
+    SCHEDULED_EVENT_ID_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """A unique identifier for this task"""
     workflow_namespace: builtins.str
@@ -2381,6 +2382,10 @@ class PollActivityTaskQueueResponse(google.protobuf.message.Message):
     """Starting at 1, the number of attempts to perform this activity"""
     activity_run_id: builtins.str
     """The run ID of the activity execution, only set for standalone activities."""
+    scheduled_event_id: builtins.int
+    """For a workflow activity, the id of its `ACTIVITY_TASK_SCHEDULED` event. Each attempt of the
+    activity has the same value. Zero for a standalone activity, or if the server does not set it.
+    """
     @property
     def workflow_type(self) -> temporalio.api.common.v1.message_pb2.WorkflowType:
         """Type of the requesting workflow (if this is a workflow activity)."""
@@ -2525,6 +2530,7 @@ class PollActivityTaskQueueResponse(google.protobuf.message.Message):
         | None = ...,
         propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
         | None = ...,
+        scheduled_event_id: builtins.int = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -2600,6 +2606,8 @@ class PollActivityTaskQueueResponse(google.protobuf.message.Message):
             b"retry_policy",
             "schedule_to_close_timeout",
             b"schedule_to_close_timeout",
+            "scheduled_event_id",
+            b"scheduled_event_id",
             "scheduled_time",
             b"scheduled_time",
             "start_to_close_timeout",
@@ -14494,7 +14502,7 @@ class PollWorkflowExecutionTimeSkippingRequest(google.protobuf.message.Message):
     namespace: builtins.str
     fast_forward_id: builtins.str
     """Required. Identifies the fast-forward whose completion the caller wants to wait for.
-    Must match the `fast_forward_id` set in the execution's TimeSkippingConfig.
+    Must match `TimeSkippingConfig.fast_forward_config.id` for the execution.
     """
     @property
     def workflow_execution(

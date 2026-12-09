@@ -2158,11 +2158,11 @@ It should output:
 > **not** a claim that the SDK has passed a FIPS compliance audit or certification.
 
 FIPS 140-3 compliant cryptography is available as an **opt-in source build**. The published wheels are
-**not** FIPS compliant — they use the [`ring`](https://github.com/briansmith/ring) backend, which is not
-FIPS-validated. Because the crypto backend is chosen at compile time, FIPS cannot be enabled on a
-precompiled wheel: you must build the native extension yourself with `TEMPORALIO_FIPS=1`. When set, the
-build selects [`aws-lc-rs`](https://github.com/aws/aws-lc-rs) in FIPS mode (AWS-LC's FIPS 140-3 module)
-for the gRPC client (and the OTLP metric exporter, when enabled), in place of `ring`.
+**not** FIPS compliant. They use [`aws-lc-rs`](https://github.com/aws/aws-lc-rs) with the standard
+AWS-LC module, which is not FIPS-validated. Because the crypto module is chosen at compile time, FIPS
+cannot be enabled on a precompiled wheel: you must build the native extension yourself with
+`TEMPORALIO_FIPS=1`. When set, the build puts `aws-lc-rs` in FIPS mode (AWS-LC's FIPS 140-3 module) for
+the gRPC client (and the OTLP metric exporter, when enabled).
 
 Building `aws-lc-rs` in FIPS mode compiles AWS-LC from source, so in addition to the
 [Prepare](#prepare) prerequisites it requires **Go**, **CMake**, **Perl**, and a **C compiler**.
