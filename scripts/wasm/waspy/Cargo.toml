@@ -1,0 +1,24 @@
+[package]
+name = "temporal-waspy-spike"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+prost = "0.14"
+prost-wkt-types = "0.7"
+serde_json = "1"
+temporalio-protos = { path = "../../../temporalio/bridge/sdk-core/crates/protos" }
+wit-bindgen = "0.57"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+anyhow = "1"
+wit-component = "0.254"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"
