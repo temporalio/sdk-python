@@ -973,6 +973,10 @@ class SchedulePolicy:
     exhausted.
     """
 
+    keep_original_workflow_id: bool = False
+    """If true, the workflow ID of scheduled workflows is not suffixed with the
+    scheduled time, and the original workflow ID is used as is."""
+
     @staticmethod
     def _from_proto(pol: temporalio.api.schedule.v1.SchedulePolicies) -> SchedulePolicy:
         return SchedulePolicy(
@@ -983,6 +987,7 @@ class SchedulePolicy:
                 else None
             ),
             pause_on_failure=pol.pause_on_failure,
+            keep_original_workflow_id=pol.keep_original_workflow_id,
         )
 
     def _to_proto(self) -> temporalio.api.schedule.v1.SchedulePolicies:
@@ -991,6 +996,7 @@ class SchedulePolicy:
                 self.overlap
             ),
             pause_on_failure=self.pause_on_failure,
+            keep_original_workflow_id=self.keep_original_workflow_id,
         )
         if self.catchup_window is not None:
             policy.catchup_window.FromTimedelta(self.catchup_window)
