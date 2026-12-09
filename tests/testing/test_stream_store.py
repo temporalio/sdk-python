@@ -16,7 +16,6 @@ import temporalio.api.common.v1
 import temporalio.api.enums.v1
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
-import temporalio.exceptions
 import temporalio.streams
 import temporalio.testing
 from tests.helpers.streams import failure_note, run_with_virtual_clock
@@ -203,7 +202,7 @@ async def _answer(call: Awaitable[Message]) -> Any:
     """Return the response of a Store call, or the reason of its refusal."""
     try:
         return await call
-    except temporalio.exceptions.StreamError as err:
+    except temporalio.streams.StreamError as err:
         return err.reason
 
 

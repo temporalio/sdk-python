@@ -1,11 +1,11 @@
-# Stream helpers
+# Streams
 
 > This package is experimental. Its API can change.
 
-`temporalio.contrib.streams` has helpers for the SDK's Stream API. Configure Stores with
-`stream_config=temporalio.streams.StreamConfig(stores=[...])`. Use `create_stream` or `get_stream`
-on the client or `temporalio.workflow` to get a `Stream`. The `temporalio.streams` module explains
-Stores, Producers, attempts, request ids, fencing and offsets.
+Configure Stores with `stream_config=temporalio.streams.StreamConfig(stores=[...])`. Use
+`create_stream` or `get_stream` on the client or `temporalio.workflow` to get a `Stream`. The
+`temporalio.streams` package explains Stores, Producers, attempts, request ids, fencing and
+offsets.
 
 ## Keep a Producer across attempts
 
@@ -15,12 +15,16 @@ details come back without a type hint, so heartbeat the Producer as a payload an
 convert it back with the `Producer` type:
 
 ```python
-converter = activity.payload_converter()
-activity.heartbeat(converter.to_payload(current_producer()))
+from temporalio import activity
+from temporalio.nexus.system.stream_service import Producer
+from temporalio.streams import current_producer
+
+activity.heartbeat(activity.payload_converter().to_payload(current_producer()))
 
 # In a later attempt:
 details = activity.info().heartbeat_details
-producer = converter.from_payload(details[0], Producer) if details else None
+if details:
+    producer = activity.payload_converter().from_payload(details[0], Producer)
 ```
 
 ## Read a Stream

@@ -1,30 +1,4 @@
-"""Stream Stores, and the configuration that picks a Store for each Stream call.
-
-A Stream is an ordered list of Records that code appends to and reads. Temporal
-doesn't keep the Records. A Store does: a :py:class:`StreamStore` subclass that
-wraps a streaming service or database.
-A client and its Workers find the configured Stores in :py:class:`StreamConfig`.
-
-The Store rules below use these ideas:
-
-* A **Producer** is the writer of a batch: a client, a Workflow Task or an
-  Activity. Retries share the Producer of their Workflow Task or Activity.
-  The Store keeps the Producer of each Record, so readers can tell who wrote it.
-* An **attempt** is one try via a Producer. A Workflow Task or an Activity that
-  fails runs again as a later attempt of the same Producer. The Records of the
-  failed attempt stay in the Stream, and readers can use the attempt to skip or
-  replace them.
-* A **request id** marks one create or append call. When a caller loses the
-  answer, it sends the call again with the same request id. If the Store still
-  remembers that id, it returns the first result rather than writing the Records
-  twice.
-* **Fencing** is optional. A Store that fences refuses a write once a later
-  attempt of the same Producer has written to that Stream, so a stale attempt
-  can't add Records after its retry did.
-* An **offset** is the place of a Record in its Stream. Offsets are
-  sorted in Stream order. A reader passes the last offset it got, and gets the
-  Records after it (exclusive).
-"""
+"""Stream Stores, and the configuration that picks a Store for each Stream call."""
 
 from __future__ import annotations
 
@@ -39,15 +13,15 @@ class StreamStore(ABC):
     """Base class for a Store, which keeps the Records of Streams.
 
     Clients and Workers on different event loops can share a Store, and Workflow
-    threads call :py:meth:`name`, so make each method thread-safe and safe for
-    concurrent calls. Make create and append idempotent for the request ids,
-    because callers resend them.
+    threads call :py:meth:`name`, so make each method safe for concurrent calls,
+    including calls from other threads. Make create and append idempotent for the
+    request ids, because callers resend them.
 
     A Workflow that replays reads its Records again and must get the same ones.
     So keep Records for as long as a Workflow History can replay them,
     and pick a retention that covers that time.
 
-    Raise :py:class:`temporalio.exceptions.StreamError` for Store errors. The SDK
+    Raise :py:class:`temporalio.streams.StreamError` for Store errors. The SDK
     turns any other exception into a ``STORE_UNAVAILABLE`` error.
 
     Each method that takes a request also gets a :py:class:`StreamStoreCallContext`

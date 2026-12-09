@@ -11,10 +11,10 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 import temporalio.activity
 import temporalio.api.stream.v1
-import temporalio.contrib.streams
 import temporalio.converter
 import temporalio.nexus.system._support
 import temporalio.nexus.system.stream_service
+import temporalio.streams
 import temporalio.testing
 
 
@@ -73,7 +73,7 @@ def _default_producer(writer: _WriterInfo) -> Any:
         if writer.kind == "workflow_activity"
         else 0,
     )
-    producer = activity.run(temporalio.contrib.streams.current_producer)
+    producer = activity.run(temporalio.streams.current_producer)
     # In an Activity, the default is the Activity's Producer, so it never reads the
     # client, which is None here.
     assert (
@@ -142,7 +142,7 @@ def test_a_local_activity_requires_its_origin_to_identify_a_stream_producer() ->
         _workflow_task=temporalio.activity.WorkflowTaskAttempt(17, 2, None),
     )
     with pytest.raises(RuntimeError, match="no scheduling origin"):
-        activity.run(temporalio.contrib.streams.current_producer)
+        activity.run(temporalio.streams.current_producer)
 
 
 def test_a_workflow_producer_preserves_the_task_id_and_attempt() -> None:

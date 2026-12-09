@@ -13,7 +13,6 @@ import google.protobuf.message
 import temporalio.api.enums.v1
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
-import temporalio.exceptions
 import temporalio.streams
 
 _Attempt = tuple[int, ...]
@@ -120,7 +119,7 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         use_existing = temporalio.api.enums.v1.StreamIdConflictPolicy.STREAM_ID_CONFLICT_POLICY_USE_EXISTING
         if request.id_conflict_policy == use_existing:
             return temporalio.api.streamservice.v1.CreateStreamResponse(created=False)
-        raise temporalio.exceptions.StreamError(
+        raise temporalio.streams.StreamError(
             f"The Stream '{stream_id}' already exists",
             reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_ALREADY_EXISTS,
         )
@@ -172,7 +171,7 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         """See base class."""
         stream = self._stream(request.stream_id)
         if request.after_offset > stream.last_offset:
-            raise temporalio.exceptions.StreamError(
+            raise temporalio.streams.StreamError(
                 f"The after_offset of the read is past the newest offset of the "
                 f"Stream '{request.stream_id}'",
                 reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OFFSET_TOO_HIGH,
@@ -216,12 +215,12 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     def _stream(self, stream_id: str) -> _Stream:
         stream = self._streams.get(stream_id)
         if stream is None:
-            raise temporalio.exceptions.StreamError(
+            raise temporalio.streams.StreamError(
                 f"The Stream '{stream_id}' doesn't exist",
                 reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND,
             )
         if self._now() >= stream.expires_at:
-            raise temporalio.exceptions.StreamError(
+            raise temporalio.streams.StreamError(
                 f"The Stream '{stream_id}' expired",
                 reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED,
             )
@@ -238,8 +237,8 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         stream.changed = asyncio.Event()
 
 
-def _fenced(stream_id: str) -> temporalio.exceptions.StreamError:
-    return temporalio.exceptions.StreamError(
+def _fenced(stream_id: str) -> temporalio.streams.StreamError:
+    return temporalio.streams.StreamError(
         f"A later attempt of the Producer has written to the Stream '{stream_id}'",
         reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED,
     )
