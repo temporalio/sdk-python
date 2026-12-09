@@ -647,3 +647,263 @@ def test_to_json_options_by_alias_false_round_trips_serialization_alias() -> Non
     assert payload is not None
     assert payload.data == b'{"name":"John Doe"}'
     assert converter.from_payload(payload, SerializationAliasModel) == user
+
+
+def test_shared_type_adapter_cache_shares_host_types_and_isolates_sandbox_classes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import gc
+    import types
+    import weakref
+
+    from agents.items import TResponseStreamEvent
+    from openai.types.responses import (
+        Response,
+        ResponseCompletedEvent,
+        ResponseOutputMessage,
+        ResponseOutputText,
+    )
+
+    from temporalio.worker._workflow import _attach_shared_payload_converter_caches
+
+    actual_type_adapter = pydantic.TypeAdapter
+    constructions: list[typing.Any] = []
+
+    def counting_type_adapter(
+        type_hint: typing.Any,
+    ) -> pydantic.TypeAdapter[typing.Any]:
+        constructions.append(type_hint)
+        return actual_type_adapter(type_hint)
+
+    monkeypatch.setattr(
+        "temporalio.contrib.pydantic.TypeAdapter", counting_type_adapter
+    )
+
+    worker_caches: dict[typing.Any, typing.Any] = {}
+
+    def make_workflow_converter(
+        max_cached_type_adapters: int | None = 1024,
+    ) -> PydanticPayloadConverter:
+        conv = PydanticPayloadConverter(
+            max_cached_type_adapters=max_cached_type_adapters
+        )
+        _attach_shared_payload_converter_caches(conv, worker_caches)
+        return conv
+
+    # Host-module types (including wide Annotated discriminated unions like
+    # list[TResponseStreamEvent]) are built once and shared across converters.
+    completed = ResponseCompletedEvent(
+        type="response.completed",
+        sequence_number=0,
+        response=Response(
+            id="resp_1",
+            created_at=0,
+            model="test-model",
+            object="response",
+            output=[
+                ResponseOutputMessage(
+                    id="msg_1",
+                    type="message",
+                    role="assistant",
+                    status="completed",
+                    content=[
+                        ResponseOutputText(
+                            type="output_text", text="hi", annotations=[]
+                        )
+                    ],
+                )
+            ],
+            parallel_tool_calls=False,
+            tool_choice="auto",
+            tools=[],
+            status="completed",
+        ),
+    )
+    conv1 = make_workflow_converter()
+    conv2 = make_workflow_converter()
+    conv3 = make_workflow_converter()
+    event_payloads = conv1.to_payloads([[completed]])
+    alias_payloads = conv1.to_payloads([AliasModel(orderId=42)])
+    for conv in (conv1, conv2, conv3):
+        decoded_events = conv.from_payloads(
+            event_payloads,
+            [typing.cast(type, typing.cast(object, list[TResponseStreamEvent]))],
+        )
+        assert len(decoded_events[0]) == 1
+        assert decoded_events[0][0].type == "response.completed"
+        assert conv.from_payloads(alias_payloads, [AliasModel]) == [
+            AliasModel(orderId=42)
+        ]
+    assert constructions == [list[TResponseStreamEvent], AliasModel]
+
+    # Sandbox-local re-imported classes, function-local classes, restricted proxies,
+    # forward refs, and sandbox-local Annotated validators stay in the per-workflow
+    # converter cache so they never pin dead sandbox worlds in worker_caches.
+    source = "from pydantic import BaseModel\n\nclass SandboxFoo(BaseModel):\n    name: str\n"
+
+    def load_sandbox_class() -> type[BaseModel]:
+        mod = types.ModuleType("sandbox_ephemeral_models")
+        exec(compile(source, "sandbox_ephemeral_models.py", "exec"), mod.__dict__)
+        return mod.SandboxFoo
+
+    class LocalModel(BaseModel):
+        value: int
+
+    def local_validator(v: str) -> str:
+        return v
+
+    annotated_local = typing.cast(
+        type,
+        typing.cast(
+            object, typing.Annotated[str, pydantic.AfterValidator(local_validator)]
+        ),
+    )
+    restricted_path_cls = _RestrictedProxy(
+        "Path", pathlib.Path, RestrictionContext(), SandboxMatcher()
+    )
+
+    sandbox_foo_1 = load_sandbox_class()
+    sandbox_foo_1_ref = weakref.ref(sandbox_foo_1)
+    sandbox_conv = make_workflow_converter()
+    foo_payloads = sandbox_conv.to_payloads([sandbox_foo_1(name="a")])
+    assert sandbox_conv.from_payloads(foo_payloads, [sandbox_foo_1]) == [
+        sandbox_foo_1(name="a")
+    ]
+    assert sandbox_conv.from_payloads(foo_payloads, [sandbox_foo_1]) == [
+        sandbox_foo_1(name="a")
+    ]
+    local_payloads = sandbox_conv.to_payloads([LocalModel(value=1)])
+    assert sandbox_conv.from_payloads(local_payloads, [LocalModel]) == [
+        LocalModel(value=1)
+    ]
+    str_payloads = sandbox_conv.to_payloads(["ok"])
+    assert sandbox_conv.from_payloads(str_payloads, [annotated_local]) == ["ok"]
+    assert not temporalio.contrib.pydantic._is_shareable_type_hint(restricted_path_cls)
+    assert not temporalio.contrib.pydantic._is_shareable_type_hint("AliasModel")
+
+    # Shared cache still holds only the 2 host-module hints.
+    shared_cache = next(iter(worker_caches.values()))
+    assert len(shared_cache) == 2
+
+    # Dropping the workflow converter and class allows GC of the sandbox class
+    # (clear test's constructions log so it does not pin the class itself).
+    constructions.clear()
+    del sandbox_conv, sandbox_foo_1, foo_payloads
+    gc.collect()
+    assert sandbox_foo_1_ref() is None
+
+    # Sandbox-local types must not evict hot host types even when maxsize=1.
+    tiny_caches: dict[typing.Any, typing.Any] = {}
+    tiny_conv = PydanticPayloadConverter(max_cached_type_adapters=1)
+    _attach_shared_payload_converter_caches(tiny_conv, tiny_caches)
+    constructions.clear()
+    int_payloads = tiny_conv.to_payloads([[1]])
+    assert tiny_conv.from_payloads(int_payloads, [list[int]]) == [[1]]
+    assert tiny_conv.from_payloads(local_payloads, [LocalModel]) == [
+        LocalModel(value=1)
+    ]
+    assert tiny_conv.from_payloads(int_payloads, [list[int]]) == [[1]]
+    assert constructions == [list[int], LocalModel]
+
+    # max_cached_type_adapters=0 disables both local and shared caching.
+    zero_caches: dict[typing.Any, typing.Any] = {}
+    zero_1 = PydanticPayloadConverter(max_cached_type_adapters=0)
+    zero_2 = PydanticPayloadConverter(max_cached_type_adapters=0)
+    _attach_shared_payload_converter_caches(zero_1, zero_caches)
+    _attach_shared_payload_converter_caches(zero_2, zero_caches)
+    assert zero_caches == {}
+    constructions.clear()
+    assert zero_1.from_payloads(int_payloads, [list[int]]) == [[1]]
+    assert zero_2.from_payloads(int_payloads, [list[int]]) == [[1]]
+    assert constructions == [list[int], list[int]]
+
+    # Pickling drops the worker-scoped shared cache cleanly.
+    restored = pickle.loads(pickle.dumps(conv1))
+    json_conv = restored.converters[b"json/plain"]
+    assert isinstance(json_conv, PydanticJSONPlainPayloadConverter)
+    assert json_conv._shared_type_adapter is None
+
+
+def test_shared_type_adapter_cache_across_threads_with_deferred_build() -> None:
+    import concurrent.futures
+
+    from temporalio.worker._workflow import _attach_shared_payload_converter_caches
+
+    worker_caches: dict[typing.Any, typing.Any] = {}
+    converters = []
+    for _ in range(8):
+        conv = PydanticPayloadConverter()
+        _attach_shared_payload_converter_caches(conv, worker_caches)
+        converters.append(conv)
+
+    payloads = converters[0].to_payloads([AliasModel(orderId=9)])
+
+    def decode(conv: PydanticPayloadConverter) -> AliasModel:
+        return conv.from_payloads(payloads, [AliasModel])[0]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(decode, converters * 8))
+    assert all(result == AliasModel(orderId=9) for result in results)
+
+
+async def test_worker_shares_type_adapter_cache_across_cached_workflows(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    actual_type_adapter = pydantic.TypeAdapter
+    constructions: list[typing.Any] = []
+
+    def counting_type_adapter(
+        type_hint: typing.Any,
+    ) -> pydantic.TypeAdapter[typing.Any]:
+        constructions.append(type_hint)
+        return actual_type_adapter(type_hint)
+
+    monkeypatch.setattr(
+        "temporalio.contrib.pydantic.TypeAdapter", counting_type_adapter
+    )
+
+    new_config = client.config()
+    new_config["data_converter"] = pydantic_data_converter
+    client = Client(**new_config)
+    task_queue_name = str(uuid.uuid4())
+    orig_objects = (
+        7,
+        "7",
+        {"7": 7.0},
+        [{"7": 7.0}],
+        ({"7": 7.0},),
+        datetime.datetime(2025, 1, 2, 3, 4, 5),
+        uuid.uuid4(),
+    )
+
+    # RoundTripMiscObjectsWorkflow decodes host/stdlib types inside the sandbox;
+    # three separate cached workflow instances must construct each shared hint once.
+    async with Worker(
+        client,
+        task_queue=task_queue_name,
+        workflows=[RoundTripMiscObjectsWorkflow],
+        activities=[misc_objects_activity],
+        max_cached_workflows=10,
+    ):
+        for _ in range(3):
+            returned = await client.execute_workflow(
+                RoundTripMiscObjectsWorkflow.run,
+                orig_objects,
+                id=str(uuid.uuid4()),
+                task_queue=task_queue_name,
+            )
+            assert returned == orig_objects
+
+    # Outside client/activity converter builds once, and all 3 workflow instances
+    # share one worker-scoped adapter instead of building 3 separate copies.
+    workflow_tuple_hint = tuple[
+        int,
+        str,
+        dict[str, float],
+        list[dict[str, float]],
+        tuple[dict[str, float]],
+        datetime.datetime,
+        uuid.UUID,
+    ]
+    assert constructions.count(workflow_tuple_hint) <= 2
