@@ -343,10 +343,14 @@ def _stream_error_from_failure(
 
 def _for_core(
     stream_config: temporalio.streams.StreamConfig | None,
-) -> tuple[set[str], tuple[int, int, int] | None]:
+) -> tuple[set[str], tuple[int, int, int] | None, Any]:
     if stream_config is None:
-        return set(), None
-    return {store.name() for store in stream_config.stores}, stream_config._limits()
+        return set(), None, None
+    return (
+        {store.name() for store in stream_config.stores},
+        stream_config._limits(),
+        stream_config._settings_for_core(),
+    )
 
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
@@ -361,9 +365,12 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
         assert current
         return current._store(name)
 
-    names, limits = _for_core(stream_config())
+    names, limits, settings = _for_core(stream_config())
+    default_settings, store_settings = settings or (None, ())
     return temporalio.bridge.streams.WorkerStreams(
         limits=limits,
+        settings=default_settings,
+        store_settings=list(store_settings),
         stores=[
             (name, _StoreCaller(functools.partial(store, name)))
             for name in sorted(names)
@@ -375,8 +382,8 @@ def _check_stream_swap(  # pyright: ignore[reportUnusedFunction]
     existing: temporalio.streams.StreamConfig | None,
     new: temporalio.streams.StreamConfig | None,
 ) -> None:
-    names, limits = _for_core(existing)
-    new_names, new_limits = _for_core(new)
+    names, limits, settings = _for_core(existing)
+    new_names, new_limits, new_settings = _for_core(new)
     if new_names != names:
         raise ValueError(
             "New client does not have the Stream Stores of the existing client"
@@ -384,4 +391,8 @@ def _check_stream_swap(  # pyright: ignore[reportUnusedFunction]
     if new_limits != limits:
         raise ValueError(
             "New client does not have the Stream limits of the existing client"
+        )
+    if new_settings != settings:
+        raise ValueError(
+            "New client does not have the Stream Store settings of the existing client"
         )

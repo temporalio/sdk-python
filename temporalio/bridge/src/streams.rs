@@ -5,8 +5,11 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyType};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use temporalio_sdk_core::StreamRuntimes;
+use std::{
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
+};
+use temporalio_sdk_core::{StreamRuntimes, StreamRuntimesError, StreamSettings};
 use temporalio_streams::proto::{
     AppendRecordsRequest, AppendRecordsResponse, CreateStreamRequest, CreateStreamResponse,
     DescribeStreamRequest, DescribeStreamResponse, ReadRecordsRequest, ReadRecordsResponse,
@@ -199,10 +202,25 @@ fn store_limits(
         .map_err(|err| PyValueError::new_err(err.message))
 }
 
+/// The `retry_initial_interval`, `retry_max_interval` and `try_deadline` in milliseconds, and the
+/// `max_concurrent_requests`.
+type SettingsMillis = (u64, u64, u64, usize);
+
 #[derive(FromPyObject)]
 pub(crate) struct WorkerStreams {
     limits: Option<(usize, usize, usize)>,
+    settings: Option<SettingsMillis>,
+    store_settings: Vec<(String, SettingsMillis)>,
     stores: Vec<(String, Py<PyAny>)>,
+}
+
+fn stream_settings((first, max, deadline, requests): SettingsMillis) -> StreamSettings {
+    StreamSettings::builder()
+        .retry_initial_interval(Duration::from_millis(first))
+        .retry_max_interval(Duration::from_millis(max))
+        .try_deadline(Duration::from_millis(deadline))
+        .max_concurrent_requests(requests)
+        .build()
 }
 
 impl WorkerStreams {
@@ -219,6 +237,18 @@ impl WorkerStreams {
             let runtime = StreamRuntime::new(Arc::new(store), limits);
             (name, Arc::new(runtime))
         });
-        StreamRuntimes::new(runtimes).map_err(|err| PyValueError::new_err(err.to_string()))
+        let to_py = |err: StreamRuntimesError| PyValueError::new_err(err.to_string());
+        let mut runtimes = StreamRuntimes::new(runtimes).map_err(to_py)?;
+        if let Some(settings) = self.settings {
+            runtimes = runtimes
+                .with_settings(stream_settings(settings))
+                .map_err(to_py)?;
+        }
+        for (store, settings) in self.store_settings {
+            runtimes = runtimes
+                .with_store_settings(&store, stream_settings(settings))
+                .map_err(to_py)?;
+        }
+        Ok(runtimes)
     }
 }

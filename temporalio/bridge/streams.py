@@ -37,5 +37,11 @@ class WorkerStreams:
     limits: tuple[int, int, int] | None
     """The ``max_record_bytes``, the ``max_batch_bytes`` and the ``max_batch_records``
     of the Stream config, or ``None`` with no Stream config."""
+    settings: tuple[int, int, int, int] | None
+    """The ``retry_initial_interval``, ``retry_max_interval`` and ``try_deadline`` in
+    milliseconds, and the ``max_concurrent_requests``, of each Store with no settings
+    of its own, or ``None`` for Core's defaults."""
+    store_settings: Sequence[tuple[str, tuple[int, int, int, int]]]
+    """The settings of single Stores, by Store name, in the form of :py:attr:`settings`."""
     stores: Sequence[tuple[str, StoreCaller]]
     """The caller of each Stream Store that Workflow code can use, by Store name."""

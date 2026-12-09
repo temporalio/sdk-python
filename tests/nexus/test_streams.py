@@ -1488,3 +1488,24 @@ def test_next_read_resumes_after_the_last_returned_record(
     )
     next_request = temporalio.nexus.system._support.next_read_request(request, page)
     assert next_request is not None and next_request.after_offset == expected
+
+
+def test_a_store_setting_out_of_its_range_is_refused() -> None:
+    cases: list[dict[str, Any]] = [
+        {"retry_initial_interval": timedelta(0)},
+        {"retry_initial_interval": timedelta(seconds=3)},
+        {"try_deadline": timedelta(0)},
+        {"max_concurrent_requests": 0},
+    ]
+    for bad in cases:
+        with pytest.raises(ValueError):
+            temporalio.streams.StreamStoreSettings(**bad)
+    settings = temporalio.streams.StreamStoreSettings()
+    with pytest.raises(ValueError, match="isn't in stores"):
+        temporalio.streams.StreamConfig(
+            [FaultStore()], store_settings={"other": settings}
+        )
+    config = temporalio.streams.StreamConfig(
+        [FaultStore()], store_settings={"memory": settings}
+    )
+    assert config.store_settings["memory"] == settings

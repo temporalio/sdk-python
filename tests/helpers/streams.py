@@ -269,7 +269,7 @@ def stream_client(
     ]
     | None = None,
     data_converter: temporalio.converter.DataConverter | None = None,
-    **limits: int,
+    **limits: Any,
 ) -> temporalio.client.Client:
     """Return a client on the connection of ``client`` with the given Stream Stores
     and limits.

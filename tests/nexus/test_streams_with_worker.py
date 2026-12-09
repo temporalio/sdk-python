@@ -12,6 +12,7 @@ import temporalio.streams.workflow
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType, TaskQueueType
 from temporalio.api.streamservice.v1 import (
+    AppendRecordsRequest,
     CreateStreamRequest,
     ReadRecordsRequest,
 )
@@ -172,6 +173,30 @@ class _LocalProducerWorkflow:
             activity_id=original_id,
             start_to_close_timeout=timedelta(seconds=10),
         )
+
+
+async def test_the_store_settings_of_the_config_reach_core(client: Client) -> None:
+    store, writing = FaultStore(), Hold()
+    quick = temporalio.streams.StreamStoreSettings(
+        retry_initial_interval=timedelta(milliseconds=50),
+        retry_max_interval=timedelta(milliseconds=50),
+        try_deadline=timedelta(milliseconds=200),
+    )
+    config = client.config()
+    config["stream_config"] = temporalio.streams.StreamConfig(
+        [store], store_settings={store.name(): quick}
+    )
+    client = Client(**config)
+    calls: list[list[Any]] = [["create", "settings", 0], ["append", "settings", [1]]]
+    store.faults["append_records"].append(writing)
+    # With the default try deadline of 5 s, Core would resend the held append only after
+    # this timeout.
+    async with asyncio.timeout(4):
+        ran = await run(client, RunOptions(_CallsWorkflow, [calls]))
+    assert writing.cancelled.is_set()
+    appends = [r for r in store.requests if isinstance(r, AppendRecordsRequest)]
+    assert len(appends) == 2
+    assert ran.result[-1][0] != "error"
 
 
 async def test_local_activity_producers_survive_timer_retries_and_worker_restart(

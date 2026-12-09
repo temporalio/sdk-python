@@ -5,6 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 import temporalio.api.sdk.v1
 import temporalio.api.streamservice.v1
@@ -163,6 +164,66 @@ class StreamSelectContext:
 
 
 @dataclass(frozen=True)
+class StreamStoreSettings:
+    """How a Worker retries the Store calls of Workflow code, and how many requests it
+    has in flight to a Store.
+
+    SDK Core makes the Store calls of Workflow code and applies these settings to each
+    Store separately. It retries a call while the Store raises ``STORE_UNAVAILABLE``
+    or doesn't answer within :py:attr:`try_deadline`. Client and Activity code make one
+    try per call, so these settings don't apply to them.
+
+    .. warning::
+        This API is experimental and subject to change.
+    """
+
+    retry_initial_interval: timedelta = timedelta(milliseconds=100)
+    """Wait after the first failed try. Each later wait doubles, up to
+    :py:attr:`retry_max_interval`, and varies by up to 20%. Must be more than zero
+    and at most :py:attr:`retry_max_interval`.
+    """
+
+    retry_max_interval: timedelta = timedelta(seconds=2)
+    """Longest wait between tries, before the variation."""
+
+    try_deadline: timedelta = timedelta(seconds=5)
+    """How long each try waits for the Store. Must be more than zero."""
+
+    max_concurrent_requests: int = 100
+    """The most requests that a Worker has in flight to the Store at once. A call
+    over the limit waits for a free slot. Must be at least one.
+    """
+
+    def __post_init__(self) -> None:
+        """Check the settings in the constructor.
+
+        Raises :exc:`ValueError` for a value out of its range.
+        """
+        if not timedelta(0) < self.retry_initial_interval <= self.retry_max_interval:
+            raise ValueError(
+                "StreamStoreSettings.retry_initial_interval must be more than zero and "
+                "at most retry_max_interval."
+            )
+        if self.try_deadline <= timedelta(0):
+            raise ValueError("StreamStoreSettings.try_deadline must be more than zero.")
+        if self.max_concurrent_requests < 1:
+            raise ValueError(
+                "StreamStoreSettings.max_concurrent_requests must be at least one."
+            )
+
+    def _millis(self) -> tuple[int, int, int, int]:
+        def millis(value: timedelta) -> int:
+            return max(1, round(value.total_seconds() * 1000))
+
+        return (
+            millis(self.retry_initial_interval),
+            millis(self.retry_max_interval),
+            millis(self.try_deadline),
+            self.max_concurrent_requests,
+        )
+
+
+@dataclass(frozen=True)
 class StreamConfig:
     """The Stream Stores of a client and its Workers.
 
@@ -170,8 +231,8 @@ class StreamConfig:
     :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
     gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for any violation.
 
-    A Worker gives Core the Store names and limits when it starts. So a client
-    that replaces the Worker's client must have the same ones.
+    A Worker gives Core the Store names, limits and Store settings when it starts.
+    So a client that replaces the Worker's client must have the same ones.
 
     .. warning::
         This API is experimental and subject to change.
@@ -210,13 +271,24 @@ class StreamConfig:
     least one.
     """
 
+    default_store_settings: StreamStoreSettings = StreamStoreSettings()
+    """How a Worker makes the Store calls of Workflow code, for each Store with no
+    entry in :py:attr:`store_settings`.
+    """
+
+    store_settings: Mapping[str, StreamStoreSettings] = field(default_factory=dict)
+    """How a Worker makes the Store calls of Workflow code, by Store name. An entry
+    replaces :py:attr:`default_store_settings` as a whole for its Store, and its name
+    must be the name of a Store in :py:attr:`stores`.
+    """
+
     def __post_init__(self) -> None:
         """Check the Stores and the limits in the constructor, so that a bad config
         fails before the first Stream call.
 
         Raises :exc:`ValueError` for no Store, a limit below one, several Stores
-        without a :py:attr:`store_selector`, an empty Store name, or a name that
-        two Stores share.
+        without a :py:attr:`store_selector`, an empty Store name, a name that two
+        Stores share, or Store settings for a name that no Store has.
         """
         if not self.stores:
             raise ValueError("StreamConfig.stores must contain at least one Store.")
@@ -243,6 +315,12 @@ class StreamConfig:
                     "Each Store must have a unique name."
                 )
             names.add(name)
+        unknown = sorted(set(self.store_settings) - names)
+        if unknown:
+            raise ValueError(
+                f"StreamConfig.store_settings names a Store that isn't in stores: "
+                f"'{unknown[0]}'."
+            )
 
     def _store(self, name: str) -> StreamStore:
         for store in self.stores:
@@ -268,3 +346,13 @@ class StreamConfig:
 
     def _limits(self) -> tuple[int, int, int]:
         return self.max_record_bytes, self.max_batch_bytes, self.max_batch_records
+
+    def _settings_for_core(
+        self,
+    ) -> tuple[
+        tuple[int, int, int, int], tuple[tuple[str, tuple[int, int, int, int]], ...]
+    ]:
+        return self.default_store_settings._millis(), tuple(
+            (name, settings._millis())
+            for name, settings in sorted(self.store_settings.items())
+        )
