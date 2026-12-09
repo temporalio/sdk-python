@@ -82,6 +82,7 @@ re-describing the schedule on this interval."""
 _EXECUTION_ENDED_REASON = "the execution ended before the fast-forward completed"
 """The server's ``failed_reason`` when a fast-forward's execution ended first."""
 
+
 SCHEDULE_FAST_FORWARD_POLL_TIMEOUT = timedelta(seconds=60)
 """Default deadline for :py:meth:`TimeSkipper.poll_schedule_fast_forward`."""
 
@@ -274,6 +275,17 @@ class TimeSkipper:
                 == FastForwardPollingResult.FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_COMPLETED
             ):
                 return True
+            if (
+                resp.fast_forward_polling_result
+                == FastForwardPollingResult.FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE
+            ):
+                # The execution ended before the fast-forward reached its
+                # target, so the time that was asked for was never skipped.
+                raise FastForwardInterruptedError(
+                    f"fast-forward {fast_forward_id!r} on workflow "
+                    f"{handle.id!r} was interrupted: "
+                    f"{resp.failed_reason or _EXECUTION_ENDED_REASON}"
+                )
             if (
                 resp.fast_forward_polling_result
                 == FastForwardPollingResult.FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED
