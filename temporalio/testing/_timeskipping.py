@@ -192,7 +192,7 @@ class TimeSkipper:
                 seconds as a ``float``). If ``None``, enable unbounded
                 skipping and wait for the workflow to terminate.
             enable_propagation: Apply the fast-forward's target time to this
-                workflow's children too. Must be present and non-zero.
+                workflow's children too. Requires a ``duration``.
 
         Returns:
             For a bounded ``duration``: True if the fast-forward completes.
@@ -201,18 +201,19 @@ class TimeSkipper:
             terminal event).
 
         Raises:
-            ValueError: If ``enable_propagation`` is set without a ``duration``.
+            ValueError: If ``duration`` is zero or negative, or if
+                ``enable_propagation`` is set without a ``duration``.
             FastForwardInterruptedError: If the workflow chain ends before the
                 fast-forward reaches its target.
             RuntimeError: If a later fast-forward overrides this one.
         """
         if duration is not None and not isinstance(duration, timedelta):
             duration = timedelta(seconds=duration)
+        if duration is not None and duration <= timedelta(0):
+            raise ValueError(f"fast_forward needs a positive duration, got {duration}")
         if duration is None:
             if enable_propagation:
-                raise ValueError(
-                    "enable_propagation needs a non-zero duration"
-                )
+                raise ValueError("enable_propagation needs a duration")
             return await self._wait_for_unbounded_fast_forward_completion(handle)
         fast_forward_id = str(uuid.uuid4())
         await self._update_time_skipping_config(

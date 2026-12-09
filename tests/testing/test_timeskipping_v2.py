@@ -842,6 +842,17 @@ async def test_fast_forward_propagation_requires_duration(
     assert "enable_propagation needs a duration" in str(err.value)
 
 
+async def test_fast_forward_rejects_a_non_positive_duration(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """The server requires a positive duration; fail before the round trip."""
+    handle = ts_env.client.get_workflow_handle(f"wf-{uuid.uuid4()}")
+    with pytest.raises(ValueError, match="needs a positive duration"):
+        await ts_env.fast_forward(handle, timedelta(0))
+    with pytest.raises(ValueError, match="needs a positive duration"):
+        await ts_env.fast_forward(handle, timedelta(seconds=-1))
+
+
 async def test_fast_forward_propagation_is_stamped_on_the_config(
     ts_env: WorkflowEnvironment,
 ) -> None:

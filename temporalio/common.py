@@ -1464,7 +1464,7 @@ class FastForwardConfig:
 
     enable_propagation: bool = False
     """If true, this fast-forward's target time also applies to executions
-    started by this one — a parent's child workflows, or a schedule's actions.
+    started by this one — a parent's child workflows, or a schedule's actions."""
 
     def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
         proto = temporalio.api.common.v1.FastForwardConfig(
