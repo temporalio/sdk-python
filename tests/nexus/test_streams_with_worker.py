@@ -177,26 +177,33 @@ class _LocalProducerWorkflow:
 
 async def test_the_store_settings_of_the_config_reach_core(client: Client) -> None:
     store, writing = FaultStore(), Hold()
+    slow = temporalio.streams.StreamStoreSettings(try_deadline=timedelta(minutes=1))
     quick = temporalio.streams.StreamStoreSettings(
         retry_initial_interval=timedelta(milliseconds=50),
         retry_max_interval=timedelta(milliseconds=50),
         try_deadline=timedelta(milliseconds=200),
     )
-    config = client.config()
-    config["stream_config"] = temporalio.streams.StreamConfig(
-        [store], store_settings={store.name(): quick}
+    client = stream_client(
+        client,
+        store,
+        default_store_settings=slow,
+        store_settings={store.name(): quick},
     )
-    client = Client(**config)
     calls: list[list[Any]] = [["create", "settings", 0], ["append", "settings", [1]]]
     store.faults["append_records"].append(writing)
-    # With the default try deadline of 5 s, Core would resend the held append only after
-    # this timeout.
-    async with asyncio.timeout(4):
+    # Under the default's try deadline of 1 minute, Core would resend the held append
+    # only after this timeout. So the entry of the Store must win.
+    async with asyncio.timeout(20):
         ran = await run(client, RunOptions(_CallsWorkflow, [calls]))
     assert writing.cancelled.is_set()
-    appends = [r for r in store.requests if isinstance(r, AppendRecordsRequest)]
-    assert len(appends) == 2
-    assert ran.result[-1][0] != "error"
+    appends = [
+        request_id
+        for request, request_id in store.calls
+        if isinstance(request, AppendRecordsRequest)
+    ]
+    # The resend keeps the request id of the try that the deadline cut off.
+    assert len(appends) == 2 and appends[0] == appends[1]
+    assert ran.result == [["memory", True], ["0000000000000001", "0000000000000001"]]
 
 
 async def test_local_activity_producers_survive_timer_retries_and_worker_restart(

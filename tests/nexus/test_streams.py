@@ -1490,16 +1490,37 @@ def test_next_read_resumes_after_the_last_returned_record(
     assert next_request is not None and next_request.after_offset == expected
 
 
-def test_a_store_setting_out_of_its_range_is_refused() -> None:
-    cases: list[dict[str, Any]] = [
-        {"retry_initial_interval": timedelta(0)},
-        {"retry_initial_interval": timedelta(seconds=3)},
-        {"try_deadline": timedelta(0)},
-        {"max_concurrent_requests": 0},
-    ]
-    for bad in cases:
-        with pytest.raises(ValueError):
-            temporalio.streams.StreamStoreSettings(**bad)
+@pytest.mark.parametrize(
+    "bad, error",
+    [
+        ({"retry_initial_interval": timedelta(0)}, ValueError),
+        ({"retry_initial_interval": timedelta(microseconds=999)}, ValueError),
+        ({"retry_initial_interval": timedelta(seconds=3)}, ValueError),
+        ({"try_deadline": timedelta(0)}, ValueError),
+        ({"try_deadline": timedelta(microseconds=999)}, ValueError),
+        ({"max_concurrent_requests": 0}, ValueError),
+        ({"max_concurrent_requests": True}, TypeError),
+        ({"max_concurrent_requests": 2.0}, TypeError),
+    ],
+)
+def test_a_store_setting_out_of_its_range_is_refused(
+    bad: dict[str, Any], error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        temporalio.streams.StreamStoreSettings(**bad)
+
+
+def test_store_settings_reach_core_in_whole_milliseconds() -> None:
+    settings = temporalio.streams.StreamStoreSettings(
+        retry_initial_interval=timedelta(milliseconds=1),
+        retry_max_interval=timedelta(microseconds=2999),
+        try_deadline=timedelta(seconds=1, microseconds=500),
+        max_concurrent_requests=1,
+    )
+    assert settings._millis() == (1, 2, 1000, 1)
+
+
+def test_store_settings_must_name_a_store() -> None:
     settings = temporalio.streams.StreamStoreSettings()
     with pytest.raises(ValueError, match="isn't in stores"):
         temporalio.streams.StreamConfig(
@@ -1509,3 +1530,40 @@ def test_a_store_setting_out_of_its_range_is_refused() -> None:
         [FaultStore()], store_settings={"memory": settings}
     )
     assert config.store_settings["memory"] == settings
+
+
+def test_a_new_client_must_keep_the_store_settings() -> None:
+    check = temporalio.worker._workflow_streams._check_stream_swap
+    slow = temporalio.streams.StreamStoreSettings(try_deadline=timedelta(minutes=1))
+
+    def config(**settings: Any) -> temporalio.streams.StreamConfig:
+        return temporalio.streams.StreamConfig(
+            [FaultStore(), FaultStore("other")],
+            store_selector=lambda _: FaultStore(),
+            **settings,
+        )
+
+    check(config(), config())
+    check(
+        config(store_settings={"memory": slow}), config(store_settings={"memory": slow})
+    )
+    # Both give each Store the same settings.
+    check(
+        config(store_settings={"memory": temporalio.streams.StreamStoreSettings()}),
+        config(),
+    )
+    check(
+        config(default_store_settings=slow, store_settings={"memory": slow}),
+        config(store_settings={"memory": slow, "other": slow}),
+    )
+    refused: list[dict[str, Any]] = [
+        {"default_store_settings": slow},
+        {"store_settings": {"memory": slow}},
+        {"store_settings": {"other": slow}},
+    ]
+    for settings in refused:
+        with failure_note(f"settings: {settings}"):
+            with pytest.raises(ValueError, match="Store settings"):
+                check(config(), config(**settings))
+            with pytest.raises(ValueError, match="Store settings"):
+                check(config(**settings), config())

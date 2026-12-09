@@ -343,7 +343,11 @@ def _stream_error_from_failure(
 
 def _for_core(
     stream_config: temporalio.streams.StreamConfig | None,
-) -> tuple[set[str], tuple[int, int, int] | None, Any]:
+) -> tuple[
+    set[str],
+    tuple[int, int, int] | None,
+    temporalio.streams._store._SettingsForCore | None,
+]:
     if stream_config is None:
         return set(), None, None
     return (
@@ -382,8 +386,8 @@ def _check_stream_swap(  # pyright: ignore[reportUnusedFunction]
     existing: temporalio.streams.StreamConfig | None,
     new: temporalio.streams.StreamConfig | None,
 ) -> None:
-    names, limits, settings = _for_core(existing)
-    new_names, new_limits, new_settings = _for_core(new)
+    names, limits, _ = _for_core(existing)
+    new_names, new_limits, _ = _for_core(new)
     if new_names != names:
         raise ValueError(
             "New client does not have the Stream Stores of the existing client"
@@ -392,7 +396,20 @@ def _check_stream_swap(  # pyright: ignore[reportUnusedFunction]
         raise ValueError(
             "New client does not have the Stream limits of the existing client"
         )
-    if new_settings != settings:
+    if _store_settings(existing, names) != _store_settings(new, names):
         raise ValueError(
             "New client does not have the Stream Store settings of the existing client"
         )
+
+
+def _store_settings(
+    stream_config: temporalio.streams.StreamConfig | None, names: set[str]
+) -> dict[str, temporalio.streams._store._SettingsMillis]:
+    """Return the settings that Core uses for each Store, by Store name."""
+    if stream_config is None:
+        return {}
+    default = stream_config.default_store_settings
+    return {
+        name: stream_config.store_settings.get(name, default)._millis()
+        for name in names
+    }

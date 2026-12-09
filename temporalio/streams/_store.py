@@ -6,9 +6,22 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import TypeAlias
 
 import temporalio.api.sdk.v1
 import temporalio.api.streamservice.v1
+
+_SettingsMillis: TypeAlias = tuple[int, int, int, int]
+"""The ``retry_initial_interval``, ``retry_max_interval`` and ``try_deadline`` of
+:py:class:`StreamStoreSettings` in milliseconds, and its ``max_concurrent_requests``.
+"""
+
+_SettingsForCore: TypeAlias = tuple[
+    _SettingsMillis, tuple[tuple[str, _SettingsMillis], ...]
+]
+"""The :py:attr:`StreamConfig.default_store_settings`, and the
+:py:attr:`StreamConfig.store_settings` by Store name, in the form that Core takes.
+"""
 
 
 class StreamStore(ABC):
@@ -170,8 +183,13 @@ class StreamStoreSettings:
 
     SDK Core makes the Store calls of Workflow code and applies these settings to each
     Store separately. It retries a call while the Store raises ``STORE_UNAVAILABLE``
-    or doesn't answer within :py:attr:`try_deadline`. Client and Activity code make one
-    try per call, so these settings don't apply to them.
+    or doesn't answer within :py:attr:`try_deadline`. If a call is still retrying when
+    its Workflow Task heartbeats, Core fails the task, and the server retries the task
+    later. Client and Activity code make one try per call, so these settings don't
+    apply to them.
+
+    Core gets each duration in whole milliseconds, so it drops any part below 1
+    millisecond.
 
     .. warning::
         This API is experimental and subject to change.
@@ -179,15 +197,15 @@ class StreamStoreSettings:
 
     retry_initial_interval: timedelta = timedelta(milliseconds=100)
     """Wait after the first failed try. Each later wait doubles, up to
-    :py:attr:`retry_max_interval`, and varies by up to 20%. Must be more than zero
-    and at most :py:attr:`retry_max_interval`.
+    :py:attr:`retry_max_interval`, and varies by up to 20%. Must be at least 1
+    millisecond and at most :py:attr:`retry_max_interval`.
     """
 
     retry_max_interval: timedelta = timedelta(seconds=2)
     """Longest wait between tries, before the variation."""
 
     try_deadline: timedelta = timedelta(seconds=5)
-    """How long each try waits for the Store. Must be more than zero."""
+    """How long each try waits for the Store. Must be at least 1 millisecond."""
 
     max_concurrent_requests: int = 100
     """The most requests that a Worker has in flight to the Store at once. A call
@@ -197,28 +215,35 @@ class StreamStoreSettings:
     def __post_init__(self) -> None:
         """Check the settings in the constructor.
 
-        Raises :exc:`ValueError` for a value out of its range.
+        Raises :exc:`ValueError` for a value out of its range, and :exc:`TypeError`
+        for a :py:attr:`max_concurrent_requests` that isn't an ``int``.
         """
-        if not timedelta(0) < self.retry_initial_interval <= self.retry_max_interval:
+        millisecond = timedelta(milliseconds=1)
+        if not millisecond <= self.retry_initial_interval <= self.retry_max_interval:
             raise ValueError(
-                "StreamStoreSettings.retry_initial_interval must be more than zero and "
-                "at most retry_max_interval."
+                "StreamStoreSettings.retry_initial_interval must be at least 1 "
+                "millisecond and at most retry_max_interval."
             )
-        if self.try_deadline <= timedelta(0):
-            raise ValueError("StreamStoreSettings.try_deadline must be more than zero.")
-        if self.max_concurrent_requests < 1:
+        if self.try_deadline < millisecond:
+            raise ValueError(
+                "StreamStoreSettings.try_deadline must be at least 1 millisecond."
+            )
+        requests = self.max_concurrent_requests
+        if isinstance(requests, bool) or not isinstance(requests, int):
+            raise TypeError(
+                "StreamStoreSettings.max_concurrent_requests must be an int."
+            )
+        if requests < 1:
             raise ValueError(
                 "StreamStoreSettings.max_concurrent_requests must be at least one."
             )
 
-    def _millis(self) -> tuple[int, int, int, int]:
-        def millis(value: timedelta) -> int:
-            return max(1, round(value.total_seconds() * 1000))
-
+    def _millis(self) -> _SettingsMillis:
+        millisecond = timedelta(milliseconds=1)
         return (
-            millis(self.retry_initial_interval),
-            millis(self.retry_max_interval),
-            millis(self.try_deadline),
+            self.retry_initial_interval // millisecond,
+            self.retry_max_interval // millisecond,
+            self.try_deadline // millisecond,
             self.max_concurrent_requests,
         )
 
@@ -347,11 +372,7 @@ class StreamConfig:
     def _limits(self) -> tuple[int, int, int]:
         return self.max_record_bytes, self.max_batch_bytes, self.max_batch_records
 
-    def _settings_for_core(
-        self,
-    ) -> tuple[
-        tuple[int, int, int, int], tuple[tuple[str, tuple[int, int, int, int]], ...]
-    ]:
+    def _settings_for_core(self) -> _SettingsForCore:
         return self.default_store_settings._millis(), tuple(
             (name, settings._millis())
             for name, settings in sorted(self.store_settings.items())
