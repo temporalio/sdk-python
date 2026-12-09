@@ -3,9 +3,9 @@
 > This package is experimental. Its API can change.
 
 Configure Stores with `stream_config=temporalio.streams.StreamConfig(stores=[...])`. Use
-`create_stream` or `get_stream` on the client or `temporalio.workflow` to get a `Stream`. The
-`temporalio.streams` package explains Stores, Producers, attempts, request ids, fencing and
-offsets.
+`create_stream` or `get_stream` on the client or in `temporalio.streams.workflow` to get a
+`Stream`. The `temporalio.streams` package explains Stores, Producers, attempts, request ids,
+fencing and offsets.
 
 ## Keep a Producer across attempts
 

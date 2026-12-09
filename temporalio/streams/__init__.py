@@ -29,6 +29,13 @@ The rules of :py:class:`StreamStore` use these ideas:
     This package is experimental and subject to change.
 """
 
+# BEGIN GENERATED NEXUS SYSTEM EXPORTS
+from temporalio.nexus.system.stream_service.client import (
+    Stream,
+    StreamServiceClientExtension,
+)
+
+# END GENERATED NEXUS SYSTEM EXPORTS
 from ._errors import StreamError
 from ._producer import current_producer
 from ._store import (
@@ -45,4 +52,8 @@ __all__ = [
     "StreamStore",
     "StreamStoreCallContext",
     "current_producer",
+    # BEGIN GENERATED NEXUS SYSTEM __ALL__
+    "Stream",
+    "StreamServiceClientExtension",
+    # END GENERATED NEXUS SYSTEM __ALL__
 ]
