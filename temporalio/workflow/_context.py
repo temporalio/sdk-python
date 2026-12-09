@@ -1037,6 +1037,11 @@ async def wait_condition(
     This function returns when the callback returns true (invoked each loop
     iteration) or the timeout has been reached.
 
+    If several tasks wait on the same condition, a single state change can
+    wake them all. Another task may change that state before a waiter resumes.
+    Recheck shared state before consuming it, or use an
+    :py:class:`asyncio.Queue` to deliver each item to a single consumer.
+
     Importantly, using `None` value for ``timeout`` means that no Temporal timer is created. This
     means changing from `None` to a positive value (or the inverse) constitutes a nondeterministic
     change to workflow code. Using ``0`` will cause this function to immediately throw a timeout and
