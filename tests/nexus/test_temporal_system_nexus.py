@@ -190,6 +190,7 @@ def test_signal_with_start_storage_target() -> None:
         id="target-workflow-id",
         task_queue="target-task-queue",
         signal="test-signal",
+        id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         namespace="target-namespace",
         id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
     )
@@ -235,6 +236,7 @@ def test_system_nexus_store_context(
         id="target-id",
         task_queue="target-queue",
         signal="append",
+        id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         namespace="target-namespace",
     )
     instance = SimpleNamespace(
