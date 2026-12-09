@@ -7,11 +7,21 @@
 on the client or `temporalio.workflow` to get a `Stream`. The `temporalio.streams` module explains
 Stores, Producers, attempts, request ids, fencing and offsets.
 
-## Store a Producer
+## Keep a Producer across attempts
 
-`current_producer()` returns the running Activity attempt's Producer. Use
-`as_producer` to restore it from heartbeat details. Pass the restored value as
-`append(..., producer=...)` when resumed work must keep that Producer.
+`current_producer()` returns the running Activity attempt's Producer. To keep it in a
+later attempt, store it and pass it back as `append(..., producer=...)`. Heartbeat
+details come back without a type hint, so heartbeat the Producer as a payload and
+convert it back with the `Producer` type:
+
+```python
+converter = activity.payload_converter()
+activity.heartbeat(converter.to_payload(current_producer()))
+
+# In a later attempt:
+details = activity.info().heartbeat_details
+producer = converter.from_payload(details[0], Producer) if details else None
+```
 
 ## Read a Stream
 

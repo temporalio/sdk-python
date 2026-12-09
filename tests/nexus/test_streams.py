@@ -14,6 +14,7 @@ import temporalio.api.stream.v1
 import temporalio.contrib.streams
 import temporalio.converter
 import temporalio.nexus.system._support
+import temporalio.nexus.system.stream_service
 import temporalio.testing
 
 
@@ -131,11 +132,6 @@ def test_a_writer_keeps_its_identity_and_attempt(kind: str, event_id: int) -> No
     )
     producer = _default_producer(writer)
     assert _producer_proto(producer) == _expected_producer(writer)
-    converter = temporalio.converter.PayloadConverter.default
-    # Code can decode heartbeat details without a type hint, and then gets the proto.
-    [stored] = converter.from_payloads(converter.to_payloads([producer]))
-    assert temporalio.contrib.streams.as_producer(stored) == producer
-    assert temporalio.contrib.streams.as_producer(producer) is producer
 
 
 def test_a_local_activity_requires_its_origin_to_identify_a_stream_producer() -> None:
@@ -155,4 +151,31 @@ def test_a_workflow_producer_preserves_the_task_id_and_attempt() -> None:
     task.namespace, task.workflow_id, task.run_id = "ns", "workflow", "run"
     task.workflow_task_id = 11
     task.attempt.started_event_id, task.attempt.attempt = 37, 2
-    assert _producer_proto(temporalio.contrib.streams.as_producer(proto)) == proto
+    converter = temporalio.converter.DataConverter.default
+    producer = temporalio.nexus.system._support.model_from_proto(
+        proto,
+        temporalio.nexus.system.stream_service.Producer,
+        converter.payload_converter,
+        converter.failure_converter,
+    )
+    assert _producer_proto(producer) == proto
+
+
+async def test_a_producer_heartbeated_as_a_payload_comes_back_with_its_type() -> None:
+    converter = temporalio.converter.DataConverter.default
+    producer = temporalio.nexus.system.stream_service.Producer(
+        kind=temporalio.nexus.system.stream_service.ProducerKindClient(
+            temporalio.nexus.system.stream_service.ClientProducer(
+                namespace="ns", id="client"
+            )
+        )
+    )
+    # A heartbeat encodes its details with the data converter, and the next attempt
+    # decodes them with no type hint.
+    [detail] = await converter.decode(
+        await converter.encode([converter.payload_converter.to_payload(producer)])
+    )
+    restored = converter.payload_converter.from_payload(
+        detail, temporalio.nexus.system.stream_service.Producer
+    )
+    assert restored == producer
