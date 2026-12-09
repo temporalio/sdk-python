@@ -13,13 +13,12 @@ class StreamStore(ABC):
     """Base class for a Store, which keeps the Records of Streams.
 
     Clients and Workers on different event loops can share a Store, and Workflow
-    threads call :py:meth:`name`, so make each method safe for concurrent calls,
-    including calls from other threads. Make create and append idempotent for the
-    request ids, because callers resend them.
+    threads call :py:meth:`name`, so make each method concurrent-safe/thread-safe.
+    Make create and append idempotent for the request ids, because callers resend them.
 
     A Workflow that replays reads its Records again and must get the same ones.
     So keep Records for as long as a Workflow History can replay them,
-    and pick a retention that covers that time.
+    and pick a long-enough retention.
 
     Raise :py:class:`temporalio.streams.StreamError` for Store errors. The SDK
     turns any other exception into a ``STORE_UNAVAILABLE`` error.
@@ -69,14 +68,13 @@ class StreamStore(ABC):
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """Append one batch of Records from one Producer.
 
-        Write the whole batch or none of it, with its Records next to each other
-        in request order. Keep each Record's body, Producer and attempt, because
-        readers get them back.
+        Write the whole batch as a consecutive list of Records in request order. Keep
+        each Record's body, Producer and attempt, because readers get them back.
 
-        Give each Record a nonempty offset of at most 1,024 bytes. Offsets compare
-        as bytes, and a later Record has a larger offset. Never add a Record at or
-        below an offset that a response already returned, because a reader that
-        got that offset would miss the new Record.
+        Give each Record a nonempty offset. Offsets compare as bytes, and a later
+        Record has a larger offset. Never add a Record at or below an offset that a
+        response already returned, because a reader that got that offset would miss
+        the new Record.
 
         A resend has the same Producer, attempt and nonempty ``request_id``.
         Keep the recent request ids of each Producer, at least the one of its last
