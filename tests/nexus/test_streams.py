@@ -1537,9 +1537,10 @@ def test_a_new_client_must_keep_the_store_settings() -> None:
     slow = temporalio.streams.StreamStoreSettings(try_deadline=timedelta(minutes=1))
 
     def config(**settings: Any) -> temporalio.streams.StreamConfig:
+        memory = FaultStore()
         return temporalio.streams.StreamConfig(
-            [FaultStore(), FaultStore("other")],
-            store_selector=lambda _: FaultStore(),
+            [memory, FaultStore("other")],
+            store_selector=lambda _: memory,
             **settings,
         )
 
