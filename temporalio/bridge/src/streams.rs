@@ -79,8 +79,8 @@ impl PythonStore {
     async fn call<Request, Response, R>(
         &self,
         operation: &'static str,
-        request: Request,
-        request_id: Option<String>,
+        request: &Request,
+        request_id: Option<&str>,
     ) -> Result<Response, StreamError<R>>
     where
         Request: Message,
@@ -158,33 +158,33 @@ fn stream_error_type(py: Python<'_>) -> PyResult<&Bound<'_, PyType>> {
 }
 
 impl StreamStore for PythonStore {
-    fn create_stream(
-        &self,
-        request: CreateStreamRequest,
-        request_id: String,
-    ) -> BoxFuture<'_, Result<CreateStreamResponse, CreateError>> {
+    fn create_stream<'a>(
+        &'a self,
+        request: &'a CreateStreamRequest,
+        request_id: &'a str,
+    ) -> BoxFuture<'a, Result<CreateStreamResponse, CreateError>> {
         Box::pin(self.call("CreateStream", request, Some(request_id)))
     }
 
-    fn append_records(
-        &self,
-        request: AppendRecordsRequest,
-        request_id: String,
-    ) -> BoxFuture<'_, Result<AppendRecordsResponse, AppendError>> {
+    fn append_records<'a>(
+        &'a self,
+        request: &'a AppendRecordsRequest,
+        request_id: &'a str,
+    ) -> BoxFuture<'a, Result<AppendRecordsResponse, AppendError>> {
         Box::pin(self.call("AppendRecords", request, Some(request_id)))
     }
 
-    fn read_records(
-        &self,
-        request: ReadRecordsRequest,
-    ) -> BoxFuture<'_, Result<ReadRecordsResponse, ReadError>> {
+    fn read_records<'a>(
+        &'a self,
+        request: &'a ReadRecordsRequest,
+    ) -> BoxFuture<'a, Result<ReadRecordsResponse, ReadError>> {
         Box::pin(self.call("ReadRecords", request, None))
     }
 
-    fn describe_stream(
-        &self,
-        request: DescribeStreamRequest,
-    ) -> BoxFuture<'_, Result<DescribeStreamResponse, DescribeError>> {
+    fn describe_stream<'a>(
+        &'a self,
+        request: &'a DescribeStreamRequest,
+    ) -> BoxFuture<'a, Result<DescribeStreamResponse, DescribeError>> {
         Box::pin(self.call("DescribeStream", request, None))
     }
 }
