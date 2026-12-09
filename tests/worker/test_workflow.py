@@ -2989,7 +2989,7 @@ class UpsertSearchAttributesEncodeFailureWorkflow:
             if typed:
                 workflow.upsert_search_attributes(
                     [
-                        SearchAttributeWorkflow.keyword_attribute.value_set("keyword1"),
+                        SearchAttributeWorkflow.keyword_attribute.value_set("keyword2"),
                         SearchAttributeWorkflow.datetime_attribute.value_set(
                             naive_datetime
                         ),
@@ -2998,7 +2998,7 @@ class UpsertSearchAttributesEncodeFailureWorkflow:
             else:
                 workflow.upsert_search_attributes(
                     {
-                        SearchAttributeWorkflow.keyword_attribute.name: ["keyword1"],
+                        SearchAttributeWorkflow.keyword_attribute.name: ["keyword2"],
                         SearchAttributeWorkflow.datetime_attribute.name: [
                             naive_datetime
                         ],
@@ -3007,8 +3007,26 @@ class UpsertSearchAttributesEncodeFailureWorkflow:
             error = None
         except ValueError as err:
             error = str(err)
+        after_failure = self._serializable_search_attributes()
+
+        # A valid upsert after the failed one must still be applied
+        valid_datetime = datetime(2001, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+        if typed:
+            workflow.upsert_search_attributes(
+                [SearchAttributeWorkflow.datetime_attribute.value_set(valid_datetime)]
+            )
+        else:
+            workflow.upsert_search_attributes(
+                {SearchAttributeWorkflow.datetime_attribute.name: [valid_datetime]}
+            )
         return {
             "error": error,
+            "after_failure": after_failure,
+            "after_update": self._serializable_search_attributes(),
+        }
+
+    def _serializable_search_attributes(self) -> dict[str, Any]:
+        return {
             "untyped": search_attributes_to_serializable(
                 workflow.info().search_attributes
             ),
@@ -3030,6 +3048,9 @@ async def test_workflow_upsert_search_attributes_encode_failure(
         SearchAttributeWorkflow.keyword_attribute,
         SearchAttributeWorkflow.datetime_attribute,
     )
+    keyword_name = SearchAttributeWorkflow.keyword_attribute.name
+    datetime_name = SearchAttributeWorkflow.datetime_attribute.name
+    valid_datetime = datetime(2001, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
     async with new_worker(
         client, UpsertSearchAttributesEncodeFailureWorkflow
     ) as worker:
@@ -3038,18 +3059,51 @@ async def test_workflow_upsert_search_attributes_encode_failure(
             typed,
             id=f"workflow-{uuid.uuid4()}",
             task_queue=worker.task_queue,
+            search_attributes=TypedSearchAttributes(
+                [
+                    SearchAttributePair(
+                        SearchAttributeWorkflow.keyword_attribute, "keyword1"
+                    )
+                ]
+            ),
         )
-        # A failed upsert must not partially update info or send a command
+        # A failed upsert must not partially update info, and a later valid
+        # upsert must apply on top of the existing attributes
         assert {
             "error": "Timezone must be present on all search attribute dates",
-            "untyped": {},
-            "typed": {},
+            "after_failure": {
+                "untyped": {keyword_name: ["keyword1"]},
+                "typed": {keyword_name: "keyword1"},
+            },
+            "after_update": {
+                "untyped": {
+                    keyword_name: ["keyword1"],
+                    datetime_name: [str(valid_datetime)],
+                },
+                "typed": {
+                    keyword_name: "keyword1",
+                    datetime_name: str(valid_datetime),
+                },
+            },
         } == await handle.result()
+
+        # Only the valid upsert sends a command, and it only has its own key
         history = await handle.fetch_history()
-        assert not any(
-            event.HasField("upsert_workflow_search_attributes_event_attributes")
+        upserted_keys = [
+            set(
+                event.upsert_workflow_search_attributes_event_attributes.search_attributes.indexed_fields
+            )
             for event in history.events
-        )
+            if event.HasField("upsert_workflow_search_attributes_event_attributes")
+        ]
+        assert [{datetime_name}] == upserted_keys
+
+        # The server has the existing keyword and the valid datetime
+        attrs = (await handle.describe()).typed_search_attributes
+        assert {
+            keyword_name: "keyword1",
+            datetime_name: valid_datetime,
+        } == {p.key.name: p.value for p in attrs if p.key.name.startswith(sa_prefix)}
 
 
 @workflow.defn
