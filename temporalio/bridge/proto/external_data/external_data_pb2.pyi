@@ -181,9 +181,10 @@ global___PatchedMarkerData = PatchedMarkerData
 
 @typing.final
 class StreamAppendMarkerData(google.protobuf.message.Message):
-    """The JSON data of a `core_stream_append` marker. Core records one marker per activation that
-    delivers append results, holding all of that activation's results. Replay delivers the results
-    from the marker in the same activation.
+    """The data of a `core_stream_append` marker. Core stores it as a JSON payload in the marker's
+    `data` detail, as it does for `LocalActivityMarkerData`, so the Temporal UI can show it. Core
+    records one marker per activation that delivers append results, holding all of that
+    activation's results. Replay delivers the results from the marker in the same activation.
 
     A marker with no results is recorded when a Workflow Task completes while a live append is still
     waiting for its result, unless the task already has a Stream marker and no append that started
