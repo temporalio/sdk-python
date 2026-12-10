@@ -21,7 +21,6 @@ from temporalio.converter._extstore import (
     ExternalStorage,
     ExternalStorageError,
     StorageDriverStoreContext,
-    _external_storage_errors,
 )
 from temporalio.converter._failure_converter import (
     FailureConverter,
@@ -46,6 +45,16 @@ def _is_reference_payload(p: temporalio.api.common.v1.Payload) -> bool:
         p.metadata.get("encoding") == b"json/protobuf"
         and p.metadata.get("messageType") == _REFERENCE_MESSAGE_TYPE
     )
+
+
+def _single_codec_result(
+    payloads: Sequence[temporalio.api.common.v1.Payload],
+) -> temporalio.api.common.v1.Payload:
+    if len(payloads) != 1:
+        raise ValueError(
+            f"Payload codec returned {len(payloads)} payloads for an external storage reference, expected 1"
+        )
+    return payloads[0]
 
 
 def _has_reference_marker(p: temporalio.api.common.v1.Payload) -> bool:
@@ -345,10 +354,9 @@ class DataConverter(WithSerializationContext):
         for i, payload in enumerate(encoded_payloads):
             if not _is_reference_payload(payload):
                 continue
-            async with _external_storage_errors(
-                "External storage reference encode failed"
-            ):
-                [encoded_reference] = await self.payload_codec.encode([payload])
+            encoded_reference = _single_codec_result(
+                await self.payload_codec.encode([payload])
+            )
             if not encoded_reference.external_payloads:
                 encoded_reference.external_payloads.extend(payload.external_payloads)
             encoded_reference.metadata[_REFERENCE_MARKER_KEY] = b"true"
@@ -373,10 +381,9 @@ class DataConverter(WithSerializationContext):
                 encoded_reference.CopyFrom(payload)
                 del encoded_reference.metadata[_REFERENCE_MARKER_KEY]
                 del encoded_reference.external_payloads[:]
-                async with _external_storage_errors(
-                    "External storage reference decode failed"
-                ):
-                    [reference] = await self.payload_codec.decode([encoded_reference])
+                reference = _single_codec_result(
+                    await self.payload_codec.decode([encoded_reference])
+                )
             if not _is_reference_payload(reference):
                 raise ExternalStorageError(
                     "[TMPRL1106] Encountered an encoded external storage reference that could not be decoded. "
