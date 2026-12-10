@@ -312,6 +312,26 @@ class PayloadVisitor:
         if o.HasField("result"):
             await self._visit_coresdk_nexus_NexusOperationResult(fs, o.result)
 
+    async def _visit_temporal_api_stream_v1_StreamRecord(
+        self, fs: VisitorFunctions, o: Any
+    ):
+        if o.HasField("body"):
+            await self._visit_temporal_api_common_v1_Payload(fs, o.body)
+
+    async def _visit_coresdk_workflow_activation_StreamPage(
+        self, fs: VisitorFunctions, o: Any
+    ):
+        for v in o.records:
+            await self._visit_temporal_api_stream_v1_StreamRecord(fs, v)
+
+    async def _visit_coresdk_workflow_activation_ResolveStreamRead(
+        self, fs: VisitorFunctions, o: Any
+    ):
+        if o.HasField("page"):
+            await self._visit_coresdk_workflow_activation_StreamPage(fs, o.page)
+        elif o.HasField("failed"):
+            await self._visit_temporal_api_failure_v1_Failure(fs, o.failed)
+
     async def _visit_coresdk_workflow_activation_WorkflowActivationJob(
         self, fs: VisitorFunctions, o: Any
     ):
@@ -356,6 +376,10 @@ class PayloadVisitor:
         elif o.HasField("resolve_nexus_operation"):
             await self._visit_coresdk_workflow_activation_ResolveNexusOperation(
                 fs, o.resolve_nexus_operation
+            )
+        elif o.HasField("resolve_stream_read"):
+            await self._visit_coresdk_workflow_activation_ResolveStreamRead(
+                fs, o.resolve_stream_read
             )
 
     async def _visit_coresdk_workflow_activation_WorkflowActivation(
@@ -684,12 +708,6 @@ class PayloadVisitor:
         self, fs: VisitorFunctions, o: Any
     ) -> None:
         pass
-
-    async def _visit_temporal_api_stream_v1_StreamRecord(
-        self, fs: VisitorFunctions, o: Any
-    ):
-        if o.HasField("body"):
-            await self._visit_temporal_api_common_v1_Payload(fs, o.body)
 
     async def _visit_temporal_api_streamservice_v1_ReadRecordsResponse(
         self, fs: VisitorFunctions, o: Any

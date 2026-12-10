@@ -340,3 +340,161 @@ class StreamFailure(google.protobuf.message.Message):
     ) -> None: ...
 
 global___StreamFailure = StreamFailure
+
+@typing.final
+class StreamReadMarkerData(google.protobuf.message.Message):
+    """The JSON data of a `core_stream_read` marker, one for each activation that delivers read
+    results. A page can be far larger than a History event may be, so the marker holds no Records.
+    For each page it holds the offset the page starts after, its Record count and a digest of the
+    Records. Replay reads the Records from the Store again and checks them against the digest. The
+    `bytes` fields are Base64 in the JSON.
+
+    A marker with no results is recorded when a Workflow Task completes with no other event while
+    Workflow code is waiting for a read. Without an event, replay can't tell where that task ended.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    READS_FIELD_NUMBER: builtins.int
+    @property
+    def reads(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___StreamReadResult
+    ]:
+        """The results this activation delivers to Workflow code."""
+
+    def __init__(
+        self,
+        *,
+        reads: collections.abc.Iterable[global___StreamReadResult] | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["reads", b"reads"]) -> None: ...
+
+global___StreamReadMarkerData = StreamReadMarkerData
+
+@typing.final
+class StreamReadResult(google.protobuf.message.Message):
+    """The result of one read, as given to Workflow code, without the Records."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_ID_FIELD_NUMBER: builtins.int
+    STORE_FIELD_NUMBER: builtins.int
+    ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
+    PAGE_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `ReadStream` command."""
+    stream_id: builtins.str
+    store: builtins.str
+    """The Store name in the command's `stream`, empty if it named none. Replay checks it and
+    `stream_id` against the command, and reads the Records again from that Store.
+    """
+    activation_index: builtins.int
+    """The index of the activation that delivers the result, counted from 0 within its Workflow
+    Task. Replay delivers the result in the activation with this index.
+    """
+    after_offset: builtins.bytes
+    """The `after_offset` of the command. Replay reads the page's Records after it."""
+    activation_sub_index: builtins.int
+    """The position of this result among the Stream results and Local Activity resolutions of its
+    activation, counted from 0. See `StreamAppendResult.activation_sub_index`.
+    """
+    @property
+    def page(self) -> global___StreamReadPage: ...
+    @property
+    def failure(self) -> global___StreamFailure: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream_id: builtins.str = ...,
+        store: builtins.str = ...,
+        activation_index: builtins.int = ...,
+        after_offset: builtins.bytes = ...,
+        page: global___StreamReadPage | None = ...,
+        failure: global___StreamFailure | None = ...,
+        activation_sub_index: builtins.int = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "failure", b"failure", "page", b"page", "result", b"result"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "activation_index",
+            b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
+            "after_offset",
+            b"after_offset",
+            "failure",
+            b"failure",
+            "page",
+            b"page",
+            "result",
+            b"result",
+            "seq",
+            b"seq",
+            "store",
+            b"store",
+            "stream_id",
+            b"stream_id",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["result", b"result"]
+    ) -> typing.Literal["page", "failure"] | None: ...
+
+global___StreamReadResult = StreamReadResult
+
+@typing.final
+class StreamReadPage(google.protobuf.message.Message):
+    """A page given to Workflow code, without its Records."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    RECORD_COUNT_FIELD_NUMBER: builtins.int
+    DIGEST_FIELD_NUMBER: builtins.int
+    RECORD_BYTES_FIELD_NUMBER: builtins.int
+    WAIT_CUT_FIELD_NUMBER: builtins.int
+    record_count: builtins.int
+    digest: builtins.bytes
+    """A version byte, which is 1, then the first 16 bytes of a SHA-256 hash of the Records in an
+    encoding Core owns. Empty for a page with no Records.
+    """
+    record_bytes: builtins.int
+    """The size of the Records in bytes, counted the way a read's `max_bytes` counts them. Replay
+    asks the Store for that many bytes.
+    """
+    wait_cut: builtins.bool
+    def __init__(
+        self,
+        *,
+        record_count: builtins.int = ...,
+        digest: builtins.bytes = ...,
+        record_bytes: builtins.int = ...,
+        wait_cut: builtins.bool = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "digest",
+            b"digest",
+            "record_bytes",
+            b"record_bytes",
+            "record_count",
+            b"record_count",
+            "wait_cut",
+            b"wait_cut",
+        ],
+    ) -> None: ...
+
+global___StreamReadPage = StreamReadPage

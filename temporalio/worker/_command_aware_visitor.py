@@ -16,6 +16,7 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     ResolveNexusOperationStart,
     ResolveRequestCancelExternalWorkflow,
     ResolveSignalExternalWorkflow,
+    ResolveStreamRead,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
     CompleteWorkflowExecution,
@@ -214,6 +215,13 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
             await super()._visit_coresdk_workflow_activation_ResolveNexusOperation(
                 fs, o
             )
+
+    async def _visit_coresdk_workflow_activation_ResolveStreamRead(
+        self, fs: VisitorFunctions, o: ResolveStreamRead
+    ) -> None:
+        await self._visit_stream_payloads(
+            fs, o.seq, [record.body for record in o.page.records]
+        )
 
 
 @contextmanager
