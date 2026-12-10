@@ -176,18 +176,39 @@ def _get_payload_converter(  # pyright: ignore[reportUnusedFunction]
     return _SystemNexusPayloadConverter(user_payload_converter, user_failure_converter)
 
 
+def _get_operation_info(service: str, operation: str) -> Any:
+    """Return the generated info of a system Nexus operation, or None."""
+    from .stream_service.workflow import (
+        __nexus_operation_registry__ as stream_operations,
+    )
+    from .workflow_service import __nexus_operation_registry__ as workflow_operations
+
+    key = (service, operation)
+    return workflow_operations.get(key) or stream_operations.get(key)
+
+
 def _get_serialization_context(  # pyright: ignore[reportUnusedFunction]
     service: str,
     operation: str,
     request: Any,
 ) -> temporalio.converter.SerializationContext | None:
     """Return the serialization context for a system Nexus operation."""
-    from .workflow_service import __nexus_operation_registry__
-
-    operation_info = __nexus_operation_registry__.get((service, operation))
+    operation_info = _get_operation_info(service, operation)
     if operation_info is None or operation_info.serialization_context is None:
         return None
     return operation_info.serialization_context(request)
+
+
+def _get_storage_target(  # pyright: ignore[reportUnusedFunction]
+    service: str,
+    operation: str,
+    request: Any,
+) -> temporalio.converter.StorageDriverWorkflowInfo | None:
+    """Return the external storage target for a system Nexus operation."""
+    operation_info = _get_operation_info(service, operation)
+    if operation_info is None or operation_info.storage_target is None:
+        return None
+    return operation_info.storage_target(request)
 
 
 __all__ = [

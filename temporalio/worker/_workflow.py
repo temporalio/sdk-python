@@ -538,6 +538,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 data_converter,
                 encode_headers=self._encode_headers,
                 storage_concurrency_limit=self._max_workflow_task_external_storage_concurrency,
+                context_free_data_converter=self._data_converter,
             )
         except Exception as err:
             logger.exception(

@@ -1,11 +1,10 @@
 """Visitor that sets command context during payload traversal."""
 
 import contextvars
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from temporalio.api.common.v1.message_pb2 import Payload
 from temporalio.api.enums.v1.command_type_pb2 import CommandType
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
@@ -19,7 +18,6 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     ResolveSignalExternalWorkflow,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
-    AppendToStream,
     CompleteWorkflowExecution,
     FailWorkflowExecution,
     ScheduleActivity,
@@ -58,6 +56,7 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
         *,
         skip_search_attributes: bool = False,
         skip_headers: bool = False,
+        skip_stream_bodies: bool = False,
         concurrency_limit: int = 1,
     ) -> None:
         """Creates a new command-aware payload visitor.
@@ -65,12 +64,15 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
         Args:
             skip_search_attributes: If True, search attributes are not visited.
             skip_headers: If True, headers are not visited.
+            skip_stream_bodies: If True, the Record bodies of Workflow Stream
+                commands and activation jobs are not visited.
             concurrency_limit: Maximum number of payload visits that may run
                 concurrently during a single call to visit(). Defaults to 1.
         """
         super().__init__(
             skip_search_attributes=skip_search_attributes,
             skip_headers=skip_headers,
+            skip_stream_bodies=skip_stream_bodies,
             concurrency_limit=concurrency_limit,
         )
 
@@ -213,21 +215,6 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
                 fs, o
             )
 
-    # Stream commands
-    async def _visit_coresdk_workflow_commands_AppendToStream(
-        self, fs: VisitorFunctions, o: AppendToStream
-    ) -> None:
-        await self._visit_stream_payloads(fs, o.seq, o.bodies)
-
-    async def _visit_stream_payloads(
-        self, fs: VisitorFunctions, seq: int, payloads: Iterable[Payload]
-    ) -> None:
-        # Any writer can append a Record, so the visitor doesn't treat its body as a
-        # system Nexus envelope. A codec gets each body alone, as in client code.
-        with current_command(CommandType.COMMAND_TYPE_UNSPECIFIED, seq):
-            for payload in payloads:
-                await fs.visit_payload(payload)
-
 
 @contextmanager
 def current_command(
@@ -237,8 +224,6 @@ def current_command(
     update_protocol_instance_id: str | None = None,
 ) -> Iterator[None]:
     """Context manager for setting command info."""
-    # `COMMAND_TYPE_UNSPECIFIED` marks the body of a Stream Record, which gets no
-    # serialization context. No other command may use that type.
     token = current_command_info.set(
         CommandInfo(
             command_type=command_type,

@@ -8,6 +8,10 @@ from temporalio.bridge.proto.workflow_activation import workflow_activation_pb2
 from temporalio.bridge.proto.workflow_commands import workflow_commands_pb2
 from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
 
+# The command-aware passes skip the Record bodies of these protos, and the Worker
+# encodes them in their own step, so they need no command context.
+_STREAM_BODY_PROTOS = {"AppendToStream"}
+
 
 def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
     """Verify CommandAwarePayloadVisitor has methods for all protos with seq fields that have payloads.
@@ -30,7 +34,10 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
         if hasattr(PayloadVisitor, method_name):
             commands_with_payloads.append(proto_class.__name__)
             # Check if CommandAwarePayloadVisitor has its own override (not just inherited)
-            if method_name not in CommandAwarePayloadVisitor.__dict__:
+            if (
+                method_name not in CommandAwarePayloadVisitor.__dict__
+                and proto_class.__name__ not in _STREAM_BODY_PROTOS
+            ):
                 commands_missing.append(proto_class.__name__)
 
     # Check workflow activation jobs - only ones with payloads need overrides
@@ -42,7 +49,10 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
         if hasattr(PayloadVisitor, method_name):
             jobs_with_payloads.append(proto_class.__name__)
             # Check if CommandAwarePayloadVisitor has its own override (not just inherited)
-            if method_name not in CommandAwarePayloadVisitor.__dict__:
+            if (
+                method_name not in CommandAwarePayloadVisitor.__dict__
+                and proto_class.__name__ not in _STREAM_BODY_PROTOS
+            ):
                 jobs_missing.append(proto_class.__name__)
 
     errors = []
