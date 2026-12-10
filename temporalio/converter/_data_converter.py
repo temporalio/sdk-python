@@ -377,12 +377,10 @@ class DataConverter(WithSerializationContext):
                 )
             reference = payload
             if self.payload_codec:
-                encoded_reference = temporalio.api.common.v1.Payload()
-                encoded_reference.CopyFrom(payload)
-                del encoded_reference.metadata[_REFERENCE_MARKER_KEY]
-                del encoded_reference.external_payloads[:]
+                # Decoded as it appears in history, marker and external payloads
+                # included, since that is also what a codec server receives.
                 reference = _single_codec_result(
-                    await self.payload_codec.decode([encoded_reference])
+                    await self.payload_codec.decode([payload])
                 )
             if not _is_reference_payload(reference):
                 raise ExternalStorageError(
