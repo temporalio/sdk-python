@@ -321,16 +321,15 @@ class PayloadVisitor:
     async def _visit_coresdk_workflow_activation_StreamPage(
         self, fs: VisitorFunctions, o: Any
     ):
-        for v in o.records:
-            await self._visit_temporal_api_stream_v1_StreamRecord(fs, v)
+        if not self.skip_stream_bodies:
+            for v in o.records:
+                await self._visit_temporal_api_stream_v1_StreamRecord(fs, v)
 
     async def _visit_coresdk_workflow_activation_ResolveStreamRead(
         self, fs: VisitorFunctions, o: Any
     ):
         if o.HasField("page"):
             await self._visit_coresdk_workflow_activation_StreamPage(fs, o.page)
-        elif o.HasField("failed"):
-            await self._visit_temporal_api_failure_v1_Failure(fs, o.failed)
 
     async def _visit_coresdk_workflow_activation_WorkflowActivationJob(
         self, fs: VisitorFunctions, o: Any
