@@ -21,6 +21,7 @@ from temporalio.bridge.proto.workflow_completion.workflow_completion_pb2 import 
     WorkflowActivationCompletion,
 )
 from temporalio.converter._payload_converter import _get_transfer_type_converter
+from temporalio.streams import StreamStore
 
 
 def discover_system_nexus_services() -> list[type]:
@@ -66,13 +67,22 @@ def discover_system_nexus_roots() -> list[Descriptor]:
                 proto_type, google.protobuf.message.Message
             ):
                 roots.append(cast(Descriptor, proto_type.DESCRIPTOR))
-    deduped: list[Descriptor] = []
-    seen: set[str] = set()
-    for root in roots:
-        if root.full_name not in seen:
-            seen.add(root.full_name)
-            deduped.append(root)
-    return deduped
+    return roots
+
+
+def discover_stream_store_roots() -> list[Descriptor]:
+    # The client sends each request and answer of a Store method through the codec.
+    roots: list[Descriptor] = []
+    for method in vars(StreamStore).values():
+        if not getattr(method, "__isabstractmethod__", False):
+            continue
+        hints = get_type_hints(method)
+        for hint in (hints.get("request"), hints.get("return")):
+            if isinstance(hint, type) and issubclass(
+                hint, google.protobuf.message.Message
+            ):
+                roots.append(cast(Descriptor, hint.DESCRIPTOR))
+    return roots
 
 
 def name_for(desc: Descriptor) -> str:
@@ -146,7 +156,12 @@ class VisitorGenerator:
         so the `visit` entrypoint recognizes them as supported.
         """
 
+        seen: set[str] = set()
         for root in roots:
+            # A payload-free root that comes twice would get two no-op methods.
+            if root.full_name in seen:
+                continue
+            seen.add(root.full_name)
             if not self.walk(root):
                 self.methods.append(
                     f"""\
@@ -458,15 +473,20 @@ def write_bridge_visitors() -> None:
     out_path = base_dir / "temporalio" / "bridge" / "_visitor.py"
 
     # Build root descriptors: WorkflowActivation, WorkflowActivationCompletion,
-    # NexusTaskCompletion, the system Nexus operation roots, and the notification
-    # service messages delivered to Nexus handler callbacks.
-    roots: list[Descriptor] = [
-        WorkflowActivation.DESCRIPTOR,
-        WorkflowActivationCompletion.DESCRIPTOR,
-        NexusTaskCompletion.DESCRIPTOR,
-        OnCompleteRequest.DESCRIPTOR,
-        OnCompleteResponse.DESCRIPTOR,
-    ] + discover_system_nexus_roots()
+    # NexusTaskCompletion, the system Nexus operation roots, the notification
+    # service messages delivered to Nexus handler callbacks, and the requests and
+    # responses of Stream Store methods.
+    roots: list[Descriptor] = (
+        [
+            WorkflowActivation.DESCRIPTOR,
+            WorkflowActivationCompletion.DESCRIPTOR,
+            NexusTaskCompletion.DESCRIPTOR,
+            OnCompleteRequest.DESCRIPTOR,
+            OnCompleteResponse.DESCRIPTOR,
+        ]
+        + discover_system_nexus_roots()
+        + discover_stream_store_roots()
+    )
 
     code = VisitorGenerator().generate(roots)
     out_path.write_text(code)
