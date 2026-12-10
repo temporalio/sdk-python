@@ -556,6 +556,7 @@ Some things to note about driver selection:
 
 ###### Built-in Drivers
 
+- **[Azure Blob Storage Driver](temporalio/contrib/azure/blobdriver/)**: ⚠️ **Experimental** ⚠️ Azure Blob Storage driver. Ships with an azure-storage-blob client adapter, or bring your own by subclassing `AzureBlobStorageDriverClient`.
 - **[GCS Storage Driver](temporalio/contrib/gcp/gcsdriver/)**: ⚠️ **Experimental** ⚠️ Google Cloud Storage driver. Ships with a gcloud-aio-storage client adapter, or bring your own by subclassing `GCSStorageDriverClient`.
 - **[S3 Storage Driver](temporalio/contrib/aws/s3driver/)**: ⚠️ **Experimental** ⚠️ Amazon S3 driver. Ships with an aioboto3 client, or bring your own by subclassing `S3StorageDriverClient`.
 
