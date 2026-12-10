@@ -1717,30 +1717,30 @@ def test_next_read_resumes_after_the_last_returned_record(
         ({"max_concurrent_requests": 2.0}, TypeError),
     ],
 )
-def test_a_store_setting_out_of_its_range_is_refused(
+def test_a_workflow_store_config_out_of_its_range_is_refused(
     bad: dict[str, Any], error: type[Exception]
 ) -> None:
     with pytest.raises(error):
-        temporalio.streams.StreamStoreSettings(**bad)
+        temporalio.streams.WorkflowStreamStoreConfig(**bad)
 
 
-def test_store_settings_reach_core_in_whole_milliseconds() -> None:
-    settings = temporalio.streams.StreamStoreSettings(
+def test_workflow_store_configs_reach_core_in_whole_milliseconds() -> None:
+    store_config = temporalio.streams.WorkflowStreamStoreConfig(
         retry_initial_interval=timedelta(milliseconds=1),
         retry_max_interval=timedelta(microseconds=2999),
         try_deadline=timedelta(seconds=1, microseconds=500),
         max_concurrent_requests=1,
     )
-    assert settings._millis() == (1, 2, 1000, 1)
+    assert store_config._millis() == (1, 2, 1000, 1)
 
 
-def test_store_settings_must_name_a_store() -> None:
-    settings = temporalio.streams.StreamStoreSettings()
+def test_workflow_store_configs_must_name_a_store() -> None:
+    store_config = temporalio.streams.WorkflowStreamStoreConfig()
     with pytest.raises(ValueError, match="isn't in stores"):
         temporalio.streams.StreamConfig(
-            [FaultStore()], store_settings={"other": settings}
+            [FaultStore()], workflow_store_configs={"other": store_config}
         )
     config = temporalio.streams.StreamConfig(
-        [FaultStore()], store_settings={"memory": settings}
+        [FaultStore()], workflow_store_configs={"memory": store_config}
     )
-    assert config.store_settings["memory"] == settings
+    assert config.workflow_store_configs["memory"] == store_config

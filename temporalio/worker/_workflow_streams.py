@@ -362,18 +362,21 @@ def _stream_error_from_failure(
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
     stream_config: temporalio.streams.StreamConfig | None,
 ) -> temporalio.bridge.streams.WorkerStreams:
-    """Give Core the limits, the Store settings and a caller for each Store of the
-    Stream config.
+    """Give Core the limits, the Workflow Store configs and a caller for each Store of
+    the Stream config.
     """
     if stream_config is None:
         return temporalio.bridge.streams.WorkerStreams(
-            limits=None, settings=None, store_settings=[], stores=[]
+            limits=None,
+            default_workflow_store_config=None,
+            workflow_store_configs=[],
+            stores=[],
         )
-    default_settings, store_settings = stream_config._settings_for_core()
+    default_config, store_configs = stream_config._workflow_store_configs_for_core()
     return temporalio.bridge.streams.WorkerStreams(
         limits=stream_config._limits(),
-        settings=default_settings,
-        store_settings=list(store_settings),
+        default_workflow_store_config=default_config,
+        workflow_store_configs=list(store_configs),
         stores=[
             (store.name(), _StoreCaller(store))
             for store in sorted(stream_config.stores, key=lambda store: store.name())

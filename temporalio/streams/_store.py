@@ -13,16 +13,18 @@ import temporalio.api.streamservice.v1
 if TYPE_CHECKING:
     from temporalio.nexus.system.stream_service import StreamRef
 
-_SettingsMillis: TypeAlias = tuple[int, int, int, int]
+_StoreConfigMillis: TypeAlias = tuple[int, int, int, int]
 """The ``retry_initial_interval``, ``retry_max_interval`` and ``try_deadline`` of
-:py:class:`StreamStoreSettings` in milliseconds, and its ``max_concurrent_requests``.
+:py:class:`WorkflowStreamStoreConfig` in milliseconds, and its
+``max_concurrent_requests``.
 """
 
-_SettingsForCore: TypeAlias = tuple[
-    _SettingsMillis, tuple[tuple[str, _SettingsMillis], ...]
+_StoreConfigsForCore: TypeAlias = tuple[
+    _StoreConfigMillis, tuple[tuple[str, _StoreConfigMillis], ...]
 ]
-"""The :py:attr:`StreamConfig.default_store_settings`, and the
-:py:attr:`StreamConfig.store_settings` by Store name, in the form that Core takes.
+"""The :py:attr:`StreamConfig.default_workflow_store_config`, and the
+:py:attr:`StreamConfig.workflow_store_configs` by Store name, in the form that Core
+takes.
 """
 
 
@@ -178,15 +180,15 @@ class StreamSelectContext:
 
 
 @dataclass(frozen=True)
-class StreamStoreSettings:
+class WorkflowStreamStoreConfig:
     """How a Worker retries the Store calls of Workflow code, and how many requests it
     has in flight to a Store.
 
-    SDK Core makes the Store calls of Workflow code and applies these settings to each
+    SDK Core makes the Store calls of Workflow code and applies this config to each
     Store separately. It retries a call while the Store raises ``STORE_UNAVAILABLE``
     or doesn't answer within :py:attr:`try_deadline`. If a call is still retrying when
     its Workflow Task heartbeats, Core fails the task, and the server retries the task
-    later. Client and Activity code make one try per call, so these settings don't
+    later. Client and Activity code make one try per call, so this config doesn't
     apply to them.
 
     Core gets each duration in whole milliseconds, so it drops any part below 1
@@ -214,7 +216,7 @@ class StreamStoreSettings:
     """
 
     def __post_init__(self) -> None:
-        """Check the settings in the constructor.
+        """Check the config in the constructor.
 
         Raises :exc:`ValueError` for a value out of its range, and :exc:`TypeError`
         for a :py:attr:`max_concurrent_requests` that isn't an ``int``.
@@ -222,24 +224,25 @@ class StreamStoreSettings:
         millisecond = timedelta(milliseconds=1)
         if not millisecond <= self.retry_initial_interval <= self.retry_max_interval:
             raise ValueError(
-                "StreamStoreSettings.retry_initial_interval must be at least 1 "
-                "millisecond and at most retry_max_interval."
+                "WorkflowStreamStoreConfig.retry_initial_interval must be at least "
+                "1 millisecond and at most retry_max_interval."
             )
         if self.try_deadline < millisecond:
             raise ValueError(
-                "StreamStoreSettings.try_deadline must be at least 1 millisecond."
+                "WorkflowStreamStoreConfig.try_deadline must be at least 1 millisecond."
             )
         requests = self.max_concurrent_requests
         if isinstance(requests, bool) or not isinstance(requests, int):
             raise TypeError(
-                "StreamStoreSettings.max_concurrent_requests must be an int."
+                "WorkflowStreamStoreConfig.max_concurrent_requests must be an int."
             )
         if requests < 1:
             raise ValueError(
-                "StreamStoreSettings.max_concurrent_requests must be at least one."
+                "WorkflowStreamStoreConfig.max_concurrent_requests must be at least "
+                "one."
             )
 
-    def _millis(self) -> _SettingsMillis:
+    def _millis(self) -> _StoreConfigMillis:
         millisecond = timedelta(milliseconds=1)
         return (
             self.retry_initial_interval // millisecond,
@@ -298,15 +301,19 @@ class StreamConfig:
     least one.
     """
 
-    default_store_settings: StreamStoreSettings = StreamStoreSettings()
+    default_workflow_store_config: WorkflowStreamStoreConfig = (
+        WorkflowStreamStoreConfig()
+    )
     """How a Worker makes the Store calls of Workflow code, for each Store with no
-    entry in :py:attr:`store_settings`.
+    entry in :py:attr:`workflow_store_configs`.
     """
 
-    store_settings: Mapping[str, StreamStoreSettings] = field(default_factory=dict)
+    workflow_store_configs: Mapping[str, WorkflowStreamStoreConfig] = field(
+        default_factory=dict
+    )
     """How a Worker makes the Store calls of Workflow code, by Store name. An entry
-    replaces :py:attr:`default_store_settings` as a whole for its Store, and its name
-    must be the name of a Store in :py:attr:`stores`.
+    replaces :py:attr:`default_workflow_store_config` as a whole for its Store, and its
+    name must be the name of a Store in :py:attr:`stores`.
     """
 
     def __post_init__(self) -> None:
@@ -315,7 +322,7 @@ class StreamConfig:
 
         Raises :exc:`ValueError` for no Store, a limit below one, several Stores
         without a :py:attr:`store_selector`, an empty Store name, a name that two
-        Stores share, or Store settings for a name that no Store has.
+        Stores share, or a Workflow Store config for a name that no Store has.
         """
         if not self.stores:
             raise ValueError("StreamConfig.stores must contain at least one Store.")
@@ -342,11 +349,11 @@ class StreamConfig:
                     "Each Store must have a unique name."
                 )
             names.add(name)
-        unknown = sorted(set(self.store_settings) - names)
+        unknown = sorted(set(self.workflow_store_configs) - names)
         if unknown:
             raise ValueError(
-                f"StreamConfig.store_settings names a Store that isn't in stores: "
-                f"'{unknown[0]}'."
+                "StreamConfig.workflow_store_configs names a Store that isn't in "
+                f"stores: '{unknown[0]}'."
             )
 
     def _store(self, name: str) -> StreamStore:
@@ -374,10 +381,10 @@ class StreamConfig:
             self.max_record_bytes, self.max_batch_bytes, self.max_batch_records
         )
 
-    def _settings_for_core(self) -> _SettingsForCore:
-        return self.default_store_settings._millis(), tuple(
-            (name, settings._millis())
-            for name, settings in sorted(self.store_settings.items())
+    def _workflow_store_configs_for_core(self) -> _StoreConfigsForCore:
+        return self.default_workflow_store_config._millis(), tuple(
+            (name, config._millis())
+            for name, config in sorted(self.workflow_store_configs.items())
         )
 
 

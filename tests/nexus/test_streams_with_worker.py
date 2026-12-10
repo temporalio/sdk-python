@@ -183,10 +183,14 @@ class _LocalProducerWorkflow:
         )
 
 
-async def test_the_store_settings_of_the_config_reach_core(client: Client) -> None:
+async def test_the_workflow_store_configs_of_the_config_reach_core(
+    client: Client,
+) -> None:
     store, writing = FaultStore(), Hold()
-    slow = temporalio.streams.StreamStoreSettings(try_deadline=timedelta(minutes=1))
-    quick = temporalio.streams.StreamStoreSettings(
+    slow = temporalio.streams.WorkflowStreamStoreConfig(
+        try_deadline=timedelta(minutes=1)
+    )
+    quick = temporalio.streams.WorkflowStreamStoreConfig(
         retry_initial_interval=timedelta(milliseconds=50),
         retry_max_interval=timedelta(milliseconds=50),
         try_deadline=timedelta(milliseconds=200),
@@ -194,10 +198,10 @@ async def test_the_store_settings_of_the_config_reach_core(client: Client) -> No
     client = stream_client(
         client,
         store,
-        default_store_settings=slow,
-        store_settings={store.name(): quick},
+        default_workflow_store_config=slow,
+        workflow_store_configs={store.name(): quick},
     )
-    calls: list[list[Any]] = [["create", "settings", 0], ["append", "settings", [1]]]
+    calls: list[list[Any]] = [["create", "configs", 0], ["append", "configs", [1]]]
     store.faults["append_records"].append(writing)
     # Under the default's try deadline of 1 minute, Core would resend the held append
     # only after this timeout. So the entry of the Store must win.

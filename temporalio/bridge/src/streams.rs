@@ -213,8 +213,8 @@ type SettingsMillis = (u64, u64, u64, usize);
 #[derive(FromPyObject)]
 pub(crate) struct WorkerStreams {
     limits: Option<(usize, usize, usize)>,
-    settings: Option<SettingsMillis>,
-    store_settings: Vec<(String, SettingsMillis)>,
+    default_workflow_store_config: Option<SettingsMillis>,
+    workflow_store_configs: Vec<(String, SettingsMillis)>,
     stores: Vec<(String, Py<PyAny>)>,
 }
 
@@ -243,14 +243,14 @@ impl WorkerStreams {
         });
         let to_py = |err: StreamRuntimesError| PyValueError::new_err(err.to_string());
         let mut runtimes = StreamRuntimes::new(runtimes).map_err(to_py)?;
-        if let Some(settings) = self.settings {
+        if let Some(config) = self.default_workflow_store_config {
             runtimes = runtimes
-                .with_settings(stream_settings(settings))
+                .with_settings(stream_settings(config))
                 .map_err(to_py)?;
         }
-        for (store, settings) in self.store_settings {
+        for (store, config) in self.workflow_store_configs {
             runtimes = runtimes
-                .with_store_settings(&store, stream_settings(settings))
+                .with_store_settings(&store, stream_settings(config))
                 .map_err(to_py)?;
         }
         Ok(runtimes)
