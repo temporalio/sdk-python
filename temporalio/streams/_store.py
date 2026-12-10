@@ -212,7 +212,9 @@ class WorkflowStreamStoreConfig:
 
     max_concurrent_requests: int = 100
     """The most requests that a Worker has in flight to the Store at once. A call
-    over the limit waits for a free slot. Must be at least one.
+    over the limit waits for a free slot. A read that waits for a Record keeps its
+    request in flight for its wait, so leave room for those reads. Must be at least
+    one.
     """
 
     def __post_init__(self) -> None:
@@ -282,8 +284,8 @@ class StreamConfig:
     A replay of Workflow code calls the selector again. So return the same Store
     for the same call. Clients and Workflow code both call the selector, Workflow
     code on the Worker's Workflow threads, so make it thread-safe, and don't block
-    or do I/O in it. Replayed appends fail if the selected Store differs from
-    History.
+    or do I/O in it. Replayed appends and reads fail if the selected Store differs
+    from History.
     """
 
     max_record_bytes: int = 1536 * 1024

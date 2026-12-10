@@ -103,7 +103,7 @@ if details:
 ```
 
 A `WorkflowProducer` includes `workflow_task_id` so readers can distinguish
-retries from separate Workflow Tasks. Core sets it to the started event ID of the
+retries from separate Workflow Tasks. The SDK sets it to the started event ID of the
 last completed Workflow Task, or zero for the first task. Each retry has its own
 `attempt`.
 
@@ -130,8 +130,8 @@ already made when only its answer got lost.
 
 - Appends are at-least-once. A Workflow Task retry can write its batch again, as a
   later attempt of the same Producer.
-- Core fails the Workflow Task for a Store outage during an append, so the task runs
-  again. Workflow code never gets that error.
+- Core fails the Workflow Task for a Store outage during an append or a read, so the
+  task runs again. Workflow code never gets that error.
 - A Store outage during a create or a describe raises a `RuntimeError`, and a call
   with no Store to go to raises a `ValueError`. Like any other error of Workflow code,
   they fail the Workflow Task unless Workflow code catches them or the Workflow's
@@ -141,3 +141,23 @@ already made when only its answer got lost.
   pass through Worker interceptors.
 - Await each call before the Workflow completes. Core can drop a call that's still
   pending when the Workflow completes.
+
+## Workflow reads
+
+A read that waits keeps its Workflow Task open, so it can delay Signal handling until
+it returns or the Worker's `stream_read_time` runs out. At that limit, `read_page`
+returns an empty page. Iterators go on across Workflow Tasks. Each page adds a result
+to History, so short waits on an idle Stream can make History grow fast.
+
+A live page has at most 256 Records and 4 MiB by default. The reads of one Workflow
+Task get at most 16 MiB in all. A live read fails if a Record is larger than
+`StreamConfig.max_record_bytes`. A replay keeps the pages that the first run got, even
+if the Worker's limits are lower at replay.
+
+History keeps a digest of each page, not its Records. So a replay reads the same
+Records from the Store again and checks them against the digest. Keep Records for the
+Workflow's life and for any later replay, query or reset. Values in Workflow state
+don't remove this need, because the replay reads the Store all the same.
+
+A body that doesn't match the declared type fails the Workflow Task, unless the
+Workflow's failure exception types include the error.

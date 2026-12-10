@@ -148,6 +148,7 @@ class Worker:
         nexus_task_poller_behavior: PollerBehavior | None = None,
         disable_payload_error_limit: bool = False,
         max_workflow_task_external_storage_concurrency: int = _DEFAULT_WORKFLOW_TASK_EXTERNAL_STORAGE_CONCURRENCY,
+        stream_read_time: timedelta | None = None,
     ) -> None:
         """Create a worker to process workflows and/or activities.
 
@@ -347,6 +348,18 @@ class Worker:
                 Please report any issues you encounter with this setting or if you
                 feel the default should be changed.
                 WARNING: This setting is experimental.
+            stream_read_time: Longest time that Stream reads can keep a Workflow
+                Task open, from the start of the task or the end of its replay. A
+                read that waits holds the task open and delays Signals, so this caps
+                the wait. Defaults to half the task timeout, and always ends before
+                the task's heartbeat. Reads alone don't make the task heartbeat.
+                Appends have no such limit. At the limit, waiting reads return empty
+                pages, and iterators go on with a new wait, maybe in another task.
+                An iterator with no wait uses a one-minute wait for each page after
+                the first. A read with no wait doesn't hold the task open until the
+                Store answers, and can go on in a later task. Must be at least 1
+                millisecond.
+                WARNING: This setting is experimental.
 
         """
         config = WorkerConfig(
@@ -396,6 +409,7 @@ class Worker:
             nexus_task_poller_behavior=nexus_task_poller_behavior,
             disable_payload_error_limit=disable_payload_error_limit,
             max_workflow_task_external_storage_concurrency=max_workflow_task_external_storage_concurrency,
+            stream_read_time=stream_read_time,
         )
 
         plugins_from_client = cast(
@@ -469,6 +483,11 @@ class Worker:
                 "max_eager_activity_reservations_per_workflow_task must be positive; "
                 "use disable_eager_activity_execution=True to disable eager activity execution"
             )
+        stream_read_time = config.get("stream_read_time")
+        if stream_read_time is not None and stream_read_time < timedelta(
+            milliseconds=1
+        ):
+            raise ValueError("stream_read_time must be at least 1 millisecond")
 
         # Prepend applicable client interceptors to the given ones
         client_config = config["client"].config(active_config=True)  # type: ignore[reportTypedDictNotRequiredAccess]
@@ -721,7 +740,14 @@ class Worker:
                 disable_payload_error_limit=config.get(
                     "disable_payload_error_limit", False
                 ),
-                streams=_bridge_streams(stream_config),
+                streams=_bridge_streams(stream_config, config.get("stream_read_time")),
+                stream_replay_as_workflow_fail=self._workflow_worker is not None
+                and self._workflow_worker.stream_replay_as_workflow_fail(),
+                stream_replay_as_workflow_fail_for_types=(
+                    self._workflow_worker.stream_replay_as_workflow_fail_for_types()
+                    if self._workflow_worker
+                    else set()
+                ),
             ),
         )
 
@@ -1068,6 +1094,7 @@ class WorkerConfig(TypedDict, total=False):
     nexus_task_poller_behavior: PollerBehavior | None
     disable_payload_error_limit: bool
     max_workflow_task_external_storage_concurrency: int
+    stream_read_time: timedelta | None
 
 
 def _poller_behavior_to_bridge(
