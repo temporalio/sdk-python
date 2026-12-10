@@ -4,7 +4,6 @@ import typing
 from datetime import datetime, timedelta
 
 import google.protobuf.duration_pb2
-import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
 import temporalio.api.common.v1.message_pb2 as common_pb2
@@ -15,7 +14,6 @@ import temporalio.api.workflow.v1
 import temporalio.common
 import temporalio.converter
 import temporalio.nexus.system
-from temporalio.converter._payload_converter import _get_transfer_type_converter
 
 if typing.TYPE_CHECKING:
     import temporalio.activity
@@ -29,53 +27,12 @@ if typing.TYPE_CHECKING:
     )
 
 _BodyT = typing.TypeVar("_BodyT")
-_ModelT = typing.TypeVar("_ModelT")
 
 
 class SignalWithStartWorkflowModelRequest(typing.Protocol):
     namespace: str
     id: str
     workflow: str | collections.abc.Callable[..., collections.abc.Awaitable[object]]
-
-
-def model_to_proto(
-    model: object,
-    payload_converter: temporalio.converter.PayloadConverter,
-    failure_converter: temporalio.converter.FailureConverter,
-) -> google.protobuf.message.Message:
-    """Convert a system Nexus model straight to its proto message.
-
-    A Nexus call would wrap the model in a payload first. A Stream call that goes to a
-    Store or to Core needs the proto itself, so this skips the payload. The converters
-    still encode the user values inside the model, such as record bodies.
-    """
-    converter = _get_transfer_type_converter(type(model))
-    if converter is None:
-        raise TypeError(f"{type(model).__name__} is not a system Nexus model")
-    with temporalio.nexus.system._user_converter_context(
-        temporalio.nexus.system._SystemNexusUserConverters(
-            payload_converter, failure_converter
-        )
-    ):
-        return converter.to_transfer_type(model)
-
-
-def model_from_proto(
-    proto: google.protobuf.message.Message,
-    model_type: type[_ModelT],
-    payload_converter: temporalio.converter.PayloadConverter,
-    failure_converter: temporalio.converter.FailureConverter,
-) -> _ModelT:
-    """Convert a proto message back to a ``model_type`` model."""
-    converter = _get_transfer_type_converter(model_type)
-    if converter is None:
-        raise TypeError(f"{model_type} is not a system Nexus model")
-    with temporalio.nexus.system._user_converter_context(
-        temporalio.nexus.system._SystemNexusUserConverters(
-            payload_converter, failure_converter
-        )
-    ):
-        return converter.from_transfer_type(proto, model_type)
 
 
 def default_producer(

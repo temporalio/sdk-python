@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import (
     Awaitable,
     Callable,
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import (
     TYPE_CHECKING,
@@ -23,6 +24,9 @@ import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.nexus
 from temporalio.converter import DataConverter
+from temporalio.nexus.system.stream_service.client._system_nexus_interceptor import (
+    _SystemNexusClientOutboundInterceptorBase,
+)
 
 if TYPE_CHECKING:
     from ._activity import (
@@ -621,6 +625,11 @@ class StartNexusOperationInput(Generic[_NexusInputT, _NexusOutputT]):
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
     completion_callbacks: Sequence[temporalio.nexus.CompletionCallback[Any]] = ()
+    # A `dataclasses.replace` copy keeps this id, so a resend has the same request id
+    # and the Store can skip a write that it already made.
+    _stream_request_id: uuid.UUID = field(
+        default_factory=uuid.uuid4, repr=False, compare=False, kw_only=True
+    )
 
 
 @dataclass
@@ -734,7 +743,7 @@ class Interceptor:
         return next
 
 
-class OutboundInterceptor:
+class OutboundInterceptor(_SystemNexusClientOutboundInterceptorBase):
     """OutboundInterceptor for intercepting client calls.
 
     This should be extended by any client outbound interceptors.
@@ -748,6 +757,11 @@ class OutboundInterceptor:
                 of all calls is to delegate to the next interceptor.
         """
         self.next = next
+
+    def _next_system_nexus_interceptor(
+        self,
+    ) -> _SystemNexusClientOutboundInterceptorBase:
+        return self.next
 
     ### Workflow calls
 

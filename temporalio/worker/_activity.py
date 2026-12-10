@@ -717,6 +717,13 @@ class _ActivityWorker:
             )
             if start.HasField("workflow_task")
             else None,
+            _local_activity_origin=(
+                start.local_activity_origin.seq,
+                start.local_activity_origin.activity_id,
+            )
+            if start.HasField("local_activity_origin")
+            else None,
+            _scheduled_event_id=start.scheduled_event_id,
         )
 
         for payload in start.header_fields.values():

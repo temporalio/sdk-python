@@ -33,3 +33,15 @@ A read needs a body type to decode the Records, so pass `body_type=` or a typed 
 such as `StreamRef[str](id=...)` to `get_stream`. A ref without a body type raises
 `TypeError` when read. A Stream from `create_stream` without a body type accepts any
 body.
+
+## Intercept Stream calls
+
+Stream calls go to a Store, not to the server, so a client `OutboundInterceptor` gets
+them in their own hooks. These are `start_create_stream`, `start_append_records`,
+`start_read_records` and `start_describe_stream`. Each one takes a typed
+`StartNexusOperationInput` and returns a `NexusOperationHandle`. Stream calls don't
+reach `start_nexus_operation` or the other generic Nexus hooks.
+
+To retry a call, pass the same input or a `dataclasses.replace` copy of it to the next
+interceptor again. Both keep the request id, so the Store can skip a write that it
+already made when only its answer got lost.
