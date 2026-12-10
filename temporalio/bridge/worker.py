@@ -34,10 +34,7 @@ from temporalio.bridge.temporal_sdk_bridge import (
     PollShutdownError,  # type: ignore # noqa: F401
 )
 from temporalio.nexus.system.stream_service import StreamService
-from temporalio.worker._command_aware_visitor import (
-    CommandAwarePayloadVisitor,
-    StoragePayloadVisitor,
-)
+from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
 
 _definition = nexusrpc.get_service_definition(StreamService)
 assert _definition
@@ -306,7 +303,7 @@ async def decode_activation(
     Returns:
         Metrics from any external storage retrieval operations that occurred.
     """
-    await StoragePayloadVisitor(
+    await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
     ).visit(
         PayloadTransformVisitor(data_converter._decode_reference_payload_sequence),
@@ -315,7 +312,7 @@ async def decode_activation(
 
     metrics = temporalio.converter._extstore.StorageOperationMetrics()
     with metrics.track():
-        await StoragePayloadVisitor(
+        await CommandAwarePayloadVisitor(
             skip_search_attributes=True,
             concurrency_limit=storage_concurrency_limit,
         ).visit(
@@ -371,7 +368,7 @@ async def encode_completion(
 
     if data_converter.external_storage:
         with metrics.track():
-            await StoragePayloadVisitor(
+            await CommandAwarePayloadVisitor(
                 skip_search_attributes=True,
                 skip_stream_bodies=True,
                 concurrency_limit=storage_concurrency_limit,
@@ -382,7 +379,7 @@ async def encode_completion(
                 completion,
             )
 
-    await StoragePayloadVisitor(
+    await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
         skip_stream_bodies=True,
     ).visit(

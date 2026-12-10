@@ -189,14 +189,18 @@ async def test_stream_payloads_take_the_codec_with_no_context_and_no_storage() -
         )
     )
     await temporalio.bridge.worker.encode_completion(
-        completion, command_aware, encode_headers=True, storage_concurrency_limit=1
+        completion,
+        command_aware,
+        encode_headers=True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=converter,
     )
     append, complete = completion.successful.commands
     assert list(append.append_to_stream.bodies) == [wrapped(body) for body in bodies]
     stored = complete.complete_workflow_execution.result
     assert stored.metadata["messageType"] == reference.metadata["messageType"]
     assert driver._store_calls == 1
-    assert calls == [("encode", None, 1)] * 2 + [("encode", context, 1)]
+    assert calls == [("encode", context, 1)] + [("encode", None, 1)] * 2
 
     failure = Failure(
         message="A later attempt has written to the Stream",

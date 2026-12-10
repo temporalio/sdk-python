@@ -216,19 +216,6 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
             )
 
 
-class StoragePayloadVisitor(CommandAwarePayloadVisitor):
-    """Payload visitor for the passes of external storage and of its references.
-
-    These passes skip Stream bodies. A Stream body is its writer's value, and it can
-    look like a reference into this Worker's external storage.
-    """
-
-    async def _visit_stream_payloads(
-        self, fs: VisitorFunctions, seq: int, payloads: Iterable[Payload]
-    ) -> None:
-        pass
-
-
 @contextmanager
 def current_command(
     command_type: CommandType.ValueType,

@@ -1,6 +1,7 @@
 """Tests of Streams with a Worker on the test server."""
 
 import asyncio
+import dataclasses
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
@@ -22,6 +23,7 @@ from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
 from temporalio.client import Client
 from temporalio.common import RetryPolicy
+from temporalio.converter import DataConverter
 from temporalio.exceptions import ApplicationError
 from temporalio.nexus.system.stream_service import (
     ProducerKindLocalActivity,
@@ -38,6 +40,8 @@ from temporalio.worker import (
 )
 from tests.helpers import new_worker
 from tests.helpers.streams import (
+    CodecCall,
+    ContextCodec,
     FaultStore,
     Hold,
     RunOptions,
@@ -383,6 +387,28 @@ async def test_a_worker_with_only_workflows_creates_a_stream(client: Client) -> 
     assert ran.result == [["memory", True], [""]]
     assert interceptor.types == ["__temporal_stream_store_call"] * 2
     assert not pollers
+
+
+async def test_record_bodies_of_workflow_code_have_no_serialization_context(
+    client: Client,
+) -> None:
+    calls: list[CodecCall] = []
+    config = client.config()
+    config["data_converter"] = dataclasses.replace(
+        DataConverter.default, payload_codec=ContextCodec(calls)
+    )
+    client = stream_client(Client(**config), FaultStore())
+    options = RunOptions(
+        _CallsWorkflow, [[["create", "bodies"], ["append", "bodies", [1, 2]]]]
+    )
+    ran = await run(client, options)
+    assert ran.result[0] == ["memory", True]
+    # Each body gets its own codec call with no context
+    assert [call for call in calls if call[1] is None] == [("encode", None, 1)] * 2
+
+    # The codec refuses a body that it encoded with another context
+    page = await client.get_stream(StreamRef[int](id="bodies")).read_page()
+    assert [record.body for record in page.records] == [1, 2]
 
 
 async def test_workflow_code_gets_a_store_answer_that_breaks_the_contract_as_corrupt(
