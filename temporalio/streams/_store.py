@@ -5,8 +5,12 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import temporalio.api.streamservice.v1
+
+if TYPE_CHECKING:
+    from temporalio.nexus.system.stream_service import StreamRef
 
 
 class StreamStore(ABC):
@@ -232,3 +236,36 @@ class StreamConfig:
                     "Each Store must have a unique name."
                 )
             names.add(name)
+
+    def _store(self, name: str) -> StreamStore:
+        for store in self.stores:
+            if store.name() == name:
+                return store
+        raise ValueError(f"No Stream Store found with name '{name}'")
+
+    def _store_for(self, ref: StreamRef[Any], namespace: str) -> StreamStore:
+        if ref.store:
+            return self._store(ref.store)
+        if self.store_selector is None:
+            return self.stores[0]
+        selected = self.store_selector(
+            StreamSelectContext(id=ref.id, namespace=namespace)
+        )
+        if not any(selected is store for store in self.stores):
+            raise ValueError(
+                "Store returned by store_selector is not registered in StreamConfig.stores"
+            )
+        return selected
+
+    def _limits(self) -> _StreamLimits:
+        return _StreamLimits(
+            self.max_record_bytes, self.max_batch_bytes, self.max_batch_records
+        )
+
+
+class _StreamLimits(NamedTuple):
+    """The limits of a :py:class:`StreamConfig` that each append must meet."""
+
+    max_record_bytes: int
+    max_batch_bytes: int
+    max_batch_records: int

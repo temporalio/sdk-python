@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from temporalio import activity, workflow
+from temporalio.api.streamservice.v1 import CreateStreamRequest
 from temporalio.client import (
     Client,
     Interceptor,
@@ -28,9 +29,11 @@ from temporalio.exceptions import (
     TimeoutType,
 )
 from temporalio.service import RPCError
+from temporalio.streams import StreamConfig
 from temporalio.testing import WorkflowEnvironment
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import new_worker
+from tests.helpers.streams import FaultStore
 from tests.helpers.time_skipping import skip_if_time_skipping_v1_unsupported
 
 
@@ -329,6 +332,32 @@ async def test_ui_port():
     ) as env:
         # Just verify it starts without error
         assert env.client is not None
+
+
+@pytest.mark.parametrize("start", ["local", "time_skipping", "time_skipping_v2"])
+async def test_workflow_env_client_calls_the_selected_stream_store(start: str):
+    a, b = FaultStore("a"), FaultStore("b")
+    stream_config = StreamConfig([a, b], store_selector=lambda _: b)
+    if start == "local":
+        env = await WorkflowEnvironment.start_local(
+            stream_config=stream_config,
+            dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
+        )
+    elif start == "time_skipping":
+        skip_if_time_skipping_v1_unsupported()
+        env = await WorkflowEnvironment.start_time_skipping(stream_config=stream_config)
+    else:
+        env = await WorkflowEnvironment.start_time_skipping_v2(
+            stream_config=stream_config,
+            dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
+        )
+    # The environment wraps its client with its own interceptors, which must keep
+    # the Stores.
+    async with env:
+        stream = await env.client.create_stream(id="s")
+    assert stream.stream_ref.store == "b"
+    assert b.requests == [CreateStreamRequest(stream_id="s")]
+    assert not a.calls
 
 
 async def test_get_time_skipping_info_raises_on_non_ts_v2_env(client: Client):
