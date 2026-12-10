@@ -4,10 +4,12 @@ isort:skip_file
 """
 
 import builtins
+import collections.abc
 import typing
 
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
+import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
@@ -33,6 +35,7 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
     ORIGINAL_SCHEDULE_TIME_FIELD_NUMBER: builtins.int
     ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
     LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
+    ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
     seq: builtins.int
     attempt: builtins.int
     """The number of attempts at execution before we recorded this result. Typically starts at 1,
@@ -44,6 +47,12 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
     """Position, within the workflow task, of the activation this resolution was delivered in.
     Replay must deliver resolutions in the same activations because workflow code can branch on
     which handles are ready. Absent in markers written by Core versions that predate this field.
+    """
+    activation_sub_index: builtins.int
+    """The position of this resolution among the Stream results and Local Activity resolutions of
+    its activation, counted from 0. A replay delivers the resolution at this position.
+    In a Workflow Task without any Stream marker, a replay ignores it and queues the resolutions
+    in marker order.
     """
     @property
     def complete_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
@@ -84,14 +93,19 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         activation_index: builtins.int | None = ...,
         local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
         | None = ...,
+        activation_sub_index: builtins.int | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
             "_activation_index",
             b"_activation_index",
+            "_activation_sub_index",
+            b"_activation_sub_index",
             "activation_index",
             b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
             "backoff",
             b"backoff",
             "complete_time",
@@ -107,8 +121,12 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         field_name: typing.Literal[
             "_activation_index",
             b"_activation_index",
+            "_activation_sub_index",
+            b"_activation_sub_index",
             "activation_index",
             b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
             "activity_id",
             b"activity_id",
             "activity_type",
@@ -127,9 +145,15 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
             b"seq",
         ],
     ) -> None: ...
+    @typing.overload
     def WhichOneof(
         self, oneof_group: typing.Literal["_activation_index", b"_activation_index"]
     ) -> typing.Literal["activation_index"] | None: ...
+    @typing.overload
+    def WhichOneof(
+        self,
+        oneof_group: typing.Literal["_activation_sub_index", b"_activation_sub_index"],
+    ) -> typing.Literal["activation_sub_index"] | None: ...
 
 global___LocalActivityMarkerData = LocalActivityMarkerData
 
@@ -154,3 +178,165 @@ class PatchedMarkerData(google.protobuf.message.Message):
     ) -> None: ...
 
 global___PatchedMarkerData = PatchedMarkerData
+
+@typing.final
+class StreamAppendMarkerData(google.protobuf.message.Message):
+    """The data of a `core_stream_append` marker. Core stores it as a JSON payload in the marker's
+    `data` detail, as it does for `LocalActivityMarkerData`, so the Temporal UI can show it. Core
+    records one marker per activation that delivers append results, holding all of that
+    activation's results. Replay delivers the results from the marker in the same activation.
+
+    A marker with no results is recorded when a Workflow Task completes while a live append is still
+    waiting for its result, unless the task already has a Stream marker. It gives the completion an
+    event, so a replay keeps the task apart from the next one.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    APPENDS_FIELD_NUMBER: builtins.int
+    @property
+    def appends(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___StreamAppendResult
+    ]:
+        """The results this activation delivers to Workflow code."""
+
+    def __init__(
+        self,
+        *,
+        appends: collections.abc.Iterable[global___StreamAppendResult] | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["appends", b"appends"]) -> None: ...
+
+global___StreamAppendMarkerData = StreamAppendMarkerData
+
+@typing.final
+class StreamAppendResult(google.protobuf.message.Message):
+    """The result of one append, as given to Workflow code."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_ID_FIELD_NUMBER: builtins.int
+    STORE_FIELD_NUMBER: builtins.int
+    ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    APPENDED_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `AppendToStream` command."""
+    stream_id: builtins.str
+    store: builtins.str
+    """The Store name in the command's `stream`, empty if it named none. Replay checks it and
+    `stream_id` against the command.
+    """
+    activation_index: builtins.int
+    """The index of the activation that delivers the result, counted from 0 within its Workflow
+    Task. Replay delivers the result in the activation with this index.
+    """
+    activation_sub_index: builtins.int
+    """The position of this result among the Stream results and Local Activity resolutions of its
+    activation, counted from 0. Workflow code must receive the result at this position, live and
+    on replay, so code that races a Stream result and a Local Activity sees a consistent order.
+    """
+    @property
+    def appended(self) -> global___StreamAppendOffsets: ...
+    @property
+    def failure(self) -> global___StreamFailure: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream_id: builtins.str = ...,
+        store: builtins.str = ...,
+        activation_index: builtins.int = ...,
+        appended: global___StreamAppendOffsets | None = ...,
+        failure: global___StreamFailure | None = ...,
+        activation_sub_index: builtins.int = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "appended", b"appended", "failure", b"failure", "result", b"result"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "activation_index",
+            b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
+            "appended",
+            b"appended",
+            "failure",
+            b"failure",
+            "result",
+            b"result",
+            "seq",
+            b"seq",
+            "store",
+            b"store",
+            "stream_id",
+            b"stream_id",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["result", b"result"]
+    ) -> typing.Literal["appended", "failure"] | None: ...
+
+global___StreamAppendResult = StreamAppendResult
+
+@typing.final
+class StreamAppendOffsets(google.protobuf.message.Message):
+    """Offsets of the first and last Records written by an append."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    FIRST_OFFSET_FIELD_NUMBER: builtins.int
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    first_offset: builtins.bytes
+    last_offset: builtins.bytes
+    def __init__(
+        self,
+        *,
+        first_offset: builtins.bytes = ...,
+        last_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "first_offset", b"first_offset", "last_offset", b"last_offset"
+        ],
+    ) -> None: ...
+
+global___StreamAppendOffsets = StreamAppendOffsets
+
+@typing.final
+class StreamFailure(google.protobuf.message.Message):
+    """Why a Stream call failed. The failure Workflow code receives is built from these two fields
+    alone.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    REASON_FIELD_NUMBER: builtins.int
+    MESSAGE_FIELD_NUMBER: builtins.int
+    reason: builtins.str
+    """The name of a `temporalio.api.enums.v1.StreamErrorReason` value, such as
+    `STREAM_ERROR_REASON_FENCED`. History keeps the name (i.e., the enum can't rename a value).
+    """
+    message: builtins.str
+    """Truncated to 4096 bytes."""
+    def __init__(
+        self,
+        *,
+        reason: builtins.str = ...,
+        message: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["message", b"message", "reason", b"reason"]
+    ) -> None: ...
+
+global___StreamFailure = StreamFailure

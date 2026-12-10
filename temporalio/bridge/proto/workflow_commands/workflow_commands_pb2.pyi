@@ -24,6 +24,7 @@ import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.sdk.v1.event_group_marker_pb2
+import temporalio.api.sdk.v1.stream_pb2
 import temporalio.api.sdk.v1.user_metadata_pb2
 import temporalio.api.workflow.v1.message_pb2
 import temporalio.bridge.proto.child_workflow.child_workflow_pb2
@@ -105,6 +106,7 @@ class WorkflowCommand(google.protobuf.message.Message):
     UPDATE_RESPONSE_FIELD_NUMBER: builtins.int
     SCHEDULE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     REQUEST_CANCEL_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
+    APPEND_TO_STREAM_FIELD_NUMBER: builtins.int
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
         """User metadata that may or may not be persisted into history depending on the command type.
@@ -181,6 +183,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     def request_cancel_nexus_operation(
         self,
     ) -> global___RequestCancelNexusOperation: ...
+    @property
+    def append_to_stream(self) -> global___AppendToStream: ...
     def __init__(
         self,
         *,
@@ -219,10 +223,13 @@ class WorkflowCommand(google.protobuf.message.Message):
         schedule_nexus_operation: global___ScheduleNexusOperation | None = ...,
         request_cancel_nexus_operation: global___RequestCancelNexusOperation
         | None = ...,
+        append_to_stream: global___AppendToStream | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
+            "append_to_stream",
+            b"append_to_stream",
             "cancel_child_workflow_execution",
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
@@ -276,6 +283,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "append_to_stream",
+            b"append_to_stream",
             "cancel_child_workflow_execution",
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
@@ -354,6 +363,7 @@ class WorkflowCommand(google.protobuf.message.Message):
             "update_response",
             "schedule_nexus_operation",
             "request_cancel_nexus_operation",
+            "append_to_stream",
         ]
         | None
     ): ...
@@ -1946,3 +1956,84 @@ class RequestCancelNexusOperation(google.protobuf.message.Message):
     def ClearField(self, field_name: typing.Literal["seq", b"seq"]) -> None: ...
 
 global___RequestCancelNexusOperation = RequestCancelNexusOperation
+
+@typing.final
+class AppendToStream(google.protobuf.message.Message):
+    """Appends Records to a Stream. Like a Local Activity, the append calls the Store while the
+    Workflow Task is open. Its result is delivered in a `ResolveStreamAppend` job and recorded in a
+    `core_stream_append` marker, so replay never writes the Records again.
+
+    * Order: Appends to the same Stream reach the Store one at a time, in command order.
+    * Store: A `stream` with an empty Store name uses the Stream runtime the Worker registered under
+      the empty name. If there is none, the Workflow Task fails.
+    * Producer: The Records are written by the run's Workflow Producer, identified by the Workflow
+      Task in which the append started. All attempts of that task share one Producer, and a later
+      attempt sorts after an earlier one. Once a later attempt writes to the Stream, a fencing Store
+      rejects the earlier attempts with FENCED, and Workflow code receives a `stream_fenced`
+      failure. This keeps a Worker that lost its task to a retry from writing after the retry does.
+    * Resends: An append is sent again in three cases:
+      * Store down or not answering: The first try may have written even if its answer was lost,
+        so the resend reuses the request id. A Store remembers the last few batches of each
+        Producer on each Stream, and answers a resend of one of them with the original offsets
+        instead of writing the Records twice. A resend of an older batch may write again.
+      * Workflow Task failure or timeout: The retry resends every append whose result isn't in
+        History. An append that started in the failed attempt writes as the retry's attempt, which
+        sorts after the failed one. Records written by the failed attempt stay in the Stream, and
+        their Producer attempt tells readers which attempt wrote them.
+      * Append outlives its Workflow Task: If the run replays before History has the result, as on
+        another Worker, the resend writes as the attempt of the Workflow Task that issued the
+        command, read from History, with the same request id.
+    * Failures: An append the Store rejects resolves with a failure. These fail the Workflow Task
+      instead:
+      * An invalid `seq` or `stream`.
+      * No runtime on the Worker for the Store.
+      * A Store that is still unavailable at the Workflow Task heartbeat. Completing the task then
+        would force a new task, which only adds events to History while the Store stays down, so
+        the task fails and the server retries it.
+    * Replay: The result History has for the `seq` is delivered in the same activation as in the
+      original run, with no Store call. A command for a different Stream than the one in History is
+      a nondeterminism error.
+    * End of Workflow: The command that ends the Workflow drops every unfinished append, as it does
+      a running Local Activity. Lang receives no result for a dropped append, and no marker records
+      it in History. An append that already reached the Store may still write.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    BODIES_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for appends, starting at 1. The Workflow Task fails if a
+    `seq` isn't greater than the previous one. The `seq` is part of the request id, so two
+    appends with the same `seq` would look like one append sent twice.
+    """
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    @property
+    def bodies(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        temporalio.api.common.v1.message_pb2.Payload
+    ]:
+        """One Record per body."""
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+        bodies: collections.abc.Iterable[temporalio.api.common.v1.message_pb2.Payload]
+        | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "bodies", b"bodies", "seq", b"seq", "stream", b"stream"
+        ],
+    ) -> None: ...
+
+global___AppendToStream = AppendToStream
