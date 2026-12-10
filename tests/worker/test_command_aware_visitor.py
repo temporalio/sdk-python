@@ -68,9 +68,11 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
     assert len(commands_with_payloads) < len(command_protos), (
         "Should have some commands without payloads"
     )
-    # All activation jobs except FireTimer have payloads
-    assert len(jobs_with_payloads) == len(job_protos) - 1, (
-        "Should have exactly one activation job without payloads (FireTimer)"
+    # All activation jobs have payloads except FireTimer, and ResolveStreamAppend, whose
+    # only payloads are in a failure that Core builds
+    assert len(jobs_with_payloads) == len(job_protos) - 2, (
+        "Should have exactly two activation jobs without payloads "
+        "(FireTimer and ResolveStreamAppend)"
     )
 
 

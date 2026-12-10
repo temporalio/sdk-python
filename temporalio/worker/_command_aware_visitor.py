@@ -17,7 +17,6 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     ResolveNexusOperationStart,
     ResolveRequestCancelExternalWorkflow,
     ResolveSignalExternalWorkflow,
-    ResolveStreamAppend,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
     AppendToStream,
@@ -214,17 +213,11 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
                 fs, o
             )
 
-    # Stream commands and activation jobs. Core builds the failure of a Stream job with no
-    # codec, so a codec must not decode it.
+    # Stream commands
     async def _visit_coresdk_workflow_commands_AppendToStream(
         self, fs: VisitorFunctions, o: AppendToStream
     ) -> None:
         await self._visit_stream_payloads(fs, o.seq, o.bodies)
-
-    async def _visit_coresdk_workflow_activation_ResolveStreamAppend(
-        self, fs: VisitorFunctions, o: ResolveStreamAppend
-    ) -> None:
-        pass
 
     async def _visit_stream_payloads(
         self, fs: VisitorFunctions, seq: int, payloads: Iterable[Payload]

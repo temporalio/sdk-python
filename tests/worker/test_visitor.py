@@ -17,15 +17,18 @@ from temporalio.api.common.v1.message_pb2 import (
     Priority,
     SearchAttributes,
 )
+from temporalio.api.failure.v1.message_pb2 import ApplicationFailureInfo, Failure
 from temporalio.api.sdk.v1.user_metadata_pb2 import UserMetadata
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
 from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import (
     InitializeWorkflow,
+    ResolveStreamAppend,
     WorkflowActivation,
     WorkflowActivationJob,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
+    AppendToStream,
     ContinueAsNewWorkflowExecution,
     ScheduleActivity,
     ScheduleLocalActivity,
@@ -141,6 +144,55 @@ async def test_workflow_activation():
     act = original.__deepcopy__()
     await PayloadVisitor(skip_headers=True).visit(Visitor(), act)
     assert not act.jobs[0].initialize_workflow.headers["header"].metadata["visited"]
+
+
+async def test_stream_bodies_skipped_on_request():
+    original = WorkflowActivationCompletion(
+        successful=Success(
+            commands=[
+                WorkflowCommand(
+                    append_to_stream=AppendToStream(
+                        seq=1,
+                        bodies=[Payload(data=b"body1"), Payload(data=b"body2")],
+                    )
+                )
+            ]
+        )
+    )
+
+    comp = original.__deepcopy__()
+    await PayloadVisitor().visit(Visitor(), comp)
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    assert all("visited" in body.metadata for body in bodies)
+
+    comp = original.__deepcopy__()
+    await PayloadVisitor(skip_stream_bodies=True).visit(Visitor(), comp)
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    assert not any("visited" in body.metadata for body in bodies)
+
+
+async def test_core_built_stream_failure_not_visited():
+    act = WorkflowActivation(
+        jobs=[
+            WorkflowActivationJob(
+                resolve_stream_append=ResolveStreamAppend(
+                    seq=1,
+                    failed=Failure(
+                        message="fenced",
+                        application_failure_info=ApplicationFailureInfo(
+                            type="stream_fenced",
+                            details=Payloads(payloads=[Payload(data=b"details")]),
+                        ),
+                    ),
+                )
+            )
+        ]
+    )
+
+    await PayloadVisitor().visit(Visitor(), act)
+    failure = act.jobs[0].resolve_stream_append.failed
+    [details] = failure.application_failure_info.details.payloads
+    assert "visited" not in details.metadata
 
 
 async def test_visit_payloads_on_other_commands():
