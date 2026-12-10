@@ -21,6 +21,7 @@ import temporalio.bridge.proto.nexus
 import temporalio.bridge.proto.workflow_activation
 import temporalio.bridge.proto.workflow_completion
 import temporalio.bridge.runtime
+import temporalio.bridge.streams
 import temporalio.bridge.temporal_sdk_bridge
 import temporalio.converter
 import temporalio.converter._extstore
@@ -33,7 +34,10 @@ from temporalio.bridge.temporal_sdk_bridge import (
     PollShutdownError,  # type: ignore # noqa: F401
 )
 from temporalio.nexus.system.stream_service import StreamService
-from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
+from temporalio.worker._command_aware_visitor import (
+    CommandAwarePayloadVisitor,
+    StoragePayloadVisitor,
+)
 
 _definition = nexusrpc.get_service_definition(StreamService)
 assert _definition
@@ -68,6 +72,7 @@ class WorkerConfig:
     plugins: Sequence[tuple[str, str]]
     storage_drivers: set[str]
     disable_payload_error_limit: bool
+    streams: temporalio.bridge.streams.WorkerStreams
 
 
 @dataclass
@@ -301,7 +306,7 @@ async def decode_activation(
     Returns:
         Metrics from any external storage retrieval operations that occurred.
     """
-    await CommandAwarePayloadVisitor(
+    await StoragePayloadVisitor(
         skip_search_attributes=True,
     ).visit(
         PayloadTransformVisitor(data_converter._decode_reference_payload_sequence),
@@ -310,7 +315,7 @@ async def decode_activation(
 
     metrics = temporalio.converter._extstore.StorageOperationMetrics()
     with metrics.track():
-        await CommandAwarePayloadVisitor(
+        await StoragePayloadVisitor(
             skip_search_attributes=True,
             concurrency_limit=storage_concurrency_limit,
         ).visit(
@@ -366,7 +371,7 @@ async def encode_completion(
 
     if data_converter.external_storage:
         with metrics.track():
-            await CommandAwarePayloadVisitor(
+            await StoragePayloadVisitor(
                 skip_search_attributes=True,
                 skip_stream_bodies=True,
                 concurrency_limit=storage_concurrency_limit,
@@ -377,7 +382,7 @@ async def encode_completion(
                 completion,
             )
 
-    await CommandAwarePayloadVisitor(
+    await StoragePayloadVisitor(
         skip_search_attributes=True,
         skip_stream_bodies=True,
     ).visit(

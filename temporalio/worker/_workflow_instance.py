@@ -57,8 +57,16 @@ import temporalio.converter
 import temporalio.converter._serialization_context
 import temporalio.exceptions
 import temporalio.nexus.system
+import temporalio.streams
 import temporalio.workflow
+from temporalio.client._stream_store import _STREAM_SERVICE
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
+from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
+    _start_system_nexus_operation as _start_stream_nexus_operation,
+)
+from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
+    _SystemNexusWorkflowOutboundInterceptorTerminal as _StreamOutboundInterceptorTerminal,
+)
 from temporalio.nexus.system.workflow_service._system_nexus_interceptor import (
     _start_system_nexus_operation,
     _SystemNexusWorkflowOutboundInterceptorTerminal,
@@ -92,6 +100,7 @@ from ._interceptor import (
     WorkflowInboundInterceptor,
     WorkflowOutboundInterceptor,
 )
+from ._workflow_streams import _WorkflowStreams
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +198,8 @@ class WorkflowInstanceDetails:
         temporalio.converter.NexusSerializationContext | None
     ) = None
     """Serialization context of the Nexus operation handler that started the workflow, if any."""
+    stream_config: temporalio.streams.StreamConfig | None = None
+    """Stream Stores for the Stream calls of the workflow, if any."""
 
 
 class WorkflowInstance(ABC):
@@ -352,6 +363,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._pending_nexus_operations: dict[int, _NexusOperationHandle] = {}
         self._pending_external_signals: dict[int, tuple[asyncio.Future, str]] = {}
         self._pending_external_cancels: dict[int, tuple[asyncio.Future, str]] = {}
+        self._streams = _WorkflowStreams(self, det.stream_config)
         # Keyed by type
         self._curr_seqs: dict[str, int] = {}
         # TODO(cretz): Any concerns about not sharing this? Maybe the types I
@@ -695,6 +707,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             self._apply_resolve_signal_external_workflow(
                 job.resolve_signal_external_workflow
             )
+        elif job.HasField("resolve_stream_append"):
+            self._streams.resolve_append(job.resolve_stream_append)
         elif job.HasField("signal_workflow"):
             self._apply_signal_workflow(job.signal_workflow)
         elif job.HasField("initialize_workflow"):
@@ -1848,7 +1862,12 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
         if temporalio.nexus.system.is_system_endpoint(endpoint):
-            return await _start_system_nexus_operation(
+            start = (
+                _start_stream_nexus_operation
+                if service == _STREAM_SERVICE.name
+                else _start_system_nexus_operation
+            )
+            return await start(
                 self._outbound,
                 StartNexusOperationInput(
                     endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT,
@@ -3381,7 +3400,9 @@ class _WorkflowInboundImpl(WorkflowInboundInterceptor):
 
 
 class _WorkflowOutboundImpl(
-    _SystemNexusWorkflowOutboundInterceptorTerminal, WorkflowOutboundInterceptor
+    _SystemNexusWorkflowOutboundInterceptorTerminal,
+    _StreamOutboundInterceptorTerminal,
+    WorkflowOutboundInterceptor,
 ):
     def __init__(self, instance: _WorkflowInstanceImpl) -> None:  # type: ignore
         # We are intentionally not calling the base class's __init__ here
@@ -3423,7 +3444,9 @@ class _WorkflowOutboundImpl(
 
     async def _schedule_system_nexus_operation(
         self, input: StartNexusOperationInput[Any, OutputT]
-    ) -> _NexusOperationHandle[OutputT]:
+    ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
+        if input.service == _STREAM_SERVICE.name:
+            return await self._instance._streams.start(input)
         return await self._instance._outbound_start_nexus_operation(input)
 
     def start_local_activity(

@@ -1,8 +1,10 @@
 """Tests of the client path of Streams, with no server."""
 
 import asyncio
+import copy
 import dataclasses
 import functools
+import pickle
 import random
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
@@ -17,6 +19,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 import temporalio.activity
 import temporalio.api.common.v1
 import temporalio.api.enums.v1
+import temporalio.api.failure.v1
 import temporalio.api.sdk.v1 as sdk
 import temporalio.api.stream.v1
 import temporalio.api.stream.v1 as stream_api
@@ -24,12 +27,14 @@ import temporalio.api.streamservice.v1 as proto
 import temporalio.client
 import temporalio.client._stream_store
 import temporalio.converter
+import temporalio.exceptions
 import temporalio.nexus.system._support
 import temporalio.nexus.system.stream_service
 import temporalio.nexus.system.stream_service.client
 import temporalio.service
 import temporalio.streams
 import temporalio.testing
+import temporalio.worker._workflow_streams
 from temporalio.streams._store import _StreamLimits
 from temporalio.types import ReturnType
 from tests.helpers.streams import (
@@ -37,6 +42,7 @@ from tests.helpers.streams import (
     FaultStore,
     Hold,
     answers,
+    core_failure,
     failure_note,
     loses_answer,
     run_with_virtual_clock,
@@ -1266,6 +1272,64 @@ def test_the_append_check_measures_each_record_in_its_stored_size() -> None:
                 )
 
 
+async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
+    converter = temporalio.converter.DataConverter.default
+    for number in [*temporalio.api.enums.v1.StreamErrorReason.values(), 99]:
+        known = number in temporalio.api.enums.v1.StreamErrorReason.values()
+        reason = temporalio.api.enums.v1.StreamErrorReason.ValueType(
+            number if known else 0
+        )
+        token = (
+            "stream_"
+            + temporalio.api.enums.v1.StreamErrorReason.Name(reason)
+            .removeprefix("STREAM_ERROR_REASON_")
+            .lower()
+        )
+        message = f"The call failed with {number}"
+        expected = (reason, token, message, reason != _UNAVAILABLE)
+        details = temporalio.api.stream.v1.StreamErrorDetails(reason=number)  # type: ignore[arg-type]
+
+        # Through an Activity, which gives its error to the default failure converter.
+        raised: temporalio.exceptions.ApplicationError = (
+            temporalio.streams.StreamError(message, reason=reason)
+            if known
+            else temporalio.exceptions.ApplicationError(
+                message, details, type=token, non_retryable=True
+            )
+        )
+        failure = temporalio.api.failure.v1.Failure()
+        converter.failure_converter.to_failure(
+            raised, converter.payload_converter, failure
+        )
+        # From Core, which builds the failure of a Stream job itself.
+        from_core = core_failure(number, message)
+        for form in (failure, from_core):
+            error = temporalio.worker._workflow_streams._stream_error_from_failure(form)
+            assert error is not None, number
+            # A copy of the error, also one from another process, is the same error.
+            for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
+                assert (
+                    same.reason,
+                    same.type,
+                    same.message,
+                    same.non_retryable,
+                ) == expected, number
+        if not known:
+            # A newer Worker can record a reason by a name that this SDK doesn't have.
+            named = failure.application_failure_info.details.payloads[0]
+            named.data = b'{"reason": "STREAM_ERROR_REASON_ADDED_LATER"}'
+            later = temporalio.worker._workflow_streams._stream_error_from_failure(
+                failure
+            )
+            assert later and (later.reason, later.message) == (reason, message)
+    assert (
+        temporalio.worker._workflow_streams._stream_error_from_failure(
+            temporalio.api.failure.v1.Failure(message="other")
+        )
+        is None
+    )
+
+
 class _FakeReads(temporalio.client.OutboundInterceptor):
     def __init__(self, next: temporalio.client.OutboundInterceptor) -> None:
         super().__init__(next)
@@ -1638,3 +1702,45 @@ def test_next_read_resumes_after_the_last_returned_record(
     )
     next_request = temporalio.nexus.system._support.next_read_request(request, page)
     assert next_request is not None and next_request.after_offset == expected
+
+
+@pytest.mark.parametrize(
+    "bad, error",
+    [
+        ({"retry_initial_interval": timedelta(0)}, ValueError),
+        ({"retry_initial_interval": timedelta(microseconds=999)}, ValueError),
+        ({"retry_initial_interval": timedelta(seconds=3)}, ValueError),
+        ({"try_deadline": timedelta(0)}, ValueError),
+        ({"try_deadline": timedelta(microseconds=999)}, ValueError),
+        ({"max_concurrent_requests": 0}, ValueError),
+        ({"max_concurrent_requests": True}, TypeError),
+        ({"max_concurrent_requests": 2.0}, TypeError),
+    ],
+)
+def test_a_store_setting_out_of_its_range_is_refused(
+    bad: dict[str, Any], error: type[Exception]
+) -> None:
+    with pytest.raises(error):
+        temporalio.streams.StreamStoreSettings(**bad)
+
+
+def test_store_settings_reach_core_in_whole_milliseconds() -> None:
+    settings = temporalio.streams.StreamStoreSettings(
+        retry_initial_interval=timedelta(milliseconds=1),
+        retry_max_interval=timedelta(microseconds=2999),
+        try_deadline=timedelta(seconds=1, microseconds=500),
+        max_concurrent_requests=1,
+    )
+    assert settings._millis() == (1, 2, 1000, 1)
+
+
+def test_store_settings_must_name_a_store() -> None:
+    settings = temporalio.streams.StreamStoreSettings()
+    with pytest.raises(ValueError, match="isn't in stores"):
+        temporalio.streams.StreamConfig(
+            [FaultStore()], store_settings={"other": settings}
+        )
+    config = temporalio.streams.StreamConfig(
+        [FaultStore()], store_settings={"memory": settings}
+    )
+    assert config.store_settings["memory"] == settings

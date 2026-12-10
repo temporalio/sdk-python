@@ -10,6 +10,7 @@ Core's ``temporalio-streams`` crate does.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any, TypeVar
@@ -18,6 +19,7 @@ import google.protobuf.message
 import nexusrpc
 
 import temporalio.api.sdk.v1 as sdk
+import temporalio.bridge.streams
 
 # Worker modules import this module, so pydoctor can read it before the client package.
 # A `from` import of a sibling here would then lose the package's re-exports.
@@ -58,6 +60,8 @@ from temporalio.types import ReturnType
 
 _ModelT = TypeVar("_ModelT")
 _ResponseT = TypeVar("_ResponseT", bound=google.protobuf.message.Message)
+
+logger = logging.getLogger(__name__)
 
 _definition = nexusrpc.get_service_definition(StreamService)
 assert _definition
@@ -302,9 +306,17 @@ async def _call_method(
 ) -> _ResponseT:
     """Call one Store method, and turn what goes wrong into a ``StreamError``.
 
-    An Activity's retry policy goes by the reason. So an unknown exception, or no
-    answer within ``timeout``, becomes ``STORE_UNAVAILABLE``, which the policy
-    retries. A response of the wrong type becomes ``STORE_CORRUPT``, which it doesn't.
+    Three callers retry on ``STORE_UNAVAILABLE`` and on no other reason:
+
+    * Core resends a Workflow append.
+    * An Activity's retry policy runs the Activity again.
+    * A Workflow create or describe runs as a Local Activity with one attempt. Its
+      outage raises an error that fails the Workflow Task by default, and the task's
+      next attempt calls the Store again.
+
+    So an unknown exception, or no answer within ``timeout``, becomes
+    ``STORE_UNAVAILABLE``, which they retry. A response of the wrong type becomes
+    ``STORE_CORRUPT``, which they don't.
     """
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
@@ -335,21 +347,28 @@ async def _call_method(
     return response
 
 
-async def _create_stream(
-    store: temporalio.streams.StreamStore,
+def _create_request(
     request: models.CreateStreamRequest[Any],
-    request_id: str,
-    context: temporalio.streams.StreamStoreCallContext,
-    timeout: timedelta | None,
-) -> sdk.CreateStreamResponse:
-    stream_id = request.new_stream_ref.id
+) -> CreateStreamRequest:
+    """Return the checked Store request of a create."""
     create = CreateStreamRequest(
-        stream_id=stream_id,
+        stream_id=request.new_stream_ref.id,
         id_conflict_policy=StreamIdConflictPolicy.ValueType(
             request.id_conflict_policy or 0
         ),
     )
     _check_create(create)
+    return create
+
+
+async def _create_stream(
+    store: temporalio.streams.StreamStore,
+    create: CreateStreamRequest,
+    request_id: str,
+    context: temporalio.streams.StreamStoreCallContext,
+    timeout: timedelta | None,
+) -> sdk.CreateStreamResponse:
+    """Send a checked create to ``store``, and check its answer."""
     response = await _call_method(
         store,
         "CreateStream",
@@ -361,7 +380,7 @@ async def _create_stream(
     # Each later call of the created Stream goes to this Store, whatever the
     # selector picks then.
     return sdk.CreateStreamResponse(
-        stream_ref=sdk.StreamRef(id=stream_id, store=store.name()),
+        stream_ref=sdk.StreamRef(id=create.stream_id, store=store.name()),
         created=response.created,
     )
 
@@ -437,14 +456,22 @@ async def _read_records(
     return response
 
 
+def _describe_request(
+    request: models.DescribeStreamRequest[Any],
+) -> DescribeStreamRequest:
+    """Return the checked Store request of a describe."""
+    describe = DescribeStreamRequest(stream_id=request.stream_ref.id)
+    _check_stream_id(describe.stream_id)
+    return describe
+
+
 async def _describe_stream(
     store: temporalio.streams.StreamStore,
-    request: models.DescribeStreamRequest[Any],
+    describe: DescribeStreamRequest,
     context: temporalio.streams.StreamStoreCallContext,
     timeout: timedelta | None,
 ) -> DescribeStreamResponse:
-    describe = DescribeStreamRequest(stream_id=request.stream_ref.id)
-    _check_stream_id(describe.stream_id)
+    """Send a checked describe to ``store``, and check its answer."""
     response = await _call_method(
         store,
         "DescribeStream",
@@ -477,9 +504,9 @@ def _model_to_proto(
 ) -> google.protobuf.message.Message:
     """Convert a system Nexus model straight to its proto message.
 
-    A Nexus call would wrap the model in a payload first. A Store takes the proto
-    itself, so this skips the payload. The converters still encode the user values
-    inside the model, such as Record bodies.
+    A Nexus call would wrap the model in a payload first. A Store and a Core command
+    of Workflow code take the proto itself, so this skips the payload. The converters
+    still encode the user values inside the model, such as Record bodies.
     """
     converter = _get_transfer_type_converter(type(model))
     if converter is None:
@@ -530,7 +557,9 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
     response: google.protobuf.message.Message
     if isinstance(request, models.CreateStreamRequest):
         store = stream_config._store_for(request.new_stream_ref, client.namespace)
-        response = await _create_stream(store, request, request_id, context, timeout)
+        response = await _create_stream(
+            store, _create_request(request), request_id, context, timeout
+        )
     elif isinstance(request, models.AppendRecordsRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
         response = await _append_records(
@@ -549,7 +578,9 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         )
     elif isinstance(request, models.DescribeStreamRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _describe_stream(store, request, context, timeout)
+        response = await _describe_stream(
+            store, _describe_request(request), context, timeout
+        )
     else:
         raise TypeError(f"{type(request).__name__} is not a Stream request")
     result_type = (
@@ -575,3 +606,94 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         converter.failure_converter,
     )
     return handle
+
+
+class _StoreCaller:  # pyright: ignore[reportUnusedClass]
+    """Run Core's calls of a Python Store on the Worker's event loop, where Core can
+    cancel them.
+    """
+
+    def __init__(self, store: temporalio.streams.StreamStore) -> None:
+        self._store = store
+
+    async def create_stream(
+        self, request: bytes, request_id: str, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        create = CreateStreamRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "CreateStream",
+            lambda: self._store.create_stream(
+                create,
+                request_id=request_id,
+                context=temporalio.streams.StreamStoreCallContext(),
+            ),
+            CreateStreamResponse,
+        )
+
+    async def append_records(
+        self, request: bytes, request_id: str, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        append = AppendRecordsRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "AppendRecords",
+            lambda: self._store.append_records(
+                append,
+                request_id=request_id,
+                context=temporalio.streams.StreamStoreCallContext(),
+            ),
+            AppendRecordsResponse,
+        )
+
+    async def read_records(
+        self, request: bytes, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        read = ReadRecordsRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "ReadRecords",
+            lambda: self._store.read_records(
+                read, context=temporalio.streams.StreamStoreCallContext()
+            ),
+            ReadRecordsResponse,
+        )
+
+    async def describe_stream(
+        self, request: bytes, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        describe = DescribeStreamRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "DescribeStream",
+            lambda: self._store.describe_stream(
+                describe, context=temporalio.streams.StreamStoreCallContext()
+            ),
+            DescribeStreamResponse,
+        )
+
+    async def _call(
+        self,
+        on_task: temporalio.bridge.streams.OnTask,
+        operation: str,
+        call: Callable[[], Awaitable[object]],
+        response_type: type[google.protobuf.message.Message],
+    ) -> bytes:
+        # Core gets the Python task before any Store work starts, so that it can
+        # cancel the call.
+        task = asyncio.current_task()
+        assert task
+        on_task(task)
+        try:
+            response = await _call_method(
+                self._store, operation, call, response_type, None
+            )
+        except StreamError as err:
+            unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
+            if err.reason == unavailable and err.__cause__:
+                # Core keeps only the text of the error, so log the traceback here.
+                logger.warning(
+                    "Stream Store failed the %s call", operation, exc_info=err.__cause__
+                )
+            raise
+        return response.SerializeToString()
