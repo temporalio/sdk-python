@@ -618,6 +618,7 @@ async def test_bridge_encoding():
         True,
         storage_concurrency_limit=1,
         context_free_data_converter=data_converter,
+        namespace="default",
     )
 
     cmd = comp.successful.commands[0]
@@ -696,6 +697,7 @@ async def test_bridge_encoding_stream_bodies():
         True,
         storage_concurrency_limit=1,
         context_free_data_converter=context_free,
+        namespace="default",
     )
 
     # Each body gets its own codec call with no context, and stays out of external
@@ -717,14 +719,14 @@ async def test_bridge_encoding_stream_bodies():
 async def test_bridge_encoding_stream_bodies_follow_operation_definition(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    operation = stream_service_workflow.__nexus_operation_registry__[
+    operation_info = stream_service_workflow.__nexus_operation_registry__[
         ("temporal.api.streamservice.v1.StreamService", "AppendRecords")
     ]
     context = temporalio.converter.WorkflowSerializationContext(
         namespace="default", workflow_id="stream-owner"
     )
     target = temporalio.converter.StorageDriverWorkflowInfo(
-        namespace="default", id="stream-owner"
+        namespace="stream-namespace", id="stream-owner"
     )
     requests: list[AppendToStream] = []
 
@@ -734,8 +736,8 @@ async def test_bridge_encoding_stream_bodies_follow_operation_definition(
         requests.append(request)
         return context
 
-    monkeypatch.setattr(operation, "serialization_context", serialization_context)
-    monkeypatch.setattr(operation, "storage_target", lambda _: target)
+    monkeypatch.setattr(operation_info, "serialization_context", serialization_context)
+    monkeypatch.setattr(operation_info, "storage_target", lambda _: target)
     calls: list[CodecCall] = []
     driver = _RecordingDriver()
     converter = temporalio.converter.DataConverter(
@@ -750,6 +752,7 @@ async def test_bridge_encoding_stream_bodies_follow_operation_definition(
         True,
         storage_concurrency_limit=1,
         context_free_data_converter=converter,
+        namespace="default",
     )
 
     assert requests == [comp.successful.commands[0].append_to_stream]
@@ -757,3 +760,15 @@ async def test_bridge_encoding_stream_bodies_follow_operation_definition(
     assert [store_context for store_context, _ in driver.stored] == [
         StorageDriverStoreContext(namespace="default", target=target)
     ] * 2
+
+
+def test_stream_operations_declare_no_context_or_storage_target():
+    # Client code gives a Record body no context and no external storage, and the
+    # Worker gives the factories a Workflow command, not the request model. A Stream
+    # operation that declares either needs both changed first.
+    for operation in ["AppendRecords", "ReadRecords"]:
+        operation_info = stream_service_workflow.__nexus_operation_registry__[
+            ("temporal.api.streamservice.v1.StreamService", operation)
+        ]
+        assert operation_info.serialization_context is None
+        assert operation_info.storage_target is None

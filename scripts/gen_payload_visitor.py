@@ -131,20 +131,14 @@ def emit_singular(
     # Emit a direct await self._visit_...() with optional HasField check and skip guard
     if field_name == "headers":
         skip_option = "skip_headers"
-    if skip_option and presence_word == "elif":
-        raise ValueError(f"{skip_option} can't guard {field_name}, which is in a oneof")
     if presence_word:
-        if skip_option:
-            return (
-                f"        if not self.{skip_option}:\n"
-                f'            {presence_word} o.HasField("{field_name}"):\n'
-                f"                await self._visit_{child_method}(fs, {access_expr})"
-            )
-        else:
-            return (
-                f'        {presence_word} o.HasField("{field_name}"):\n'
-                f"            await self._visit_{child_method}(fs, {access_expr})"
-            )
+        # The guard joins the HasField check, so the next field of a oneof still
+        # follows it.
+        guard = f"not self.{skip_option} and " if skip_option else ""
+        return (
+            f'        {presence_word} {guard}o.HasField("{field_name}"):\n'
+            f"            await self._visit_{child_method}(fs, {access_expr})"
+        )
     else:
         if skip_option:
             return (
@@ -251,6 +245,9 @@ class PayloadVisitor:
 
 """
 
+        unmatched = (set(SKIP_OPTIONS) | CORE_BUILT_FAILURES) - self.matched_fields
+        if unmatched:
+            raise ValueError(f"No such fields to skip: {sorted(unmatched)}")
         return header + "\n".join(self.methods)
 
     def __init__(self):
@@ -260,6 +257,7 @@ class PayloadVisitor:
             Payloads.DESCRIPTOR.full_name: True,
         }
         self.in_progress: set[str] = set()
+        self.matched_fields: set[tuple[str, str]] = set()
         self.methods: list[str] = [
             """\
     async def _visit_temporal_api_common_v1_Payload(
@@ -287,6 +285,13 @@ class PayloadVisitor:
         await fs.visit_payloads(o)
     """,
         ]
+
+    def skip_option(self, desc: Descriptor, field_name: str) -> str | None:
+        key = (desc.full_name, field_name)
+        if key not in SKIP_OPTIONS:
+            return None
+        self.matched_fields.add(key)
+        return SKIP_OPTIONS[key]
 
     def _collect_repeated(
         self, child_desc: Descriptor, field: FieldDescriptor, iter_expr: str
@@ -327,6 +332,7 @@ class PayloadVisitor:
             if field.type != FieldDescriptor.TYPE_MESSAGE:
                 continue
             if (desc.full_name, field.name) in CORE_BUILT_FAILURES:
+                self.matched_fields.add((desc.full_name, field.name))
                 continue
 
             # Skip synthetic oneofs (proto3 optional fields)
@@ -458,7 +464,7 @@ class PayloadVisitor:
                             field_name,
                             iter_expr,
                             child_method,
-                            SKIP_OPTIONS.get((desc.full_name, field_name)),
+                            self.skip_option(desc, field_name),
                         )
                     )
                 elif item[0] == "singular":
@@ -469,7 +475,7 @@ class PayloadVisitor:
                             access_expr,
                             child_method,
                             presence_word,
-                            SKIP_OPTIONS.get((desc.full_name, field_name)),
+                            self.skip_option(desc, field_name),
                         )
                     )
                 elif item[0] == "system_nexus":
@@ -488,7 +494,7 @@ class PayloadVisitor:
                                 access_expr,
                                 child_method,
                                 presence_word,
-                                SKIP_OPTIONS.get((desc.full_name, field_name)),
+                                self.skip_option(desc, field_name),
                             )
                         )
 
