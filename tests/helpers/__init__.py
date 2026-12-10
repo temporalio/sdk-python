@@ -90,7 +90,8 @@ async def load_task_queue(client: Client, task_queue: str) -> None:
                     namespace=client.namespace,
                     task_queue=TaskQueue(name=task_queue),
                     task_queue_type=task_queue_type,
-                )
+                ),
+                retry=True,
             )
         except RPCError as err:
             # The Java test server does not have this call. It also does not wait for the
