@@ -41,9 +41,8 @@ import temporalio.workflow
 from temporalio.api.enums.v1 import StreamErrorReason
 from temporalio.bridge.proto.workflow_activation import StreamAppended
 from temporalio.client._stream_store import (
-    _create_request,
+    _check_stream_id,
     _create_stream,
-    _describe_request,
     _describe_stream,
     _model_from_proto,
     _model_to_proto,
@@ -138,13 +137,15 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self, request: models.CreateStreamRequest[Any]
     ) -> sdk.CreateStreamResponse:
         store = self._store(request.new_stream_ref)
+        # A bad argument raises here, before the completion gets the command.
+        _check_stream_id(request.new_stream_ref.id)
         # Each run of a chain has the same first execution run id. A later run that
         # creates the Stream again sends the first request id, and the Store takes it
         # as a resend.
         answer = await self._call_store(
             store,
             "CreateStream",
-            _create_request(request),
+            request,
             self._instance._info.first_execution_run_id,
         )
         # The result has the ref with the Store name, so a replay gets the Store of
@@ -155,9 +156,9 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self, request: models.DescribeStreamRequest[Any]
     ) -> proto.DescribeStreamResponse:
         store = self._store(request.stream_ref)
-        answer = await self._call_store(
-            store, "DescribeStream", _describe_request(request), None
-        )
+        # A bad argument raises here, before the completion gets the command.
+        _check_stream_id(request.stream_ref.id)
+        answer = await self._call_store(store, "DescribeStream", request, None)
         return proto.DescribeStreamResponse.FromString(answer)
 
     def _store(self, ref: models.StreamRef[Any]) -> temporalio.streams.StreamStore:
@@ -194,7 +195,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self,
         store: temporalio.streams.StreamStore,
         operation: str,
-        request: google.protobuf.message.Message,
+        request: models.CreateStreamRequest[Any] | models.DescribeStreamRequest[Any],
         request_id: str | None,
     ) -> bytes:
         """Run a create or a describe as a Local Activity, and return its encoded
@@ -204,7 +205,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         activity = instance._outbound.start_local_activity(
             StartLocalActivityInput(
                 activity=_STORE_CALL_ACTIVITY,
-                args=(operation, store.name(), request.SerializeToString(), request_id),
+                args=(operation, store.name(), request, request_id),
                 activity_id=None,
                 # Half the task timeout ends a hung call before the Workflow Task
                 # heartbeats. One attempt ends a call immediately at an outage. So by
@@ -284,7 +285,7 @@ class _StreamCall(temporalio.workflow.NexusOperationHandle[OutputT]):
 
 def _store_call_activity(  # pyright: ignore[reportUnusedFunction]
     stream_config: temporalio.streams.StreamConfig,
-) -> Callable[[str, str, bytes, str | None], Awaitable[bytes]]:
+) -> Callable[[str, str, temporalio.common.RawValue, str | None], Awaitable[bytes]]:
     """Return the Local Activity that runs a create or a describe of Workflow code.
 
     The Activity calls the Stores of the Worker's Stream config, as Core does for the
@@ -294,7 +295,10 @@ def _store_call_activity(  # pyright: ignore[reportUnusedFunction]
 
     @temporalio.activity.defn(name=_STORE_CALL_ACTIVITY)
     async def stream_store_call(
-        operation: str, store_name: str, request: bytes, request_id: str | None
+        operation: str,
+        store_name: str,
+        request: temporalio.common.RawValue,
+        request_id: str | None,
     ) -> bytes:
         info = temporalio.activity.info()
         if not info.is_local or operation not in ("CreateStream", "DescribeStream"):
@@ -305,12 +309,19 @@ def _store_call_activity(  # pyright: ignore[reportUnusedFunction]
             )
         store = stream_config._store(store_name)
         context = temporalio.streams.StreamStoreCallContext()
+        # The request is the model of the call, as in client code. Its type depends on
+        # the operation, so the Activity decodes it here.
+        payload_converter = temporalio.activity.payload_converter()
         if operation == "DescribeStream":
-            describe = proto.DescribeStreamRequest.FromString(request)
+            describe = payload_converter.from_payload(
+                request.payload, models.DescribeStreamRequest[Any]
+            )
             described = await _describe_stream(store, describe, context, None)
             return described.SerializeToString()
         assert request_id is not None
-        create = proto.CreateStreamRequest.FromString(request)
+        create = payload_converter.from_payload(
+            request.payload, models.CreateStreamRequest[Any]
+        )
         # The result has the ref with the selected Store's name, so a replay keeps
         # the same ref.
         created = await _create_stream(store, create, request_id, context, None)

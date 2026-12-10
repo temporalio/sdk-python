@@ -28,11 +28,7 @@ from temporalio.api.failure.v1 import (
 )
 from temporalio.api.sdk.v1 import CreateStreamResponse, StreamRef
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
-from temporalio.api.streamservice.v1 import (
-    CreateStreamRequest,
-    DescribeStreamRequest,
-    DescribeStreamResponse,
-)
+from temporalio.api.streamservice.v1 import DescribeStreamResponse
 from temporalio.bridge.proto.activity_result import (
     ActivityResolution,
 )
@@ -63,7 +59,9 @@ from temporalio.converter import (
 from temporalio.exceptions import ApplicationError
 from temporalio.nexus.system.stream_service import StreamRef as ModelRef
 from temporalio.nexus.system.stream_service.models import (
+    CreateStreamRequest,
     CreateStreamResult,
+    DescribeStreamRequest,
     StreamIdConflictPolicy,
 )
 from temporalio.streams import StreamError
@@ -100,7 +98,7 @@ def _new_instance(
     start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
     instance = temporalio.worker.UnsandboxedWorkflowRunner().create_instance(
         temporalio.worker.WorkflowInstanceDetails(
-            payload_converter_factory=temporalio.converter.DefaultPayloadConverter,
+            payload_converter_factory=temporalio.converter.DataConverter.default._new_payload_converter,
             failure_converter_class=temporalio.converter.DefaultFailureConverter,
             interceptor_classes=interceptor_classes,
             defn=defn,
@@ -442,6 +440,40 @@ async def test_create_reports_an_existing_stream_as_not_created(
         )
 
 
+@workflow.defn
+class _EmptyIdWorkflow:
+    @workflow.run
+    async def run(self) -> list[int]:
+        reasons: list[int] = []
+        try:
+            await temporalio.streams.workflow.create_stream(id="", body_type=int)
+        except StreamError as err:
+            reasons.append(err.reason)
+        try:
+            await temporalio.streams.workflow.get_stream(
+                ModelRef[int](id="")
+            ).describe()
+        except StreamError as err:
+            reasons.append(err.reason)
+        return reasons
+
+
+async def test_a_create_or_describe_with_an_empty_id_adds_no_command() -> None:
+    instance = _new_instance(
+        _EmptyIdWorkflow, temporalio.streams.StreamConfig([MemoryStreamStore()])
+    )
+    completion = await _activate(
+        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
+    )
+    [command] = completion.successful.commands
+    payload = command.complete_workflow_execution.result
+    invalid = StreamErrorReason.STREAM_ERROR_REASON_INVALID_ARGUMENT
+    assert temporalio.converter.PayloadConverter.default.from_payload(payload) == [
+        invalid,
+        invalid,
+    ]
+
+
 @pytest.mark.parametrize("replaying", [False, True])
 async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order(
     replaying: bool,
@@ -475,6 +507,7 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
         [_RecordingInbound],
     )
     converter = temporalio.converter.DefaultPayloadConverter()
+    model_converter = temporalio.converter.DataConverter.default.payload_converter
     jobs = [WorkflowActivationJob(initialize_workflow=InitializeWorkflow())]
     seqs = {"append": 0, "activity": 0}
     for phase in phases:
@@ -497,24 +530,21 @@ async def test_stream_calls_keep_their_results_when_jobs_arrive_in_reverse_order
             else:
                 activity = command.schedule_local_activity
                 assert activity.seq == seq and activity.activity_type == _STORE_CALL
-                operation, store, raw, request_id = converter.from_payloads(
-                    activity.arguments
-                )
-                assert operation == (
-                    "CreateStream" if call.operation == "create" else "DescribeStream"
-                )
-                assert store == "a"
-                assert request_id == (
-                    "first-run" if call.operation == "create" else None
-                )
-                request_type = (
-                    CreateStreamRequest
-                    if call.operation == "create"
-                    else DescribeStreamRequest
-                )
-                assert request_type.FromString(raw) == request_type(
-                    stream_id=call.stream
-                )
+                *arguments, raw, request_id = activity.arguments
+                assert converter.from_payloads([*arguments, request_id]) == [
+                    "CreateStream" if call.operation == "create" else "DescribeStream",
+                    "a",
+                    "first-run" if call.operation == "create" else None,
+                ]
+                # The Local Activity gets the model of the call, as in client code
+                if call.operation == "create":
+                    create = model_converter.from_payload(raw, CreateStreamRequest[Any])
+                    assert create.new_stream_ref.id == call.stream
+                else:
+                    describe = model_converter.from_payload(
+                        raw, DescribeStreamRequest[Any]
+                    )
+                    assert describe.stream_ref.id == call.stream
                 if call.cancel:
                     cancelled.append(seq)
             jobs.append(_resolve_call(call, seq))

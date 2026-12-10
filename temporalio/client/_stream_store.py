@@ -347,28 +347,21 @@ async def _call_method(
     return response
 
 
-def _create_request(
+async def _create_stream(
+    store: temporalio.streams.StreamStore,
     request: models.CreateStreamRequest[Any],
-) -> CreateStreamRequest:
-    """Return the checked Store request of a create."""
+    request_id: str,
+    context: temporalio.streams.StreamStoreCallContext,
+    timeout: timedelta | None,
+) -> sdk.CreateStreamResponse:
+    stream_id = request.new_stream_ref.id
     create = CreateStreamRequest(
-        stream_id=request.new_stream_ref.id,
+        stream_id=stream_id,
         id_conflict_policy=StreamIdConflictPolicy.ValueType(
             request.id_conflict_policy or 0
         ),
     )
     _check_create(create)
-    return create
-
-
-async def _create_stream(
-    store: temporalio.streams.StreamStore,
-    create: CreateStreamRequest,
-    request_id: str,
-    context: temporalio.streams.StreamStoreCallContext,
-    timeout: timedelta | None,
-) -> sdk.CreateStreamResponse:
-    """Send a checked create to ``store``, and check its answer."""
     response = await _call_method(
         store,
         "CreateStream",
@@ -380,7 +373,7 @@ async def _create_stream(
     # Each later call of the created Stream goes to this Store, whatever the
     # selector picks then.
     return sdk.CreateStreamResponse(
-        stream_ref=sdk.StreamRef(id=create.stream_id, store=store.name()),
+        stream_ref=sdk.StreamRef(id=stream_id, store=store.name()),
         created=response.created,
     )
 
@@ -456,22 +449,14 @@ async def _read_records(
     return response
 
 
-def _describe_request(
-    request: models.DescribeStreamRequest[Any],
-) -> DescribeStreamRequest:
-    """Return the checked Store request of a describe."""
-    describe = DescribeStreamRequest(stream_id=request.stream_ref.id)
-    _check_stream_id(describe.stream_id)
-    return describe
-
-
 async def _describe_stream(
     store: temporalio.streams.StreamStore,
-    describe: DescribeStreamRequest,
+    request: models.DescribeStreamRequest[Any],
     context: temporalio.streams.StreamStoreCallContext,
     timeout: timedelta | None,
 ) -> DescribeStreamResponse:
-    """Send a checked describe to ``store``, and check its answer."""
+    describe = DescribeStreamRequest(stream_id=request.stream_ref.id)
+    _check_stream_id(describe.stream_id)
     response = await _call_method(
         store,
         "DescribeStream",
@@ -557,9 +542,7 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
     response: google.protobuf.message.Message
     if isinstance(request, models.CreateStreamRequest):
         store = stream_config._store_for(request.new_stream_ref, client.namespace)
-        response = await _create_stream(
-            store, _create_request(request), request_id, context, timeout
-        )
+        response = await _create_stream(store, request, request_id, context, timeout)
     elif isinstance(request, models.AppendRecordsRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
         response = await _append_records(
@@ -578,9 +561,7 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         )
     elif isinstance(request, models.DescribeStreamRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _describe_stream(
-            store, _describe_request(request), context, timeout
-        )
+        response = await _describe_stream(store, request, context, timeout)
     else:
         raise TypeError(f"{type(request).__name__} is not a Stream request")
     result_type = (
