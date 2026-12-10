@@ -297,12 +297,13 @@ async def decode_activation(
     data_converter: temporalio.converter.DataConverter,
     decode_headers: bool,
     storage_concurrency_limit: int,
+    *,
     context_free_data_converter: temporalio.converter.DataConverter,
 ) -> temporalio.converter._extstore.StorageOperationMetrics:
     """Decode all payloads in the activation.
 
     The Record bodies of Stream jobs are decoded with
-    ``context_free_data_converter``, which has no serialization context.
+    ``context_free_data_converter``, which must have no serialization context.
 
     Returns:
         Metrics from any external storage retrieval operations that occurred.
@@ -358,14 +359,14 @@ async def _decode_stream_bodies(
         read = job.resolve_stream_read
         # The lookup takes the request model of the operation. The job carries neither
         # that model nor the Stream, so the lookup gets the job.
-        converter, retrieve = _stream_data_converter(
+        converter, target = _stream_data_converter(
             data_converter, StreamService.read_records, read
         )
         for record in read.page.records:
             if not record.HasField("body"):
                 continue
             decoded = record.body
-            if retrieve:
+            if target is not None:
                 [decoded] = await converter._decode_reference_payload_sequence(
                     [decoded]
                 )
