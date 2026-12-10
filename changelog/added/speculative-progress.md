@@ -1,0 +1,1 @@
+Eligible Activities and Timers marked `try_execute_locally=True` can execute speculatively during an Activity-driven Workflow progress commit. Workers that also enable Workflow Task leases can run eligible speculative work during a leased Workflow Task.

@@ -37,6 +37,7 @@ from temporalio.client import (
     WorkflowHandle,
 )
 from temporalio.common import PinnedVersioningOverride, RawValue, VersioningBehavior
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.runtime import (
     PrometheusConfig,
     Runtime,
@@ -76,47 +77,67 @@ from tests.helpers.nexus import make_nexus_endpoint_name
 
 
 class ActivityProgressSteps:
-    def __init__(self) -> None:
+    def __init__(self, *, hold_speculative_followup: bool = False) -> None:
         self.started = asyncio.Event()
         self.release = asyncio.Event()
+        self.hold_speculative_followup = hold_speculative_followup
+        self.speculative_followup_started = asyncio.Event()
+        self.release_speculative_followup = asyncio.Event()
+        self.speculative_starts: list[bool] = []
 
     @activity.defn
     async def step(self, index: int) -> int:
+        speculative = activity.info().task_token.startswith(b"precommit_activity_")
+        self.speculative_starts.append(speculative)
         if index == 0:
             self.started.set()
             await self.release.wait()
+        elif index == 1 and speculative and self.hold_speculative_followup:
+            self.speculative_followup_started.set()
+            await self.release_speculative_followup.wait()
+        elif index == 2 and self.hold_speculative_followup:
+            await self.speculative_followup_started.wait()
+        if index == -1:
+            raise ApplicationError("follow-up failed", non_retryable=True)
         return index + 1
 
 
 @workflow.defn
 class ActivityProgressWorkflow:
     @workflow.run
-    async def run(self, try_execute_locally: bool, mixed_completion: bool) -> int:
+    async def run(
+        self,
+        try_execute_locally: bool,
+        mixed_completion: bool,
+        start_on_lease: bool = False,
+    ) -> int:
+        if start_on_lease:
+            await workflow.execute_activity_method(
+                ActivityProgressSteps.step,
+                4,
+                start_to_close_timeout=timedelta(seconds=30),
+                try_execute_locally=True,
+            )
         index = 0
         for _ in range(3):
             step = workflow.start_activity_method(
                 ActivityProgressSteps.step,
                 index,
                 start_to_close_timeout=timedelta(seconds=30),
-                try_execute_locally=try_execute_locally,
+                try_execute_locally=try_execute_locally
+                and (index != 0 or not start_on_lease),
             )
             if index == 0 and mixed_completion:
                 asyncio.create_task(workflow.sleep(60))
             index = await step
         return index
 
+    @workflow.signal
+    def advance_history(self) -> None:
+        pass
 
-@pytest.mark.parametrize(
-    ("enabled", "mixed_completion", "expected_tasks"),
-    [(False, False, 4), (True, False, 1), (True, True, 2)],
-)
-async def test_activity_driven_workflow_progress(
-    client: Client,
-    env: WorkflowEnvironment,
-    enabled: bool,
-    mixed_completion: bool,
-    expected_tasks: int,
-) -> None:
+
+async def _require_activity_progress(client: Client, env: WorkflowEnvironment) -> None:
     if env.supports_time_skipping_v1:
         pytest.skip("Test Server doesn't support workflow progress commits")
     namespace = await client.workflow_service.describe_namespace(
@@ -127,34 +148,69 @@ async def test_activity_driven_workflow_progress(
             "Requires a Server namespace with workflow progress commits enabled"
         )
 
+
+async def _release_initial_activity(
+    handle: WorkflowHandle[Any, int], steps: ActivityProgressSteps
+) -> None:
+    await steps.started.wait()
+
+    async def initial_task_committed() -> None:
+        assert any(
+            event.event_type
+            == temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+            for event in (await handle.fetch_history()).events
+        )
+
+    await assert_eventually(initial_task_committed)
+    steps.release.set()
+
+
+@pytest.mark.parametrize(
+    ("enabled", "try_execute_locally", "mixed_completion", "expected_tasks"),
+    [
+        pytest.param(False, False, False, 4, id="disabled"),
+        pytest.param(True, False, False, 1, id="progress-only"),
+        pytest.param(True, True, False, 1, id="combined"),
+        pytest.param(True, False, True, 2, id="mixed-completion"),
+    ],
+)
+async def test_activity_driven_workflow_progress(
+    client: Client,
+    env: WorkflowEnvironment,
+    enabled: bool,
+    try_execute_locally: bool,
+    mixed_completion: bool,
+    expected_tasks: int,
+) -> None:
+    await _require_activity_progress(client, env)
+
     steps = ActivityProgressSteps()
     async with new_worker(
         client,
         ActivityProgressWorkflow,
         activities=[steps.step],
         speculative_workflow_task_on_activity_completion=enabled,
-        use_workflow_task_lease=enabled,
     ) as worker:
         async with asyncio.timeout(25):
             handle = await client.start_workflow(
                 ActivityProgressWorkflow.run,
-                args=[enabled, mixed_completion],
+                args=[try_execute_locally, mixed_completion],
                 id=str(uuid.uuid4()),
                 task_queue=worker.task_queue,
             )
-            await steps.started.wait()
-
-            async def initial_task_committed() -> None:
-                assert any(
-                    event.event_type
-                    == temporalio.api.enums.v1.EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
-                    for event in (await handle.fetch_history()).events
-                )
-
-            await assert_eventually(initial_task_committed)
-            steps.release.set()
+            await _release_initial_activity(handle, steps)
             assert await handle.result() == 3
             history = await handle.fetch_history()
+
+    assert steps.speculative_starts == [False, try_execute_locally, try_execute_locally]
+    if try_execute_locally:
+        first_result = next(
+            event
+            for event in history.events
+            if event.event_type
+            == temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+        )
+        assert first_result.HasField("workflow_progress_metadata")
 
     event_types = [event.event_type for event in history.events]
     assert (
@@ -190,6 +246,220 @@ async def test_activity_driven_workflow_progress(
         == expected_tasks
     )
     await Replayer(workflows=[ActivityProgressWorkflow]).replay_workflow(history)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TEMPORAL_TEST_WORKFLOW_TASK_LEASES"),
+    reason="Requires a Server configured to grant Workflow Task leases",
+)
+async def test_leased_workflow_task_followed_by_activity_progress(
+    client: Client, env: WorkflowEnvironment
+) -> None:
+    await _require_activity_progress(client, env)
+    steps = ActivityProgressSteps()
+    async with new_worker(
+        client,
+        ActivityProgressWorkflow,
+        activities=[steps.step],
+        speculative_workflow_task_on_activity_completion=True,
+        use_workflow_task_lease=True,
+    ) as worker:
+        async with asyncio.timeout(25):
+            handle = await client.start_workflow(
+                ActivityProgressWorkflow.run,
+                args=[True, False, True],
+                id=str(uuid.uuid4()),
+                task_queue=worker.task_queue,
+            )
+            await _release_initial_activity(handle, steps)
+            assert await handle.result() == 3
+            history = await handle.fetch_history()
+
+    assert steps.speculative_starts == [True, False, True, True]
+    event_type = temporalio.api.enums.v1.EventType
+    (checkpoint,) = [
+        event
+        for event in history.events
+        if event.event_type == event_type.EVENT_TYPE_WORKFLOW_TASK_COMPLETED
+    ]
+    leased, anchor, *followups = [
+        event
+        for event in history.events
+        if event.event_type == event_type.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+    ]
+    assert (
+        leased.event_id
+        < checkpoint.event_id
+        < anchor.activity_task_completed_event_attributes.scheduled_event_id
+        < anchor.event_id
+    )
+    assert all(
+        event.HasField("workflow_progress_metadata") for event in [anchor, *followups]
+    )
+    await Replayer(workflows=[ActivityProgressWorkflow]).replay_workflow(history)
+
+
+async def test_activity_driven_progress_falls_back_after_signal(
+    client: Client, env: WorkflowEnvironment
+) -> None:
+    await _require_activity_progress(client, env)
+    steps = ActivityProgressSteps(hold_speculative_followup=True)
+    async with new_worker(
+        client,
+        ActivityProgressWorkflow,
+        activities=[steps.step],
+        speculative_workflow_task_on_activity_completion=True,
+    ) as worker:
+        try:
+            async with asyncio.timeout(15):
+                handle = await client.start_workflow(
+                    ActivityProgressWorkflow.run,
+                    args=[True, False],
+                    id=str(uuid.uuid4()),
+                    task_queue=worker.task_queue,
+                    task_timeout=timedelta(seconds=3),
+                )
+                await _release_initial_activity(handle, steps)
+                await steps.speculative_followup_started.wait()
+                await handle.signal(ActivityProgressWorkflow.advance_history)
+                assert await handle.result() == 3
+                history = await handle.fetch_history()
+        finally:
+            steps.release_speculative_followup.set()
+
+    first_result = next(
+        event
+        for event in history.events
+        if event.event_type
+        == temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+    )
+    assert not first_result.HasField("workflow_progress_metadata")
+    assert steps.speculative_starts[:3] == [False, True, False]
+    await Replayer(workflows=[ActivityProgressWorkflow]).replay_workflow(history)
+
+
+@workflow.defn
+class ActivityProgressBoundaryWorkflow:
+    @workflow.run
+    async def run(self, scenario: str) -> int:
+        timeout = timedelta(seconds=30)
+        await workflow.execute_activity_method(
+            ActivityProgressSteps.step, 0, start_to_close_timeout=timeout
+        )
+        fail_followup = scenario == "failed-activity"
+        first = workflow.start_activity_method(
+            ActivityProgressSteps.step,
+            -1 if fail_followup else 1,
+            start_to_close_timeout=timeout,
+            try_execute_locally=True,
+        )
+        if fail_followup:
+            try:
+                return await first
+            except ActivityError:
+                return -1
+        if scenario == "fallback-on-shutdown":
+            result = await first
+            workflow.upsert_memo({"phase": "followup"})
+            return result
+        if scenario == "mixed-batch":
+            workflow.upsert_memo({"phase": "followup"})
+        second = workflow.start_activity_method(
+            ActivityProgressSteps.step,
+            2,
+            start_to_close_timeout=timeout,
+            try_execute_locally=True,
+        )
+        if scenario == "close-with-pending":
+            return await second
+        return (await first) + (await second)
+
+
+@pytest.mark.parametrize(
+    ("scenario", "result", "speculative_starts", "progress_committed"),
+    [
+        ("mixed-batch", 5, [False, False, False], False),
+        ("failed-activity", -1, [False, True], True),
+        ("close-with-pending", 3, [False, True, True], True),
+    ],
+    ids=["mixed-batch", "failed-activity", "close-with-pending"],
+)
+async def test_activity_driven_progress_respects_speculation_boundaries(
+    client: Client,
+    env: WorkflowEnvironment,
+    scenario: str,
+    result: int,
+    speculative_starts: list[bool],
+    progress_committed: bool,
+) -> None:
+    await _require_activity_progress(client, env)
+    steps = ActivityProgressSteps(
+        hold_speculative_followup=scenario == "close-with-pending"
+    )
+    async with new_worker(
+        client,
+        ActivityProgressBoundaryWorkflow,
+        activities=[steps.step],
+        speculative_workflow_task_on_activity_completion=True,
+    ) as worker:
+        try:
+            async with asyncio.timeout(15):
+                handle = await client.start_workflow(
+                    ActivityProgressBoundaryWorkflow.run,
+                    scenario,
+                    id=str(uuid.uuid4()),
+                    task_queue=worker.task_queue,
+                )
+                await _release_initial_activity(handle, steps)
+                assert await handle.result() == result
+                history = await handle.fetch_history()
+        finally:
+            steps.release_speculative_followup.set()
+
+    assert steps.speculative_starts == speculative_starts
+    first_result = next(
+        event
+        for event in history.events
+        if event.event_type
+        == temporalio.api.enums.v1.EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED
+    )
+    assert first_result.HasField("workflow_progress_metadata") == progress_committed
+    await Replayer(workflows=[ActivityProgressBoundaryWorkflow]).replay_workflow(
+        history
+    )
+
+
+async def test_activity_driven_progress_reports_fallback_during_shutdown(
+    client: Client, env: WorkflowEnvironment
+) -> None:
+    await _require_activity_progress(client, env)
+    steps = ActivityProgressSteps(hold_speculative_followup=True)
+    async with asyncio.timeout(15):
+        async with new_worker(
+            client,
+            ActivityProgressBoundaryWorkflow,
+            activities=[steps.step],
+            speculative_workflow_task_on_activity_completion=True,
+            graceful_shutdown_timeout=timedelta(seconds=5),
+        ) as worker:
+            handle = await client.start_workflow(
+                ActivityProgressBoundaryWorkflow.run,
+                "fallback-on-shutdown",
+                id=str(uuid.uuid4()),
+                task_queue=worker.task_queue,
+            )
+            await _release_initial_activity(handle, steps)
+            await steps.speculative_followup_started.wait()
+            worker._bridge_worker.initiate_shutdown()
+            steps.release_speculative_followup.set()
+
+        async with new_worker(
+            client,
+            ActivityProgressBoundaryWorkflow,
+            activities=[steps.step],
+            task_queue=worker.task_queue,
+        ):
+            assert await handle.result() == 2
 
 
 def test_load_default_worker_binary_id():

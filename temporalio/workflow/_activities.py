@@ -319,7 +319,8 @@ def start_activity(
             :py:func:`temporalio.workflow.create_event_group`.
         priority: Priority of the activity.
         try_execute_locally: Experimental. Let the current worker run this
-            ordinary Activity speculatively before the Workflow Task commits.
+            ordinary Activity speculatively before a Workflow Task or Activity-driven
+            progress commit.
             The Server may still dispatch it. This is not a Local Activity.
 
     Returns:

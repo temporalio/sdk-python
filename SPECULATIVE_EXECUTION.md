@@ -8,7 +8,7 @@ and [Python SDK](https://github.com/temporalio/sdk-python/tree/klassenq/speculat
 
 - **Speculative commands:** An ordinary Activity or Timer marked `try_execute_locally=True` can run on the worker before the Workflow Task commits. A short sequence can avoid extra dispatches and Workflow Tasks. At a checkpoint the worker reports the commands and results in order for replay; unfinished work can hand off to the Server. This is separate from the marker-based Local Activity API. Speculative work isn't durable until the checkpoint commits.
 - **Workflow Task leases:** `Worker(..., use_workflow_task_lease=True)` requests a lease backed by worker heartbeats. The worker only uses it when the Server grants it on the current Workflow Task. A lease lets the task run past its ordinary timeout, subject to the Server cap. Without a grant, Core uses the normal timeout and Workflow Task heartbeating as needed. Set `max_workflow_task_lease_duration` or `max_workflow_task_lease_events` to checkpoint sooner.
-- **Activity-driven Speculative Workflow Tasks:** Set `speculative_workflow_task_on_activity_completion=True` on the worker. If the Server has `history.enableWorkflowProgressCommit` enabled for the namespace, Core can process successful results from ordinary Activities in a cached Workflow without creating another Server Workflow Task. This worker mode disables Workflow Task leases and treats `try_execute_locally` as ordinary Activity or Timer execution, even on fallback.
+- **Activity-driven Speculative Workflow Tasks:** Set `speculative_workflow_task_on_activity_completion=True` on the worker. If the Server has `history.enableWorkflowProgressCommit` enabled for the namespace, Core can process successful results from ordinary Activities in a cached Workflow without creating another Server Workflow Task. Eligible Activities and Timers marked `try_execute_locally=True` can run speculatively during a progress commit or a leased Workflow Task.
 
 ## Try it from Python
 
@@ -130,8 +130,10 @@ formats. Use a Workflow that awaits ordinary Activities in series, with enough t
 left on each Activity to commit its result (try a 30-second Start-to-Close timeout for
 short Activities). In the history, successful progress commits record Activity results
 and the next commands without an intervening Workflow Task. A cache miss or an
-ineligible result still uses a regular Workflow Task. This mode does not use leases or
-`try_execute_locally`.
+ineligible result still uses a regular Workflow Task. Add `use_workflow_task_lease=True`
+to request leases on the same worker. With Activity-driven progress enabled,
+eligible commands marked `try_execute_locally=True` use the ordinary execution path
+during any Workflow Task the Server delivers without a lease.
 
 ### Try a long-running entity
 
@@ -254,7 +256,7 @@ instead of the branch name if you want the pin to stay fixed even when regenerat
 If your project already tracks the branch, refresh it with
 `RUSTUP_TOOLCHAIN=1.100 uv sync --upgrade-package temporalio`.
 
-Connect your app to the matching Server and choose a worker mode:
+Connect your app to the matching Server and enable the worker options your Workflow uses.
 
 - **Activity-driven Speculative Workflow Tasks:** [Enable the namespace flag](#enable-activity-driven-speculative-workflow-tasks-in-python)
   and set `speculative_workflow_task_on_activity_completion=True` on `Worker`. No

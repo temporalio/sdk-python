@@ -284,10 +284,10 @@ class Worker:
                 Let successful Activity results resume a cached Workflow without
                 a Server Workflow Task. Requires Server and namespace support
                 for progress commits. Use an unversioned task queue with
-                compatible workers or a pinned worker deployment. Disables
-                Workflow Task leases and speculative Activities and Timers on
-                this worker, even when Activity completion falls back to the
-                normal path.
+                compatible workers or a pinned worker deployment. Eligible
+                follow-up Activities and Timers with ``try_execute_locally=True``
+                can run speculatively during the progress commit or during a
+                leased Server Workflow Task.
             max_workflow_task_lease_duration: Experimental. Optionally checkpoint a
                 leased Workflow Task sooner than the Server's deadline.
             max_workflow_task_lease_events: Experimental. Checkpoint a leased
@@ -297,6 +297,8 @@ class Worker:
                 allow cancellations of previously recorded Activities and Timers, and
                 Update acceptance and completion, to commit with speculative work.
                 Requires speculative execution to be enabled in the namespace.
+                Activity-driven mode disables this option, including during leased
+                Workflow Tasks.
             speculative_update_checkpoint_timeout: Experimental. With
                 ``defer_server_commands_during_speculation`` enabled, limits the wait for speculative
                 work when an Update response is deferred. Measured from Workflow Task

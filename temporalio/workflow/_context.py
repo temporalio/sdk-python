@@ -1019,7 +1019,8 @@ async def sleep(
             to those active in the current scope. See
             :py:func:`temporalio.workflow.create_event_group`.
         try_execute_locally: Experimental. Allow the Timer to fire speculatively
-            before the current Workflow Task commits. The Server may still run it.
+            before a Workflow Task or Activity-driven progress commit. The Server
+            may still run it.
     """
     await _Runtime.current().workflow_sleep(
         duration=(
