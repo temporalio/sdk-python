@@ -275,7 +275,7 @@ async def test_stream_payloads_take_the_codec_with_no_context_and_no_storage() -
     assert appended.resolve_stream_append.failed == failure
     assert activity.resolve_activity.result.completed.result == result
     assert driver._retrieve_calls == 1
-    assert calls == [("decode", None, 1)] * 4 + [("decode", context, 1)]
+    assert calls == [("decode", context, 1)] + [("decode", None, 1)] * 4
 
 
 _REFUSALS = [
