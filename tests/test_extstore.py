@@ -544,6 +544,36 @@ class TestPayloadCodecWithExternalStorage:
         decoded = await converter.decode([old_reference], [str])
         assert decoded[0] == "x" * 200
 
+    async def test_codec_decodes_reference_as_it_appears_in_history(self):
+        """The codec decodes a reference with its marker and external payloads,
+        as a codec server would receive it."""
+        external_storage = ExternalStorage(
+            drivers=[InMemoryTestDriver()], payload_size_threshold=50
+        )
+        encoded = await DataConverter(
+            payload_codec=RecordingPayloadCodec("binary/dc-encoded"),
+            external_storage=external_storage,
+        ).encode(["x" * 200])
+        received: list[Payload] = []
+
+        class InputRecordingCodec(RecordingPayloadCodec):
+            async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+                for p in payloads:
+                    copy = Payload()
+                    copy.CopyFrom(p)
+                    received.append(copy)
+                return await super().decode(payloads)
+
+        decoded = await DataConverter(
+            payload_codec=InputRecordingCodec("binary/dc-encoded"),
+            external_storage=external_storage,
+        ).decode(encoded, [str])
+
+        assert decoded == ["x" * 200]
+        assert received[0] == encoded[0]
+        assert received[0].metadata["__temporal_external_storage_reference"] == b"true"
+        assert received[0].external_payloads
+
     async def test_encoded_reference_payload_without_codec_fails(self):
         """An encoded reference payload cannot be read without a codec."""
         driver = InMemoryTestDriver()
