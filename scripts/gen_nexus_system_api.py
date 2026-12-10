@@ -25,7 +25,18 @@ wit_deps_dir = wit_input_dir / "deps"
 workflow_output_dir = base_dir / "temporalio" / "nexus" / "system" / "workflow_service"
 notification_output_dir = base_dir / "temporalio" / "nexus" / "notifications"
 stream_output_dir = base_dir / "temporalio" / "nexus" / "system" / "stream_service"
-workflow_init_path = base_dir / "temporalio" / "workflow" / "__init__.py"
+# Each public module with the generated packages that it re-exports.
+reexports = {
+    base_dir / "temporalio" / "workflow" / "__init__.py": [
+        "temporalio.nexus.system.workflow_service",
+    ],
+    base_dir / "temporalio" / "streams" / "__init__.py": [
+        "temporalio.nexus.system.stream_service.client",
+    ],
+    base_dir / "temporalio" / "streams" / "workflow.py": [
+        "temporalio.nexus.system.stream_service.workflow",
+    ],
+}
 proto_files = [
     gen_protos.api_proto_dir
     / "temporal"
@@ -115,18 +126,16 @@ def replace_marker_block(
     return content[:start] + "".join(replacement) + content[finish:]
 
 
-def generate_workflow_exports() -> None:
-    packages = [
+def generate_reexports(target: Path, modules: list[str]) -> None:
+    exports = [
         (
-            "temporalio.nexus.system.stream_service.workflow",
-            stream_output_dir / "workflow" / "__init__.py",
-        ),
-        (
-            "temporalio.nexus.system.workflow_service",
-            workflow_output_dir / "__init__.py",
-        ),
+            module,
+            sorted(
+                generated_exports(base_dir / Path(*module.split(".")) / "__init__.py")
+            ),
+        )
+        for module in modules
     ]
-    exports = [(module, generated_exports(path)) for module, path in packages]
     import_block = ["# BEGIN GENERATED NEXUS SYSTEM EXPORTS\n"]
     for module, names in exports:
         import_block += [
@@ -140,11 +149,11 @@ def generate_workflow_exports() -> None:
         *[f'    "{name}",\n' for _, names in exports for name in names],
         "    # END GENERATED NEXUS SYSTEM __ALL__\n",
     ]
-    content = workflow_init_path.read_text()
+    content = target.read_text()
     content = replace_marker_block(
         content, import_block[0].strip(), import_block[-1].strip(), import_block
     )
-    workflow_init_path.write_text(
+    target.write_text(
         replace_marker_block(
             content,
             "    # BEGIN GENERATED NEXUS SYSTEM __ALL__",
@@ -182,12 +191,13 @@ def generate_nexus_system_api() -> None:
                 targets=targets,
             )
     workflow_output_dir.parent.joinpath("__init__.py").touch()
-    generate_workflow_exports()
+    for target, modules in reexports.items():
+        generate_reexports(target, modules)
     format_paths = [
         str(workflow_output_dir),
         str(notification_output_dir),
         str(stream_output_dir),
-        str(workflow_init_path),
+        *map(str, reexports),
     ]
     subprocess.check_call(
         [sys.executable, "-m", "ruff", "check", "--select", "I", "--fix", *format_paths]

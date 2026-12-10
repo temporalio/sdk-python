@@ -22,6 +22,7 @@ from temporalio.converter import (
     StorageDriverStoreContext,
     StorageDriverWorkflowInfo,
 )
+from temporalio.converter._data_converter import _is_reference_payload
 from temporalio.converter._extstore import (
     _REFERENCE_ENCODING,
     ExternalStorageError,
@@ -686,52 +687,90 @@ async def test_encoded_references_read_while_writing_them_is_off(
     assert await converter.decode(encoded, [str]) == ["x" * 200]
 
 
-class _UnavailableCodec(PayloadCodec):
-    """Codec that fails every payload that carries external payload sizes, which
-    only references do."""
+class ReferenceFailingCodec(RecordingPayloadCodec):
+    """Codec that fails on external storage references only.
 
-    async def encode(self, payloads: Sequence[Payload]) -> list[Payload]:
-        if any(p.external_payloads for p in payloads):
-            raise ValueError("codec unavailable")
-        return list(payloads)
+    The reference marker is not on the payload a codec decodes, so a decode
+    fails once its result turns out to be a reference.
+    """
 
-    async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+    def __init__(self, *, fail_encode: bool = False, duplicate: bool = False):
+        super().__init__("binary/dc-encoded")
+        self._fail_encode = fail_encode
+        self._duplicate = duplicate
+
+    def _fail(self, payloads: list[Payload]) -> list[Payload]:
+        if self._duplicate:
+            return payloads + payloads
         raise ValueError("codec unavailable")
 
+    async def encode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        if self._fail_encode and any(_is_reference_payload(p) for p in payloads):
+            return self._fail(list(payloads))
+        return await super().encode(payloads)
 
-class TestExternalStorageError:
-    """Failures of the reference passes are external storage errors."""
+    async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        decoded = await super().decode(payloads)
+        if any(_is_reference_payload(p) for p in decoded):
+            return self._fail(decoded)
+        return decoded
 
-    @pytest.mark.usefixtures("encode_storage_references")
-    async def test_reference_encode_failure(self):
-        converter = DataConverter(
-            payload_codec=_UnavailableCodec(),
-            external_storage=ExternalStorage(
-                drivers=[InMemoryTestDriver()], payload_size_threshold=50
-            ),
-        )
-        with pytest.raises(
-            ExternalStorageError, match="^External storage reference encode failed$"
-        ) as err:
-            await converter.encode(["x" * 200])
-        assert str(err.value.__cause__) == "codec unavailable"
 
-    @pytest.mark.usefixtures("encode_storage_references")
-    async def test_reference_decode_failure(self):
-        external_storage = ExternalStorage(
+@pytest.mark.usefixtures("encode_storage_references")
+class TestReferenceCodecFailures:
+    """A codec failing on a reference fails like it does on any other payload,
+    not as an external storage error."""
+
+    @staticmethod
+    def _external_storage() -> ExternalStorage:
+        return ExternalStorage(
             drivers=[InMemoryTestDriver()], payload_size_threshold=50
         )
+
+    async def _decode_with(self, codec: PayloadCodec) -> None:
+        external_storage = self._external_storage()
         encoded = await DataConverter(
             payload_codec=RecordingPayloadCodec("binary/dc-encoded"),
             external_storage=external_storage,
         ).encode(["x" * 200])
+        await DataConverter(
+            payload_codec=codec, external_storage=external_storage
+        ).decode(encoded, [str])
+
+    async def test_encode_failure(self):
+        converter = DataConverter(
+            payload_codec=ReferenceFailingCodec(fail_encode=True),
+            external_storage=self._external_storage(),
+        )
+        with pytest.raises(ValueError, match="^codec unavailable$"):
+            await converter.encode(["x" * 200])
+
+    async def test_decode_failure(self):
+        with pytest.raises(ValueError, match="^codec unavailable$"):
+            await self._decode_with(ReferenceFailingCodec())
+
+    async def test_encode_returns_wrong_payload_count(self):
+        converter = DataConverter(
+            payload_codec=ReferenceFailingCodec(fail_encode=True, duplicate=True),
+            external_storage=self._external_storage(),
+        )
         with pytest.raises(
-            ExternalStorageError, match="^External storage reference decode failed$"
-        ) as err:
-            await DataConverter(
-                payload_codec=_UnavailableCodec(), external_storage=external_storage
-            ).decode(encoded, [str])
-        assert str(err.value.__cause__) == "codec unavailable"
+            ValueError,
+            match="^Payload codec returned 2 payloads for an external storage reference, expected 1$",
+        ):
+            await converter.encode(["x" * 200])
+
+    async def test_decode_returns_wrong_payload_count(self):
+        with pytest.raises(
+            ValueError,
+            match="^Payload codec returned 2 payloads for an external storage reference, expected 1$",
+        ):
+            await self._decode_with(ReferenceFailingCodec(duplicate=True))
+
+
+class TestExternalStorageError:
+    """Failures of the reference passes other than the codec's are external
+    storage errors."""
 
     async def test_unmarked_reference_without_external_storage(self):
         encoded = await DataConverter(
