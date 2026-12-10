@@ -194,6 +194,7 @@ async def test_stream_payloads_take_the_codec_with_no_context_and_no_storage() -
         encode_headers=True,
         storage_concurrency_limit=1,
         context_free_data_converter=converter,
+        namespace="ns",
     )
     append, complete = completion.successful.commands
     assert list(append.append_to_stream.bodies) == [wrapped(body) for body in bodies]
