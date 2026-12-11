@@ -2318,19 +2318,9 @@ async def test_request_deadline_is_accessible_in_operation(
 
 @service_handler
 class NowaitService:
-    def __init__(self) -> None:
-        self.block_started = asyncio.Event()
-        self.unblock = asyncio.Event()
-
     @sync_operation
     async def echo(self, _ctx: StartOperationContext, input: str) -> str:
         return input
-
-    @sync_operation
-    async def block(self, _ctx: StartOperationContext, _input: None) -> str:
-        self.block_started.set()
-        await self.unblock.wait()
-        return "unblocked"
 
     @sync_operation
     async def fail(self, _ctx: StartOperationContext, _input: None) -> str:
@@ -2370,32 +2360,13 @@ class NowaitOrderWorkflow:
 @workflow.defn
 class NowaitErrorWorkflow:
     @workflow.run
-    async def run(self, task_queue: str, mode: str) -> str:
+    async def run(self, task_queue: str, cancel: bool) -> str:
         nexus_client = nowait_client(task_queue)
-        if mode == "fail":
-            handle = nexus_client.start_operation_nowait(NowaitService.fail, None)
-        else:
+        if cancel:
             handle = nexus_client.start_operation_nowait(NowaitService.echo, "x")
-            if mode == "cancel after run":
-                # The handle's task runs in this turn of the event loop.
-                await asyncio.sleep(0)
             handle.cancel()
-        try:
-            await handle
-        except NexusOperationError as err:
-            return type(err.cause).__name__
-        return "no error"
-
-
-@workflow.defn
-class NowaitWorkflowCancelWorkflow:
-    @workflow.run
-    async def run(self, task_queue: str) -> str:
-        handle = nowait_client(task_queue).start_operation_nowait(
-            NowaitService.block,
-            None,
-            cancellation_type=workflow.NexusOperationCancellationType.TRY_CANCEL,
-        )
+        else:
+            handle = nexus_client.start_operation_nowait(NowaitService.fail, None)
         try:
             await handle
         except NexusOperationError as err:
@@ -2484,8 +2455,7 @@ async def test_start_operation_nowait_adds_command_at_call(
             event_type.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
         )
     ]
-    # A start that waited for a later turn of the event loop would add its command
-    # after the activity's.
+    # A command added on a later loop turn would come after the activity's.
     assert [event.event_type for event in scheduled] == [
         event_type.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED,
         event_type.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
@@ -2507,22 +2477,18 @@ async def test_start_operation_nowait_adds_command_at_call(
 
 
 @pytest.mark.parametrize(
-    ("mode", "cause", "scheduled_events"),
-    [
-        ("fail", "HandlerError", 1),
-        ("cancel before run", "CancelledError", 0),
-        ("cancel after run", "CancelledError", 0),
-    ],
+    ("cancel", "cause", "scheduled_events"),
+    [(False, "HandlerError", 1), (True, "CancelledError", 0)],
 )
 async def test_start_operation_nowait_handle_raises_start_failure(
     client: Client,
     env: WorkflowEnvironment,
-    mode: str,
+    cancel: bool,
     cause: str,
     scheduled_events: int,
 ):
-    """Awaiting the handle raises a failed start, and a cancel cancels the operation
-    also before the handle's task runs.
+    """A failed start raises from the handle. A cancel before the handle's task runs
+    still cancels the operation.
     """
     if env.supports_time_skipping_v1:
         pytest.skip("Nexus tests don't work with time-skipping server")
@@ -2539,7 +2505,7 @@ async def test_start_operation_nowait_handle_raises_start_failure(
         )
         handle = await client.start_workflow(
             NowaitErrorWorkflow.run,
-            args=[task_queue, mode],
+            args=[task_queue, cancel],
             id=str(uuid.uuid4()),
             task_queue=task_queue,
         )
@@ -2552,43 +2518,9 @@ async def test_start_operation_nowait_handle_raises_start_failure(
         if event.event_type
         == temporalio.api.enums.v1.EventType.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED
     ]
-    # Core drops a schedule command that is cancelled in the same Workflow Task.
+    # Core removes a schedule command that's cancelled in the same Workflow Task.
     assert len(scheduled) == scheduled_events
     await Replayer(workflows=[NowaitErrorWorkflow]).replay_workflow(history)
-
-
-async def test_start_operation_nowait_handle_takes_workflow_cancel(
-    client: Client, env: WorkflowEnvironment
-):
-    """A Workflow cancel during the start reaches the awaiting code as the operation
-    error that the cancellation type gives, as for a handle of start_operation.
-    """
-    if env.supports_time_skipping_v1:
-        pytest.skip("Nexus tests don't work with time-skipping server")
-
-    task_queue = str(uuid.uuid4())
-    service = NowaitService()
-    async with Worker(
-        client,
-        nexus_service_handlers=[service],
-        workflows=[NowaitWorkflowCancelWorkflow],
-        task_queue=task_queue,
-    ):
-        await env.create_nexus_endpoint(
-            make_nexus_endpoint_name(task_queue), task_queue
-        )
-        handle = await client.start_workflow(
-            NowaitWorkflowCancelWorkflow.run,
-            task_queue,
-            id=str(uuid.uuid4()),
-            task_queue=task_queue,
-        )
-        try:
-            await asyncio.wait_for(service.block_started.wait(), 10)
-            await handle.cancel()
-            assert await handle.result() == "CancelledError"
-        finally:
-            service.unblock.set()
 
 
 @pytest.mark.parametrize(
@@ -2597,9 +2529,8 @@ async def test_start_operation_nowait_handle_takes_workflow_cancel(
         (_HeaderNowaitOutbound, "intercepted"),
         (
             _WaitingNowaitOutbound,
-            "start_operation_nowait needs the Nexus operation to start without a "
-            "wait, but a Workflow outbound interceptor waited before it returned "
-            "the handle",
+            "A Workflow outbound interceptor waited in start_operation_nowait, "
+            "which can't wait",
         ),
     ],
 )

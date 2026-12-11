@@ -350,8 +350,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._pending_activities: dict[int, _ActivityHandle] = {}
         self._pending_child_workflows: dict[int, _ChildWorkflowHandle] = {}
         self._pending_nexus_operations: dict[int, _NexusOperationHandle] = {}
-        # Set while start_operation_nowait drives the outbound chain, so that the
-        # terminal returns the handle without waiting for the start.
+        # True while start_operation_nowait runs the outbound chain. The terminal then
+        # returns the handle without waiting for the start.
         self._nexus_start_nowait = False
         self._pending_external_signals: dict[int, tuple[asyncio.Future, str]] = {}
         self._pending_external_cancels: dict[int, tuple[asyncio.Future, str]] = {}
@@ -1900,9 +1900,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         summary: str | None,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
-        # The outbound chain is async, but with a terminal that doesn't wait it finishes
-        # in one step. Running that step here adds the command at the call, where a
-        # task would add it on a later turn of the event loop, after later commands.
+        # A task would add the command on a later loop turn, after later commands. When
+        # the terminal doesn't wait, one step of the chain adds it at the call.
         start = self.workflow_start_nexus_operation(
             endpoint=endpoint,
             service=service,
@@ -1926,8 +1925,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             self._nexus_start_nowait = False
         start.close()
         raise RuntimeError(
-            "start_operation_nowait needs the Nexus operation to start without a wait, "
-            "but a Workflow outbound interceptor waited before it returned the handle"
+            "A Workflow outbound interceptor waited in start_operation_nowait, "
+            "which can't wait"
         )
 
     def workflow_time_ns(self) -> int:
@@ -2354,8 +2353,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         # examples of the evolution of the resulting handle state machine in the sync and async
         # Nexus response cases.
         #
-        # start_operation_nowait returns the handle at once instead, and a start failure
-        # resolves the result future of that handle.
+        # start_operation_nowait gets the handle before the start.
         nowait, self._nexus_start_nowait = self._nexus_start_nowait, False
         handle: _NexusOperationHandle[OutputT]
 
@@ -3969,9 +3967,8 @@ class _NexusOperationHandle(temporalio.workflow.NexusOperationHandle[OutputT]):
     def cancel(self) -> bool:
         if self._started or self._task.done() or self._instance._deleting:
             return self._task.cancel()
-        # The handle of start_operation_nowait can be cancelled before its task runs,
-        # and a task cancelled before it runs can't add the cancel command. Core then
-        # fails the operation as cancelled, and the task raises that error.
+        # A task that's cancelled before it runs can't add the cancel command, and a
+        # no-wait handle can be cancelled that early.
         self._apply_cancel_command(self._instance._add_command())
         return True
 
@@ -3984,7 +3981,7 @@ class _NexusOperationHandle(temporalio.workflow.NexusOperationHandle[OutputT]):
         self._result_fut.set_result(result)
 
     def _resolve_failure(self, err: BaseException) -> None:
-        # Nothing waits for the start of a no-wait handle, so its task takes a start
+        # Nothing waits for the start of a no-wait handle, so its task gets a start
         # failure from the result future.
         if self._start_fut.done() or self._nowait:
             # We intentionally let this error if already done

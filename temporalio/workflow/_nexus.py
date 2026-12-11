@@ -495,19 +495,13 @@ class NexusClient(ABC, Generic[NexusServiceType]):
         .. warning::
            This API is experimental and unstable.
 
-        The command that schedules the operation is added at the call, so it keeps
-        its order among the commands of the Workflow. Awaiting the handle waits for
-        the start, then for the result, and raises the error of a failed start.
-        :py:attr:`NexusOperationHandle.operation_token` is ``None`` until the
-        operation starts. A cancel of the handle in the Workflow Task of the call
-        drops the command, and awaiting the handle then raises
-        :py:class:`temporalio.exceptions.NexusOperationError` with a
-        :py:class:`temporalio.exceptions.CancelledError` cause.
+        The schedule command is added at the call, so it keeps its order among the
+        Workflow's commands. Awaiting the handle waits for the start and the result,
+        and raises a start failure. A cancel in the Workflow Task of the call removes
+        the command.
 
-        Workflow outbound interceptors see the call as they see a call of
-        :py:meth:`start_operation`, but the next interceptor returns the handle
-        before the operation starts. An interceptor must not wait before it
-        returns, or this method raises ``RuntimeError``.
+        Outbound interceptors must return the handle without a wait. If one waits,
+        this method raises ``RuntimeError``.
 
         Args:
             operation: The Nexus operation.
@@ -526,8 +520,7 @@ class NexusClient(ABC, Generic[NexusServiceType]):
                 :py:func:`temporalio.workflow.create_event_group`.
 
         Returns:
-            A handle to the Nexus operation, which may not have started yet. Await
-            it for the result.
+            A handle to the Nexus operation.
         """
         ...
 
