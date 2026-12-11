@@ -297,14 +297,20 @@ async def decode_activation(
     data_converter: temporalio.converter.DataConverter,
     decode_headers: bool,
     storage_concurrency_limit: int,
+    *,
+    context_free_data_converter: temporalio.converter.DataConverter,
 ) -> temporalio.converter._extstore.StorageOperationMetrics:
     """Decode all payloads in the activation.
+
+    The Record bodies of Stream jobs are decoded with
+    ``context_free_data_converter``, which must have no serialization context.
 
     Returns:
         Metrics from any external storage retrieval operations that occurred.
     """
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
+        skip_stream_bodies=True,
     ).visit(
         PayloadTransformVisitor(data_converter._decode_reference_payload_sequence),
         activation,
@@ -314,6 +320,7 @@ async def decode_activation(
     with metrics.track():
         await CommandAwarePayloadVisitor(
             skip_search_attributes=True,
+            skip_stream_bodies=True,
             concurrency_limit=storage_concurrency_limit,
         ).visit(
             PayloadTransformVisitor(data_converter._external_retrieve_payload_sequence),
@@ -324,11 +331,50 @@ async def decode_activation(
         await CommandAwarePayloadVisitor(
             skip_search_attributes=True,
             skip_headers=not decode_headers,
+            skip_stream_bodies=True,
         ).visit(
             PayloadTransformVisitor(data_converter._decode_payload_sequence), activation
         )
 
+    with metrics.track():
+        await _decode_stream_bodies(activation, context_free_data_converter)
+
     return metrics
+
+
+async def _decode_stream_bodies(
+    activation: temporalio.bridge.proto.workflow_activation.WorkflowActivation,
+    data_converter: temporalio.converter.DataConverter,
+) -> None:
+    """Decode the Record bodies of each job that resolves a Stream read.
+
+    Any client or Workflow can read a Record, so its body can't depend on Workflow
+    context. A body gets the serialization context and the storage target that the
+    generated definition of the Stream operation declares. Each body gets its own codec
+    call, as in client code.
+    """
+    for job in activation.jobs:
+        if not job.HasField("resolve_stream_read"):
+            continue
+        read = job.resolve_stream_read
+        # The lookup takes the request model of the operation. The job carries neither
+        # that model nor the Stream, so the lookup gets the job.
+        converter, target = _stream_data_converter(
+            data_converter, StreamService.read_records, read
+        )
+        for record in read.page.records:
+            if not record.HasField("body"):
+                continue
+            decoded = record.body
+            if target is not None:
+                [decoded] = await converter._decode_reference_payload_sequence(
+                    [decoded]
+                )
+                [decoded] = await converter._external_retrieve_payload_sequence(
+                    [decoded]
+                )
+            [decoded] = await converter._decode_payload_sequence([decoded])
+            record.body.CopyFrom(decoded)
 
 
 async def encode_completion(

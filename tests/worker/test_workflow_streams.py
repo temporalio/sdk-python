@@ -227,7 +227,11 @@ async def test_stream_payloads_take_the_codec_with_no_context_and_no_storage() -
     )
     calls.clear()
     await temporalio.bridge.worker.decode_activation(
-        activation, command_aware, decode_headers=True, storage_concurrency_limit=1
+        activation,
+        command_aware,
+        decode_headers=True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=converter,
     )
     appended, activity = activation.jobs
     assert appended.resolve_stream_append.failed == failure

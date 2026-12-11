@@ -437,6 +437,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 data_converter,
                 decode_headers=self._encode_headers,
                 storage_concurrency_limit=self._max_workflow_task_external_storage_concurrency,
+                context_free_data_converter=self._data_converter,
             )
             if init_job and previous_run_outcome:
                 await self._decode_nexus_previous_run_outcome(
@@ -736,6 +737,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             self._data_converter.with_context(nexus_context),
             decode_headers=self._encode_headers,
             storage_concurrency_limit=self._max_workflow_task_external_storage_concurrency,
+            context_free_data_converter=self._data_converter,
         )
         download_metrics.merge(metrics)
         # Constructing the activation copied the outcome, so read the decoded fields from it
