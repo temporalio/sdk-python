@@ -533,7 +533,7 @@ class _NowaitAppendWorkflow:
         async def wait_for(handle: workflow.NexusOperationHandle[Any]) -> Any:
             return await handle
 
-        # A cancelled waiter leaves the answer for a later await.
+        # A cancelled waiter doesn't remove the answer for a later await.
         waiter = asyncio.ensure_future(wait_for(first))
         await asyncio.sleep(0)
         waiter.cancel()

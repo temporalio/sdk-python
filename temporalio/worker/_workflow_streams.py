@@ -111,11 +111,10 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     def start_nowait(
         self, input: StartNexusOperationInput[Any, OutputT]
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
-        """Add the command of an append, and return its handle with no wait.
+        """Add the command of an append and return its handle without a wait.
 
-        Only an append can start this way. A create or a describe runs as a Local
-        Activity, and :py:meth:`start` turns a failure of that Activity into a
-        Stream error while the call waits.
+        A create or a describe can't start this way, since :py:meth:`start` turns its
+        Local Activity failure into a Stream error while it waits.
         """
         self._instance._assert_not_read_only("start a Stream call")
         request = input.input
@@ -291,7 +290,7 @@ def _append_response(appended: StreamAppended) -> proto.AppendRecordsResponse:
 
 
 class _StreamAppend(temporalio.workflow.NexusOperationHandle[OutputT]):
-    """The handle of an append that started with no wait. It is done when Core
+    """The handle of an append that started without a wait. It's done when Core
     answers the append.
     """
 
@@ -317,8 +316,8 @@ class _StreamAppend(temporalio.workflow.NexusOperationHandle[OutputT]):
         return False
 
     async def _result(self) -> OutputT:
-        # A cancel of the awaiting task leaves the answer of the append for a later
-        # await of the handle.
+        # asyncio.wait doesn't cancel the append's future, so a later await still gets
+        # the answer.
         await asyncio.wait([self._appended])
         instance = self._instance
         return _model_from_proto(
