@@ -526,7 +526,13 @@ class WorkflowOutboundInterceptor(_SystemNexusWorkflowOutboundInterceptorBase):
     async def start_nexus_operation(
         self, input: StartNexusOperationInput[InputT, OutputT]
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
-        """Called for every :py:func:`temporalio.workflow.NexusClient.start_operation` call."""
+        """Called for every :py:func:`temporalio.workflow.NexusClient.start_operation` call.
+
+        Also called for every
+        :py:func:`temporalio.workflow.NexusClient.start_operation_nowait` call. Then
+        the next interceptor returns the handle before the operation starts, and this
+        method must return without a wait of its own.
+        """
         return await self.next.start_nexus_operation(input)
 
 

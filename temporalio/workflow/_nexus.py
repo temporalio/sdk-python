@@ -47,8 +47,8 @@ class NexusOperationHandle(Generic[OutputT]):
 class NexusOperationCancellationType(IntEnum):
     """Defines behavior of a Nexus operation when the caller workflow initiates cancellation.
 
-    Pass one of these values to :py:meth:`NexusClient.start_operation` to define cancellation
-    behavior.
+    Pass one of these values to :py:meth:`NexusClient.start_operation` or
+    :py:meth:`NexusClient.start_operation_nowait` to define cancellation behavior.
 
     To initiate cancellation, use :py:meth:`NexusOperationHandle.cancel` and then ``await`` the
     operation handle. This will result in a :py:class:`exceptions.NexusOperationError`. The values
@@ -310,6 +310,230 @@ class NexusClient(ABC, Generic[NexusServiceType]):
     # Overload for nexusrpc.Operation
     @overload
     @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: nexusrpc.Operation[InputT, OutputT],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for string operation name
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: str,
+        input: Any,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for workflow_run_operation methods
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType, temporalio.nexus.WorkflowRunOperationContext, InputT],
+            Awaitable[temporalio.nexus.WorkflowHandle[OutputT]],
+        ],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for sync_operation methods (async def)
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType, nexusrpc.handler.StartOperationContext, InputT],
+            Awaitable[OutputT],
+        ],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for sync_operation methods (def)
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType, nexusrpc.handler.StartOperationContext, InputT],
+            OutputT,
+        ],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for operation_handler
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType], nexusrpc.handler.OperationHandler[InputT, OutputT]
+        ],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overloads for temporal_operation methods
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [
+                NexusServiceType,
+                temporalio.nexus.TemporalNexusClient,
+                InputT,
+            ],
+            Awaitable[temporalio.nexus.TemporalOperationResult[OutputT]],
+        ],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [
+                NexusServiceType,
+                temporalio.nexus.TemporalNexusClient,
+                InputT,
+            ],
+            Awaitable[OutputT],
+        ],
+        input: InputT,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Any,
+        input: Any,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> Any:
+        """Start a Nexus operation and return its handle without waiting for the start.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        The command that schedules the operation is added at the call, so it keeps
+        its order among the commands of the Workflow. Awaiting the handle waits for
+        the start, then for the result, and raises the error of a failed start.
+        :py:attr:`NexusOperationHandle.operation_token` is ``None`` until the
+        operation starts. A cancel of the handle in the Workflow Task of the call
+        drops the command, and awaiting the handle then raises
+        :py:class:`temporalio.exceptions.NexusOperationError` with a
+        :py:class:`temporalio.exceptions.CancelledError` cause.
+
+        Workflow outbound interceptors see the call as they see a call of
+        :py:meth:`start_operation`, but the next interceptor returns the handle
+        before the operation starts. An interceptor must not wait before it
+        returns, or this method raises ``RuntimeError``.
+
+        Args:
+            operation: The Nexus operation.
+            input: The Nexus operation input.
+            output_type: The Nexus operation output type.
+            schedule_to_close_timeout: Timeout for the entire operation attempt.
+            schedule_to_start_timeout: Timeout for the operation to be started.
+            start_to_close_timeout: Timeout for async operations to complete after starting.
+            cancellation_type: How the operation is treated when it is cancelled from
+                the workflow.
+            headers: Headers to send with the Nexus HTTP request.
+            summary: A single-line fixed summary for this operation that may appear
+                in UI/CLI. This can be in single-line Temporal markdown format.
+            event_groups: Event Groups to associate this command with, in
+                addition to those active in the current scope. See
+                :py:func:`temporalio.workflow.create_event_group`.
+
+        Returns:
+            A handle to the Nexus operation, which may not have started yet. Await
+            it for the result.
+        """
+        ...
+
+    # Overload for nexusrpc.Operation
+    @overload
+    @abstractmethod
     async def execute_operation(
         self,
         operation: nexusrpc.Operation[InputT, OutputT],
@@ -557,6 +781,35 @@ class _NexusClient(NexusClient[NexusServiceType]):
         event_groups: Sequence[EventGroup] | None = None,
     ) -> Any:
         return await _Runtime.current().workflow_start_nexus_operation(
+            endpoint=self.endpoint,
+            service=self.service_name,
+            operation=operation,
+            input=input,
+            output_type=output_type,
+            schedule_to_close_timeout=schedule_to_close_timeout,
+            schedule_to_start_timeout=schedule_to_start_timeout,
+            start_to_close_timeout=start_to_close_timeout,
+            cancellation_type=cancellation_type,
+            headers=headers,
+            summary=summary,
+            event_groups=event_groups,
+        )
+
+    def start_operation_nowait(
+        self,
+        operation: Any,
+        input: Any,
+        *,
+        output_type: type[OutputT] | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        cancellation_type: NexusOperationCancellationType = NexusOperationCancellationType.WAIT_COMPLETED,
+        headers: Mapping[str, str] | None = None,
+        summary: str | None = None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> Any:
+        return _Runtime.current().workflow_start_nexus_operation_nowait(
             endpoint=self.endpoint,
             service=self.service_name,
             operation=operation,
