@@ -55,14 +55,14 @@ class Stream(typing.Generic[BodyT]):
         arguments = typing.get_args(getattr(self.stream_ref, "__orig_class__", None))
         return typing.cast("type[BodyT]", arguments[0] if arguments else object)
 
-    async def append(
+    def append(
         self,
         *records: BodyT,
         producer: Producer | None = None,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None = None,
         rpc_timeout: datetime.timedelta | None = None,
-    ) -> AppendRecordsResponse:
-        """Append values, and return the offsets of the batch."""
+    ) -> temporalio.client.NexusOperationHandle[AppendRecordsResponse]:
+        """Append values. The call returns before the Store writes them."""
         request = AppendRecordsRequest(
             stream_ref=self.stream_ref,
             producer=(
@@ -72,14 +72,13 @@ class Stream(typing.Generic[BodyT]):
             ),
             records=[AppendRecord(body=value) for value in records],
         )
-        handle = await self._nexus_client.start_operation(
+        return self._nexus_client.start_operation_nowait(
             operation=StreamService.append_records,
             arg=request,
             id=f"{_uuid.uuid4()}",
             rpc_metadata=rpc_metadata or {},
             rpc_timeout=rpc_timeout,
         )
-        return await handle.result()
 
     async def read_page(
         self,
