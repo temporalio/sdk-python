@@ -1596,6 +1596,10 @@ class RemoveFromCache(google.protobuf.message.Message):
         """The workflow is being completed with a terminal command and we sent the WFT completion
         to server successfully.
         """
+        WORKER_SHUTDOWN: RemoveFromCache._EvictionReason.ValueType  # 11
+        """The worker is shutting down. Core sends this reason only if lang enabled
+        `evict_cached_workflows_on_shutdown` in the worker config.
+        """
 
     class EvictionReason(_EvictionReason, metaclass=_EvictionReasonEnumTypeWrapper): ...
     UNSPECIFIED: RemoveFromCache.EvictionReason.ValueType  # 0
@@ -1628,6 +1632,10 @@ class RemoveFromCache(google.protobuf.message.Message):
     WORKFLOW_EXECUTION_ENDING: RemoveFromCache.EvictionReason.ValueType  # 10
     """The workflow is being completed with a terminal command and we sent the WFT completion
     to server successfully.
+    """
+    WORKER_SHUTDOWN: RemoveFromCache.EvictionReason.ValueType  # 11
+    """The worker is shutting down. Core sends this reason only if lang enabled
+    `evict_cached_workflows_on_shutdown` in the worker config.
     """
 
     MESSAGE_FIELD_NUMBER: builtins.int

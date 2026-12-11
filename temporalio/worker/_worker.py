@@ -716,6 +716,11 @@ class Worker:
                 disable_payload_error_limit=config.get(
                     "disable_payload_error_limit", False
                 ),
+                # Without these evictions, the garbage collector closes the
+                # coroutines of cached runs later on any thread. Their finally
+                # blocks can then run inside an activation of a different
+                # workflow and add commands to it.
+                evict_cached_workflows_on_shutdown=True,
             ),
         )
 

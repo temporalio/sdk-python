@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import dataclasses
+import gc
 import json
 import logging
 import logging.handlers
@@ -15,6 +16,7 @@ import threading
 import time
 import typing
 import uuid
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
@@ -5410,6 +5412,120 @@ async def test_workflow_eviction_exception(client: Client):
         type(captured_eviction_exceptions[0].exception).__name__
         == "_WorkflowBeingEvictedError"
     )
+
+
+@workflow.defn
+class ShutdownEvictionWorkflow:
+    def __init__(self) -> None:
+        self._started = False
+
+    @workflow.run
+    async def run(self) -> None:
+        self._started = True
+        try:
+            await workflow.wait_condition(lambda: False)
+        finally:
+            # If the garbage collector closes this coroutine, this call runs
+            # outside the workflow event loop and raises an error.
+            await workflow.sleep(1)
+
+    @workflow.query
+    def started(self) -> bool:
+        return self._started
+
+
+@pytest.mark.parametrize("mode", ["default", "caller_executor", "debug_mode"])
+async def test_workflow_shutdown_evicts_cached_workflows(client: Client, mode: str):
+    unraisable: list[sys.UnraisableHookArgs] = []
+    old_hook = sys.unraisablehook
+    sys.unraisablehook = unraisable.append
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            async with new_worker(
+                client,
+                ShutdownEvictionWorkflow,
+                workflow_task_executor=(
+                    executor if mode == "caller_executor" else None
+                ),
+                debug_mode=mode == "debug_mode",
+            ) as worker:
+                handles = [
+                    await client.start_workflow(
+                        ShutdownEvictionWorkflow.run,
+                        id=f"workflow-{uuid.uuid4()}",
+                        task_queue=worker.task_queue,
+                    )
+                    for _ in range(3)
+                ]
+
+                async def all_started() -> bool:
+                    return all(
+                        [
+                            await handle.query(ShutdownEvictionWorkflow.started)
+                            for handle in handles
+                        ]
+                    )
+
+                await assert_eq_eventually(True, all_started)
+
+            # The worker does not shut down an executor that the caller owns
+            if mode == "caller_executor":
+                assert executor.submit(lambda: True).result()
+
+        # Without the shutdown eviction, this collection closes the coroutines
+        # of the cached runs, and each finally block raises an unraisable error.
+        worker_ref = weakref.ref(worker)
+        del worker
+        gc.collect()
+        assert worker_ref() is None
+    finally:
+        sys.unraisablehook = old_hook
+    assert not unraisable
+
+
+@workflow.defn
+class ShutdownEvictionRetryWorkflow:
+    def __init__(self) -> None:
+        self._started = False
+
+    @workflow.run
+    async def run(self) -> None:
+        self._started = True
+        try:
+            await workflow.wait_condition(lambda: False)
+        except asyncio.CancelledError:
+            # Ignore the first eviction and wait on a future that nothing
+            # resolves. The first eviction attempt fails because this task
+            # stays pending. The next attempt cancels this wait.
+            await asyncio.Future()
+
+    @workflow.query
+    def started(self) -> bool:
+        return self._started
+
+
+async def test_workflow_shutdown_eviction_retries(client: Client):
+    with LogCapturer().logs_captured(
+        logging.getLogger("temporalio.worker._workflow")
+    ) as capturer:
+        async with new_worker(client, ShutdownEvictionRetryWorkflow) as worker:
+            handle = await client.start_workflow(
+                ShutdownEvictionRetryWorkflow.run,
+                id=f"workflow-{uuid.uuid4()}",
+                task_queue=worker.task_queue,
+            )
+            await assert_eq_eventually(
+                True, lambda: handle.query(ShutdownEvictionRetryWorkflow.started)
+            )
+    # The first attempt failed
+    record = capturer.find_log(
+        f"Failed running eviction job for run ID {handle.result_run_id}"
+    )
+    assert record
+    assert "Eviction processed, but 1 tasks remain" in record.message
+    # A later attempt succeeded
+    assert worker._workflow_worker
+    assert worker._workflow_worker._could_not_evict_count == 0
 
 
 @dataclass
