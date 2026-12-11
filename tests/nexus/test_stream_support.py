@@ -121,7 +121,7 @@ class _StartLogInterceptor(temporalio.client.Interceptor):
         return _StartLog(next, self.events, self._refuse)
 
 
-async def test_client_flushes_go_on_after_cancelled_writes() -> None:
+async def test_client_flushes_go_on_after_a_cancelled_append() -> None:
     store = FaultStore()
     await store.memory.create_stream(
         proto.CreateStreamRequest(stream_id="s"),
@@ -145,19 +145,11 @@ async def test_client_flushes_go_on_after_cancelled_writes() -> None:
         service=StreamService, endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT
     )
     producer = _support.default_producer(nexus_client)
-    earlier = set(_support._pending_writes)
     _support.append_records(nexus_client, _append_request("a", producer))
     await hold.started.wait()
-    flush = asyncio.create_task(_support.flush_stream(nexus_client, FlushRequest("s")))
-    # The flush adds its write in its first step, and that write runs in the next.
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    # A shutdown cancels the writes while they wait.
-    for write in _support._pending_writes - earlier:
-        write.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(flush, timeout=5)
-
+    # A shutdown cancels the task that waits for the held append.
+    for task in list(_support._writes(nexus_client).pending):
+        task.cancel()
     refused = _support.append_records(nexus_client, _append_request("b", producer))
     hold.release()
     with pytest.raises(temporalio.streams.StreamError) as flushed:
@@ -169,6 +161,7 @@ async def test_client_flushes_go_on_after_cancelled_writes() -> None:
     assert flushed.value is appended.value
 
 
+@pytest.mark.requires_local_server
 async def test_client_flush_starts_after_earlier_appends(
     client: temporalio.client.Client, env: WorkflowEnvironment
 ) -> None:
@@ -210,6 +203,7 @@ async def test_client_flush_starts_after_earlier_appends(
             assert await handle.result() == models.AppendRecordsResponse()
 
 
+@pytest.mark.requires_local_server
 async def test_client_flush_raises_the_first_failed_append_once(
     client: temporalio.client.Client, env: WorkflowEnvironment
 ) -> None:
@@ -220,7 +214,12 @@ async def test_client_flush_raises_the_first_failed_append_once(
     refused_now, refuse_d = asyncio.Event(), asyncio.Event()
     refused_now.set()
     interceptor = _StartLogInterceptor(
-        refuse={"append b": refused_now, "append c": refused_now, "append d": refuse_d}
+        refuse={
+            "append b": refused_now,
+            "append c": refused_now,
+            "append d": refuse_d,
+            "append f": refused_now,
+        }
     )
     intercepted = temporalio.client.Client(
         service_client=client.service_client,
@@ -246,10 +245,12 @@ async def test_client_flush_raises_the_first_failed_append_once(
         assert await handles[3].result() == models.AppendRecordsResponse()
         assert "start flush" not in interceptor.events and stand_in.flushes == 0
 
-        # The next flush reports only later errors.
-        assert await _support.flush_stream(nexus_client, FlushRequest("s")) == (
-            "flushed s"
-        )
+        # A flush waits only for the appends before its call, and reports only later errors.
+        flush = _support.flush_stream(nexus_client, FlushRequest("s"))
+        _support.append_records(nexus_client, _stand_in_append("f"))
+        assert await flush == "flushed s"
+        with pytest.raises(RuntimeError, match="refused append f"):
+            await _support.flush_stream(nexus_client, FlushRequest("s"))
 
         # The next flush raises the error of a flush that's cancelled while it waits.
         _support.append_records(nexus_client, _stand_in_append("d"))
@@ -284,6 +285,7 @@ class AppendsThenFlushWorkflow:
         return answer
 
 
+@pytest.mark.requires_local_server
 async def test_workflow_appends_then_flush_in_one_task(
     client: temporalio.client.Client, env: WorkflowEnvironment
 ) -> None:
