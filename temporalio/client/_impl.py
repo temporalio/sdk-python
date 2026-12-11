@@ -345,7 +345,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         if input.start_delay is not None:
             req.workflow_start_delay.FromTimedelta(input.start_delay)
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.header.fields)
+            await self._apply_headers(input.headers, req.header.fields, data_converter)
         if input.priority is not None:  # type:ignore[reportUnnecessaryComparison]
             req.priority.CopyFrom(input.priority._to_proto())
         if input.versioning_override is not None:
@@ -454,7 +454,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
                 await data_converter.encode(input.args)
             )
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.query.header.fields)
+            await self._apply_headers(
+                input.headers, req.query.header.fields, data_converter
+            )
         try:
             resp = await self._client.workflow_service.query_workflow(
                 req,
@@ -516,7 +518,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         if input.args:
             req.input.payloads.extend(await data_converter.encode(input.args))
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.header.fields)
+            await self._apply_headers(input.headers, req.header.fields, data_converter)
         with temporalio.nexus._operation_context._signal_request_nexus_context(req):
             resp = await self._client.workflow_service.signal_workflow_execution(
                 req, retry=True, metadata=input.rpc_metadata, timeout=input.rpc_timeout
@@ -671,7 +673,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
 
         # Set headers
         if input.headers:
-            await self._apply_headers(input.headers, req.header.fields)
+            await self._apply_headers(input.headers, req.header.fields, data_converter)
 
         # Set priority
         req.priority.CopyFrom(input.priority._to_proto())
@@ -978,7 +980,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
                 await data_converter.encode(input.args)
             )
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.request.input.header.fields)
+            await self._apply_headers(
+                input.headers, req.request.input.header.fields, data_converter
+            )
         return req
 
     async def start_update_with_start_workflow(
@@ -1841,6 +1845,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         self,
         source: Mapping[str, temporalio.api.common.v1.Payload] | None,
         dest: MessageMap[str, temporalio.api.common.v1.Payload],
+        reference_data_converter: temporalio.converter.DataConverter,
     ) -> None:
         await _apply_headers(
             source,
@@ -1848,4 +1853,5 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
             self._client.config(active_config=True)["header_codec_behavior"]
             == HeaderCodecBehavior.CODEC,
             self._targetless_data_converter,
+            reference_data_converter,
         )

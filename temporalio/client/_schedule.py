@@ -865,6 +865,7 @@ class ScheduleActionStartWorkflow(ScheduleAction):
                 client.data_converter._with_store_context(
                     StorageDriverStoreContext(namespace=client.namespace)
                 ),
+                data_converter,
             )
         return action
 
