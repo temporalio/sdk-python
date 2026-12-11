@@ -59,6 +59,7 @@ class WorkerConfig:
     plugins: Sequence[tuple[str, str]]
     storage_drivers: set[str]
     disable_payload_error_limit: bool
+    evict_cached_workflows_on_shutdown: bool
 
 
 @dataclass
