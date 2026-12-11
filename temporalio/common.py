@@ -1462,8 +1462,15 @@ class FastForwardConfig:
     is one-shot: time skipping auto-disables once this duration has been
     completed."""
 
+    enable_propagation: bool = False
+    """If true, this fast-forward's target time also applies to executions
+    started by this one — a parent's child workflows, or a schedule's actions."""
+
     def _to_proto(self) -> temporalio.api.common.v1.FastForwardConfig:
-        proto = temporalio.api.common.v1.FastForwardConfig(id=self.id)
+        proto = temporalio.api.common.v1.FastForwardConfig(
+            id=self.id,
+            enable_fast_forward_propagation=self.enable_propagation,
+        )
         proto.duration.FromTimedelta(self.duration)
         return proto
 
@@ -1526,6 +1533,7 @@ class TimeSkippingConfig:
             FastForwardConfig(
                 id=proto.fast_forward_config.id,
                 duration=proto.fast_forward_config.duration.ToTimedelta(),
+                enable_propagation=proto.fast_forward_config.enable_fast_forward_propagation,
             )
             if proto.HasField("fast_forward_config")
             else None,
