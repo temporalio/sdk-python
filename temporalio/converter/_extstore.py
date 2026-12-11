@@ -40,11 +40,9 @@ _REFERENCE_MESSAGE_TYPE = ExternalStorageReference.DESCRIPTOR.full_name.encode()
 # _REFERENCE_ENCODING could be any value. The presence of the _REFERENCE_MARKER_KEY
 # with a value of b"true" is used to reliably identify such payloads.
 _REFERENCE_MARKER_KEY = "__temporal_external_storage_reference"
-# Writing marked, codec-encoded references is off until a release that can read
-# them has been out long enough for workers to upgrade: workers on earlier
-# versions cannot read encoded references. Reading is always on. Set to True in a
-# later release to start writing them.
-_ENCODE_STORAGE_REFERENCES = False
+# Tests set this to False to write the plain, unmarked references that histories
+# written before references were encoded hold.
+_ENCODE_STORAGE_REFERENCES = True
 
 
 @dataclass
@@ -342,6 +340,10 @@ class _StorageReference:
 @dataclass(frozen=True)
 class ExternalStorage:
     """Configuration for external storage behavior.
+
+    The references that replace stored payloads are encoded with
+    :py:attr:`temporalio.converter.DataConverter.payload_codec`, like any
+    other payload.
 
     .. warning::
         This API is experimental.

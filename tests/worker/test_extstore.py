@@ -442,7 +442,6 @@ async def _reference_codec_failure_client(
     )
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 @pytest.mark.parametrize(
     "codec, workflow_input",
     [
@@ -501,7 +500,6 @@ async def test_extstore_reference_codec_failure_fails_workflow_task(
     }
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 async def test_extstore_reference_codec_failure_fails_activity(
     env: WorkflowEnvironment,
 ):
@@ -675,13 +673,18 @@ async def test_replay_extstore_history_succeeds_with_correct_extstore(
     ).replay_workflow(history)
 
 
-@pytest.mark.usefixtures("encode_storage_references")
-async def test_extstore_reference_payloads_codec_encoded_in_history(
+@pytest.mark.parametrize("encoded_references", [True, False])
+async def test_extstore_reference_payloads_in_history(
     env: WorkflowEnvironment,
+    request: pytest.FixtureRequest,
+    encoded_references: bool,
 ) -> None:
     """Every reference payload written to history by the client, workflow
     worker, and activity worker is codec-encoded and marked, and the history
-    replays."""
+    replays. With encoded writes off, each is a plain reference, as in histories
+    written before references were encoded, and is still resolved."""
+    if not encoded_references:
+        request.getfixturevalue("plain_storage_references")
     data_converter = dataclasses.replace(
         temporalio.converter.default(),
         payload_codec=RecordingPayloadCodec("binary/test-encoded"),
@@ -728,8 +731,12 @@ async def test_extstore_reference_payloads_codec_encoded_in_history(
             )
     assert len(reference_payloads) == 4
     for payload in reference_payloads:
-        assert payload.metadata["encoding"] == b"binary/test-encoded"
-        assert payload.metadata["__temporal_external_storage_reference"] == b"true"
+        if encoded_references:
+            assert payload.metadata["encoding"] == b"binary/test-encoded"
+            assert payload.metadata["__temporal_external_storage_reference"] == b"true"
+        else:
+            assert payload.metadata["encoding"] == b"json/protobuf"
+            assert "__temporal_external_storage_reference" not in payload.metadata
         assert payload.external_payloads[0].size_bytes > 0
 
     await Replayer(
@@ -950,7 +957,6 @@ class ContextKeyedHeaderWorkflowOutboundInterceptor(
         return await super().start_child_workflow(input)
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 async def test_extstore_references_decode_with_the_context_they_were_encoded_with(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1034,7 +1040,6 @@ class ReferenceContextRecordingCodec(PayloadCodec, WithSerializationContext):
         return await self._codec.decode(payloads)
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 async def test_extstore_reference_payloads_use_payload_serialization_context(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1167,10 +1172,8 @@ async def test_replay_decodes_unencoded_references() -> None:
     await _replay_recorded_history(history, driver)
 
 
-async def test_replay_decodes_encoded_references_while_writing_them_is_off() -> None:
-    """A history whose references were codec-encoded and marked replays while
-    writing encoded references is off. It was recorded from this branch with
-    writing turned on, as a later release will write them."""
+async def test_replay_decodes_encoded_references() -> None:
+    """A history recorded with references codec-encoded and marked replays."""
     history, driver, references = _load_recorded_history("encoded_references")
     for reference in references:
         assert reference.metadata["encoding"] == b"binary/test-encoded"
@@ -2257,7 +2260,6 @@ class LargeHeaderWorkflowOutboundInterceptor(
         return super().start_activity(input)
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 async def test_extstore_headers_stored_without_header_codec(
     env: WorkflowEnvironment,
 ) -> None:
