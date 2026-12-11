@@ -742,8 +742,15 @@ class ScheduleActionStartWorkflow(ScheduleAction):
                 if raw_info.HasField("priority") and raw_info.priority
                 else temporalio.common.Priority.default
             )
+            # Not exposed publicly, but kept so an update does not remove it
+            self._versioning_override = (
+                raw_info.versioning_override
+                if raw_info.HasField("versioning_override")
+                else None
+            )
         else:
             self._from_raw = False
+            self._versioning_override = None
             if not id:
                 raise ValueError("ID required")
             if not task_queue:
@@ -834,6 +841,7 @@ class ScheduleActionStartWorkflow(ScheduleAction):
                     data_converter, self.static_summary, self.static_details
                 ),
                 priority=priority,
+                versioning_override=self._versioning_override,
             ),
         )
         # Add any untyped attributes that are not also in the typed set
