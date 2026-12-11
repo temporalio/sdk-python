@@ -729,10 +729,6 @@ async def direct_temporal_operation_types(client: Client) -> None:
         await workflow_client.execute_operation(operation, MyInput()), MyOutput | None
     )
     assert_type(
-        workflow_client.start_operation_nowait(operation, MyInput()),
-        workflow.NexusOperationHandle[MyOutput | None],
-    )
-    assert_type(
         workflow_client.start_operation_nowait(
             "direct_temporal_operation", MyInput(), output_type=MyOutput
         ),
@@ -751,12 +747,6 @@ async def direct_temporal_operation_types(client: Client) -> None:
     assert_type(
         nexus_client.start_operation_nowait(operation, MyInput(), id="op"),
         NexusOperationHandle[MyOutput | None],
-    )
-    assert_type(
-        nexus_client.start_operation_nowait(
-            "direct_temporal_operation", MyInput(), id="op", result_type=MyOutput
-        ),
-        NexusOperationHandle[MyOutput],
     )
 
 

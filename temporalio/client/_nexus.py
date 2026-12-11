@@ -1053,21 +1053,14 @@ class NexusClient(ABC, Generic[NexusServiceType]):
         .. warning::
            This API is experimental and unstable.
 
-        The call creates a task that runs :py:meth:`start_operation`, so it must be
-        made with a running event loop. The no-wait starts of one Nexus client
-        object run one at a time in call order: each one begins when the previous
-        no-wait start of that object has finished, with success or with an error.
-        So when the start of a handle has finished, the starts of the earlier
-        no-wait calls have finished too. The number of waiting starts has no limit.
-        The task keeps running if the calling task is cancelled.
-        :py:meth:`start_operation` doesn't wait for no-wait starts.
+        The call runs :py:meth:`start_operation` in a task, so it needs a running event
+        loop. The no-wait starts of one Nexus client object run one at a time, in call
+        order. Each one starts after the previous one finishes, with or without an
+        error. :py:meth:`start_operation` doesn't wait for them.
 
-        The start converts ``arg`` when it runs, which can be after later calls,
-        so don't change ``arg`` until the start has finished.
+        The start converts ``arg`` when it runs, so don't change ``arg`` before then.
 
-        Each method of the handle waits for the start first, and raises its error
-        if the start failed. :py:attr:`NexusOperationHandle.run_id` is ``None``
-        until the operation starts.
+        Each handle method waits for the start and raises a start failure.
 
         Args:
             operation: The operation to start. Can be a ``nexusrpc.Operation``,
@@ -1101,7 +1094,7 @@ class NexusClient(ABC, Generic[NexusServiceType]):
             rpc_timeout: Optional RPC deadline to set for the RPC call.
 
         Returns:
-            A handle to the operation, which may not have started yet.
+            A handle to the operation.
         """
         ...
 
@@ -1551,10 +1544,10 @@ class _NexusClient(NexusClient[NexusServiceType]):  # pyright: ignore[reportUnus
             previous: asyncio.Task[NexusOperationHandle[Any]] | None,
         ) -> NexusOperationHandle[Any]:
             if previous is not None and not previous.done():
-                # asyncio.wait leaves the error of the previous start to its handle.
+                # Unlike await, asyncio.wait doesn't raise the error of the previous start.
                 await asyncio.wait([previous])
-            # The traceback of a failed start keeps this frame, which must not keep the
-            # earlier starts alive.
+            # The traceback of a failed start holds this frame. The frame must not hold
+            # the earlier starts.
             del previous
             started = await self.start_operation(
                 operation,
@@ -1822,7 +1815,7 @@ _nowait_starts: set[asyncio.Task[Any]] = set()
 
 class _NowaitNexusOperationHandle(NexusOperationHandle[ReturnType]):
     """Handle of :py:meth:`NexusClient.start_operation_nowait`. Each method waits for
-    the start first, and the run ID is set when the start succeeds.
+    the start first.
     """
 
     def __init__(
@@ -1834,8 +1827,7 @@ class _NowaitNexusOperationHandle(NexusOperationHandle[ReturnType]):
 
     async def _started(self) -> NexusOperationHandle[ReturnType]:
         assert self._start is not None
-        # A cancelled caller must not cancel the start, which the later no-wait starts
-        # of the client wait for.
+        # A cancelled caller must not cancel the start. Later no-wait starts wait for it.
         return await asyncio.shield(self._start)
 
     async def result(

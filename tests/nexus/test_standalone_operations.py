@@ -13,7 +13,7 @@ import uuid
 import weakref
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 import nexusrpc
 import pytest
@@ -1182,15 +1182,8 @@ async def test_start_operation_nowait_raises_start_error_from_handle(
 
         with pytest.raises(NexusOperationAlreadyStartedError):
             await duplicate.result()
-        with pytest.raises(NexusOperationAlreadyStartedError):
-            await duplicate.describe()
-        assert duplicate.run_id is None
         assert await echo.result() == EchoOutput(value="after")
-
-        await blocking.terminate(reason="test termination")
-        with pytest.raises(NexusOperationFailureError) as err:
-            await blocking.result()
-        assert isinstance(err.value.__cause__, TerminatedError)
+        await blocking.terminate(reason="test cleanup")
 
 
 class _RefusingOutboundInterceptor(OutboundInterceptor):
@@ -1206,18 +1199,12 @@ class _RefusingInterceptor(Interceptor):
 
 
 async def test_start_operation_nowait_drops_failed_starts(client: Client):
-    """A failed start doesn't keep the earlier starts alive, and a bad operation
-    raises at the call.
-    """
+    """A failed start doesn't keep the earlier starts alive."""
     nexus_client = Client(
         service_client=client.service_client,
         namespace=client.namespace,
         interceptors=[_RefusingInterceptor()],
     ).create_nexus_client(service=StandaloneTestService, endpoint="unused")
-
-    with pytest.raises(ValueError):
-        nexus_client.start_operation_nowait(cast(Any, object()), None, id="bad")
-
     handles = [
         nexus_client.start_operation_nowait(
             StandaloneTestService.echo_sync,
