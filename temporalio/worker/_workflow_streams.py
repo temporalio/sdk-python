@@ -113,9 +113,9 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
         """Add the command of an append, and return its handle with no wait.
 
-        Only an append can start this way, since Core answers it in a later
-        activation. A create or a describe runs as a Local Activity, and its call
-        waits for the result.
+        Only an append can start this way. A create or a describe runs as a Local
+        Activity, and :py:meth:`start` turns a failure of that Activity into a
+        Stream error while the call waits.
         """
         self._instance._assert_not_read_only("start a Stream call")
         request = input.input
