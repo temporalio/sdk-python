@@ -28,7 +28,7 @@ from tests.helpers.streams import (
 async def _write_local_attempt(stream_id: str, retry: bool) -> str:
     info = activity.info()
     stream = activity.client().get_stream(StreamRef[str](id=stream_id))
-    await stream.append(info.activity_id)
+    await stream.append(info.activity_id).result()
     if retry and info.attempt == 1:
         await activity.wait_for_worker_shutdown()
         raise ApplicationError("retry after a timer")
