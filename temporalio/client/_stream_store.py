@@ -308,7 +308,7 @@ async def _call_method(
 
     Three callers retry on ``STORE_UNAVAILABLE`` and on no other reason:
 
-    * Core resends a Workflow append.
+    * Core resends a Workflow append or read.
     * An Activity's retry policy runs the Activity again.
     * A Workflow create or describe runs as a Local Activity with one attempt. Its
       outage raises an error that fails the Workflow Task by default, and the task's

@@ -1,11 +1,15 @@
 """Tests of the client path of Streams, with no server."""
 
 import asyncio
+import concurrent.futures
 import copy
 import dataclasses
 import functools
 import pickle
+import pkgutil
 import random
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -33,6 +37,7 @@ import temporalio.nexus.system.stream_service
 import temporalio.nexus.system.stream_service.client
 import temporalio.service
 import temporalio.streams
+import temporalio.streams.workflow
 import temporalio.testing
 import temporalio.worker._workflow_streams
 from temporalio.streams._store import _StreamLimits
@@ -1578,6 +1583,126 @@ def test_a_client_uses_one_producer_for_all_its_streams() -> None:
     ]
     assert first == second != third
     assert first.client.namespace == "default" and first.client.id
+
+
+@dataclasses.dataclass
+class _Turn:
+    text: str
+
+
+@pytest.mark.parametrize(
+    ("hint", "ref", "body_type"),
+    [
+        (
+            temporalio.nexus.system.stream_service.StreamRef[int],
+            temporalio.nexus.system.stream_service.StreamRef[int](
+                id="count", store="a"
+            ),
+            int,
+        ),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[str],
+            temporalio.nexus.system.stream_service.StreamRef[str](id="text"),
+            str,
+        ),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[_Turn],
+            temporalio.nexus.system.stream_service.StreamRef[_Turn](
+                id="turn", store="b"
+            ),
+            _Turn,
+        ),
+        (
+            temporalio.nexus.system.stream_service.StreamRef,
+            temporalio.nexus.system.stream_service.StreamRef(id="untyped"),
+            object,
+        ),
+        (temporalio.nexus.system.stream_service.StreamRef[int] | None, None, None),
+        (
+            temporalio.nexus.system.stream_service.StreamRef[str] | None,
+            temporalio.nexus.system.stream_service.StreamRef[str](id="optional"),
+            str,
+        ),
+    ],
+)
+def test_a_stream_ref_keeps_its_body_type(
+    hint: Any,
+    ref: temporalio.nexus.system.stream_service.StreamRef[Any] | None,
+    body_type: type | None,
+) -> None:
+    converter = temporalio.converter.DataConverter.default.payload_converter
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
+    )
+    [decoded] = converter.from_payloads(converter.to_payloads([ref]), [hint])
+    assert decoded == ref
+    if decoded is not None:
+        for get_stream in (client.get_stream, temporalio.streams.workflow.get_stream):
+            assert get_stream(decoded).body_type is body_type
+
+
+@dataclasses.dataclass
+class _RefFields:
+    typed: temporalio.nexus.system.stream_service.StreamRef[_Turn]
+    untyped: temporalio.nexus.system.stream_service.StreamRef
+    nested: list[temporalio.nexus.system.stream_service.StreamRef[int] | None]
+
+
+def test_stream_ref_fields_keep_their_body_types_inside_lists() -> None:
+    value = [
+        _RefFields(
+            typed=temporalio.nexus.system.stream_service.StreamRef[_Turn](
+                id="turn", store="a"
+            ),
+            untyped=temporalio.nexus.system.stream_service.StreamRef(id="untyped"),
+            nested=[
+                temporalio.nexus.system.stream_service.StreamRef[int](id="count"),
+                None,
+            ],
+        )
+    ]
+    converter = temporalio.converter.DataConverter.default.payload_converter
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
+    )
+    [decoded] = converter.from_payloads(
+        converter.to_payloads([value]), [list[_RefFields]]
+    )
+    assert decoded == value
+    [fields] = decoded
+    assert fields.nested[1] is None
+    for get_stream in (client.get_stream, temporalio.streams.workflow.get_stream):
+        assert get_stream(fields.typed).body_type is _Turn
+        assert get_stream(fields.untyped).body_type is object
+        assert get_stream(fields.nested[0]).body_type is int
+
+
+def test_each_stream_module_can_be_the_first_import() -> None:
+    system = temporalio.nexus.system
+    modules = [
+        "temporalio.client._stream_store",
+        "temporalio.testing._stream_store",
+        "temporalio.streams",
+        "temporalio.streams.workflow",
+        "temporalio.workflow",
+        system.__name__,
+        *(
+            module.name
+            for module in pkgutil.walk_packages(system.__path__, system.__name__ + ".")
+        ),
+    ]
+
+    def first_import(module: str) -> str:
+        imported = subprocess.run(
+            [sys.executable, "-c", f"import {module}"], capture_output=True, text=True
+        )
+        return imported.stderr if imported.returncode else ""
+
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        for module, error in zip(modules, pool.map(first_import, modules)):
+            assert not error, f"{module}: {error}"
 
 
 def test_a_client_call_past_its_rpc_timeout_cancels_the_store_call() -> None:

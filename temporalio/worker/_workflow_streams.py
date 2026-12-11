@@ -7,12 +7,18 @@ whose answer can change. So Workflow code never calls a Store itself:
   open, gives Workflow code the result in an activation, and records the result in
   a ``core_stream_append`` marker in History. A replay takes the result from the
   marker and doesn't call the Store, so it writes nothing.
+* A read is a command too. Core reads one page from the Store, and its
+  ``core_stream_read`` marker keeps where the page starts, how many Records it has
+  and a digest of them, not the Records. A replay reads the same Records from the
+  Store again and checks them against the digest. If they changed or are gone, the
+  replay can't go the same way, so Core fails the Workflow Task with
+  :py:class:`temporalio.workflow.StreamReplayError`.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
-Each append command names its Store: the one that the call's ref names, or else
-the one that the selector picks, or the only Store. So Core fails a replay that ends
-up with another Store. A create or describe passes the Store name to its Local
+Each append and read command names its Store: the one that the call's ref names, or
+else the one that the selector picks, or the only Store. So Core fails a replay that
+ends up with another Store. A create or describe passes the Store name to its Local
 Activity, and a create returns a ref with that name, so later calls on the Stream
 keep that Store.
 """
@@ -20,7 +26,10 @@ keep that Store.
 from __future__ import annotations
 
 import asyncio
+import typing
 from collections.abc import Awaitable, Callable, Generator
+from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import google.protobuf.json_format
@@ -33,6 +42,7 @@ import temporalio.api.sdk.v1 as sdk
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1 as proto
 import temporalio.bridge.proto.workflow_activation
+import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.streams
 import temporalio.common
 import temporalio.exceptions
@@ -61,10 +71,16 @@ _STORE_CALL_ACTIVITY = "__temporal_stream_store_call"
 _T = TypeVar("_T")
 
 
+@dataclass
+class _Read:
+    waiter: asyncio.Future[Any]
+    page_type: Any
+
+
 class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
-    """The Stream calls of one Workflow run. Appends become Core commands, and
-    create and describe become Local Activities, because Core has no commands for
-    them.
+    """The Stream calls of one Workflow run. Appends and reads become Core commands,
+    and create and describe become Local Activities, because Core has no commands
+    for them.
     """
 
     def __init__(
@@ -75,6 +91,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self._instance = instance
         self._stream_config = stream_config
         self._appends: dict[int, asyncio.Future[StreamAppended]] = {}
+        # Core still gives a cancelled read its one result, so keep the read until then.
+        self._reads: dict[int, _Read] = {}
 
     async def start(
         self, input: StartNexusOperationInput[Any, OutputT]
@@ -87,6 +105,9 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         instance = self._instance
         instance._assert_not_read_only("start a Stream call")
         request = input.input
+        output_type: Any = input.output_type
+        if isinstance(request, models.ReadRecordsRequest):
+            return _StreamCall(await self._read(request, output_type))
         response: google.protobuf.message.Message
         if isinstance(request, models.AppendRecordsRequest):
             response = await self._append(request)
@@ -98,7 +119,6 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             raise TypeError(
                 f"{type(request).__name__} is not a Stream request of Workflow code"
             )
-        output_type: Any = input.output_type
         return _StreamCall(
             _model_from_proto(
                 response,
@@ -156,6 +176,33 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         result = self._appends[seq] = instance.create_future()
         return result
 
+    async def _read(
+        self, request: models.ReadRecordsRequest[Any], page_type: Any
+    ) -> Any:
+        # Without a body type, the page would fail the task when it comes, so fail the
+        # caller here, before the command.
+        if typing.get_args(page_type) == (object,):
+            raise TypeError(
+                "Cannot read a Stream with no body type. Give get_stream a "
+                "body_type, or a StreamRef with a type argument."
+            )
+        instance = self._instance
+        store = self._store(request.stream_ref)
+        # A bad argument raises here, before the completion gets the command.
+        read = temporalio.bridge.proto.workflow_commands.ReadStream(
+            stream=sdk.StreamRef(id=request.stream_ref.id, store=store.name()),
+            after_offset=request.after_offset or b"",
+            max_records=request.max_records or 0,
+            max_bytes=request.max_bytes or 0,
+        )
+        if request.wait is not None:
+            read.wait.FromTimedelta(request.wait)
+        read.seq = seq = instance._next_seq("stream_read")
+        instance._add_command().read_stream.CopyFrom(read)
+        waiter = instance.create_future()
+        self._reads[seq] = _Read(waiter, page_type)
+        return await _wait(waiter)
+
     async def _create(
         self, request: models.CreateStreamRequest[Any]
     ) -> sdk.CreateStreamResponse:
@@ -205,6 +252,29 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             future.set_exception(self._error(job.failed))
         else:
             future.set_result(job.appended)
+
+    def resolve_read(
+        self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamRead
+    ) -> None:
+        read = self._reads.pop(job.seq, None)
+        if read is None:
+            raise RuntimeError(f"Failed finding Stream read for sequence {job.seq}")
+        if read.waiter.done():
+            return
+        if job.HasField("failed"):
+            read.waiter.set_exception(self._error(job.failed))
+            return
+        page = proto.ReadRecordsResponse(records=job.page.records)
+        # Convert in the activation, so a body that doesn't fit its type fails the
+        # activation before Workflow code goes on.
+        read.waiter.set_result(
+            _model_from_proto(
+                page,
+                read.page_type,
+                self._instance._context_free_payload_converter,
+                self._instance._context_free_failure_converter,
+            )
+        )
 
     def _error(self, failure: temporalio.api.failure.v1.Failure) -> BaseException:
         instance = self._instance
@@ -429,16 +499,21 @@ def _stream_error_from_failure(
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
     stream_config: temporalio.streams.StreamConfig | None,
+    read_time: timedelta | None,
 ) -> temporalio.bridge.streams.WorkerStreams:
     """Give Core the limits, the Workflow Store configs and a caller for each Store of
     the Stream config.
     """
+    read_time_millis = (
+        read_time // timedelta(milliseconds=1) if read_time is not None else None
+    )
     if stream_config is None:
         return temporalio.bridge.streams.WorkerStreams(
             limits=None,
             default_workflow_store_config=None,
             workflow_store_configs=[],
             stores=[],
+            read_time_millis=read_time_millis,
         )
     default_config, store_configs = stream_config._workflow_store_configs_for_core()
     return temporalio.bridge.streams.WorkerStreams(
@@ -449,4 +524,5 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
             (store.name(), _StoreCaller(store))
             for store in sorted(stream_config.stores, key=lambda store: store.name())
         ],
+        read_time_millis=read_time_millis,
     )
