@@ -748,6 +748,16 @@ async def direct_temporal_operation_types(client: Client) -> None:
         await nexus_client.execute_operation(operation, MyInput(), id="op"),
         MyOutput | None,
     )
+    assert_type(
+        nexus_client.start_operation_nowait(operation, MyInput(), id="op"),
+        NexusOperationHandle[MyOutput | None],
+    )
+    assert_type(
+        nexus_client.start_operation_nowait(
+            "direct_temporal_operation", MyInput(), id="op", result_type=MyOutput
+        ),
+        NexusOperationHandle[MyOutput],
+    )
 
 
 _handler: TemporalOperationStartHandlerFunc[
