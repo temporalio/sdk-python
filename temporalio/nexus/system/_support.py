@@ -291,8 +291,12 @@ async def flush_stream(
     finished its start, with success or with an error. If one of them failed since the
     previous flush of that Nexus client, the flush raises the first such error and
     doesn't call the operation. The next flush reports only later errors, and a flush
-    that is cancelled while it waits leaves the error to the next flush. The flush
-    doesn't wait for appends that start after it.
+    that is cancelled while it waits for the appends leaves the error to the next
+    flush. The flush doesn't wait for appends that start after it.
+
+    asyncio doesn't log the error of an append that no flush reports, such as a
+    second error before the same flush or an error after the last flush. That error
+    comes only from the handle of its append.
     """
     import temporalio.workflow
 
@@ -333,7 +337,7 @@ async def _append_written(
     """Wait for an append after the earlier writes, and return the first error of the
     appends since the last flush. It doesn't raise that error.
     """
-    failure = None if previous is None else await previous
+    failure = await _failure_of(previous)
     # The traceback of a failed append keeps this frame, which must not keep the
     # earlier writes alive.
     del previous
@@ -355,11 +359,28 @@ async def _flushed(
     """Give a flush the first error of the appends since the last flush, and start the
     next flush with none.
     """
-    failure = await previous
+    try:
+        failure = await _failure_of(previous)
+    except asyncio.CancelledError:
+        # The flush waits for the window, so it must not wait forever.
+        window.cancel()
+        raise
     if window.cancelled():
         return failure
     window.set_result(failure)
     return None
+
+
+async def _failure_of(
+    previous: "asyncio.Task[BaseException | None] | None",
+) -> BaseException | None:
+    """Return the error that the write before this one passes on. A write that was
+    cancelled, as at a shutdown, passes on none, so the writes after it go on.
+    """
+    if previous is None:
+        return None
+    await asyncio.wait([previous])
+    return None if previous.cancelled() else previous.result()
 
 
 async def _take_append_failure(

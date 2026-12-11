@@ -25,7 +25,7 @@ from temporalio.nexus.system.stream_service import StreamService, models
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from tests.helpers.nexus import make_nexus_endpoint_name
-from tests.helpers.streams import FaultStore
+from tests.helpers.streams import FaultStore, Hold
 
 
 @dataclasses.dataclass
@@ -78,14 +78,14 @@ def _append_request(
 
 class _StartLog(temporalio.client.OutboundInterceptor):
     """Logs when each start begins and ends, and refuses the appends in ``refuse``
-    after their delay.
+    once their event is set.
     """
 
     def __init__(
         self,
         next: temporalio.client.OutboundInterceptor,
         events: list[str],
-        refuse: dict[str, float],
+        refuse: dict[str, asyncio.Event],
     ) -> None:
         super().__init__(next)
         self._events = events
@@ -102,7 +102,7 @@ class _StartLog(temporalio.client.OutboundInterceptor):
         self._events.append(f"start {name}")
         try:
             if name in self._refuse:
-                await asyncio.sleep(self._refuse[name])
+                await self._refuse[name].wait()
                 raise RuntimeError(f"refused {name}")
             return await super().start_nexus_operation(input)
         finally:
@@ -110,7 +110,7 @@ class _StartLog(temporalio.client.OutboundInterceptor):
 
 
 class _StartLogInterceptor(temporalio.client.Interceptor):
-    def __init__(self, refuse: dict[str, float] | None = None) -> None:
+    def __init__(self, refuse: dict[str, asyncio.Event] | None = None) -> None:
         super().__init__()
         self.events: list[str] = []
         self._refuse = refuse or {}
@@ -184,6 +184,48 @@ async def test_client_flush_raises_a_refused_append_of_the_store() -> None:
     assert flushed.value is appended.value
 
 
+async def test_client_writes_go_on_after_a_cancelled_write() -> None:
+    store = FaultStore()
+    await store.memory.create_stream(
+        proto.CreateStreamRequest(stream_id="s"),
+        request_id="setup",
+        context=temporalio.streams.StreamStoreCallContext(),
+    )
+    hold = Hold()
+
+    async def refuses(_call: Any) -> Any:
+        raise temporalio.streams.StreamError(
+            "refused",
+            reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_INVALID_ARGUMENT,
+        )
+
+    store.faults["append_records"].extend([hold, refuses])
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([store]),
+    )
+    nexus_client = client.create_nexus_client(
+        service=StreamService, endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT
+    )
+    producer = _support.default_producer(nexus_client)
+    earlier = set(_support._pending_writes)
+    held = _support.append_records(nexus_client, _append_request("a", producer))
+    # A shutdown cancels the write of the held append.
+    for write in _support._pending_writes - earlier:
+        write.cancel()
+    refused = _support.append_records(nexus_client, _append_request("b", producer))
+    hold.release()
+
+    with pytest.raises(temporalio.streams.StreamError) as flushed:
+        await asyncio.wait_for(
+            _support.flush_stream(nexus_client, FlushRequest("s")), timeout=5
+        )
+    with pytest.raises(temporalio.streams.StreamError) as appended:
+        await refused.result()
+    assert flushed.value is appended.value
+    assert (await held.result()).last_offset is not None
+
+
 async def test_client_flush_starts_after_earlier_appends(
     client: temporalio.client.Client, env: WorkflowEnvironment
 ) -> None:
@@ -232,8 +274,10 @@ async def test_client_flush_raises_the_first_failed_append_once(
         pytest.skip("Nexus tests don't work with time-skipping server")
     task_queue = str(uuid.uuid4())
     endpoint = make_nexus_endpoint_name(task_queue)
+    refused_now, refuse_d = asyncio.Event(), asyncio.Event()
+    refused_now.set()
     interceptor = _StartLogInterceptor(
-        refuse={"append b": 0, "append c": 0, "append d": 0.5}
+        refuse={"append b": refused_now, "append c": refused_now, "append d": refuse_d}
     )
     intercepted = temporalio.client.Client(
         service_client=client.service_client,
@@ -269,10 +313,12 @@ async def test_client_flush_raises_the_first_failed_append_once(
         cancelled = asyncio.create_task(
             _support.flush_stream(nexus_client, FlushRequest("s"))
         )
-        await asyncio.sleep(0.1)
+        # The flush starts to wait for the append, which waits for its event.
+        await asyncio.sleep(0)
         cancelled.cancel()
         with pytest.raises(asyncio.CancelledError):
             await cancelled
+        refuse_d.set()
         with pytest.raises(RuntimeError, match="refused append d"):
             await _support.flush_stream(nexus_client, FlushRequest("s"))
         assert stand_in.flushes == 1
