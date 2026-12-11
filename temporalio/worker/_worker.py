@@ -136,6 +136,7 @@ class Worker:
         workflow_failure_exception_types: Sequence[type[BaseException]] = [],
         shared_state_manager: SharedStateManager | None = None,
         debug_mode: bool = False,
+        disable_workflow_deadlock_interruption: bool = False,
         disable_eager_activity_execution: bool = False,
         on_fatal_error: Callable[[BaseException], Awaitable[None]] | None = None,
         use_worker_versioning: bool = False,
@@ -295,6 +296,11 @@ class Worker:
                 sandboxing in order to make using a debugger easier. If false
                 but the environment variable ``TEMPORAL_DEBUG`` is truthy, this
                 will be set to true.
+            disable_workflow_deadlock_interruption: If true, the worker still reports
+                detected deadlocks but does not raise an exception in the workflow
+                thread. This avoids interrupting code that holds a process-wide
+                lock. Safe eviction and worker shutdown can wait indefinitely if
+                the activation never finishes.
             disable_eager_activity_execution: If true, will disable eager
                 activity execution. Eager activity execution is an optimization
                 on some servers that sends activities back to the same worker as
@@ -384,6 +390,7 @@ class Worker:
             workflow_failure_exception_types=workflow_failure_exception_types,
             shared_state_manager=shared_state_manager,
             debug_mode=debug_mode,
+            disable_workflow_deadlock_interruption=disable_workflow_deadlock_interruption,
             disable_eager_activity_execution=disable_eager_activity_execution,
             on_fatal_error=on_fatal_error,
             use_worker_versioning=use_worker_versioning,
@@ -567,6 +574,9 @@ class Worker:
                 ],  # type: ignore[reportTypedDictNotRequiredAccess]
                 patch_activation_callback=config.get("patch_activation_callback"),
                 debug_mode=config["debug_mode"],  # type: ignore[reportTypedDictNotRequiredAccess]
+                disable_workflow_deadlock_interruption=config.get(
+                    "disable_workflow_deadlock_interruption", False
+                ),
                 disable_eager_activity_execution=config[
                     "disable_eager_activity_execution"
                 ],  # type: ignore[reportTypedDictNotRequiredAccess]
@@ -1051,6 +1061,7 @@ class WorkerConfig(TypedDict, total=False):
     workflow_failure_exception_types: Sequence[type[BaseException]]
     shared_state_manager: SharedStateManager | None
     debug_mode: bool
+    disable_workflow_deadlock_interruption: bool
     disable_eager_activity_execution: bool
     on_fatal_error: Callable[[BaseException], Awaitable[None]] | None
     use_worker_versioning: bool

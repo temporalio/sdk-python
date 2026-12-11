@@ -125,6 +125,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
         workflow_failure_exception_types: Sequence[type[BaseException]],
         patch_activation_callback: Callable[[PatchActivationInput], bool] | None,
         debug_mode: bool,
+        disable_workflow_deadlock_interruption: bool = False,
         disable_eager_activity_execution: bool,
         metric_meter: temporalio.common.MetricMeter,
         on_eviction_hook: Callable[
@@ -211,6 +212,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
         # If debug mode is enabled, disable deadlock detection
         # otherwise set to 2 seconds
         self._deadlock_timeout_seconds = None if self._debug_mode else 2
+        self._disable_deadlock_interruption = disable_workflow_deadlock_interruption
 
         # Keep track of workflows that could not be evicted
         self._could_not_evict_count = 0
@@ -484,7 +486,8 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                     # or finished. attempt_deadlock_interruption accounts for both scenarios
                     if not cancelled_before_start:
                         workflow.deadlocked_activation_task = activation_future
-                        workflow.attempt_deadlock_interruption()
+                        if not self._disable_deadlock_interruption:
+                            workflow.attempt_deadlock_interruption()
                     raise deadlock_exc
 
                 # If all went well the activation job's result is threaded to the task's result
