@@ -1,0 +1,1 @@
+**Experimental**: Exiting a `WorkflowStreamClient` context manager sends the buffered items when the task was cancelled earlier, in the body of the `async with`. A cancellation that arrives while the exit runs still stops it.
