@@ -124,7 +124,10 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                 "AppendRecordsRequest can"
             )
         output_type: Any = input.output_type
-        return _StreamAppend(self._instance, self._add_append(request), output_type)
+        appended = self._add_append(request)
+        # Workflow code may never await the handle, and asyncio would log its error.
+        appended.add_done_callback(lambda done: done.cancelled() or done.exception())
+        return _StreamAppend(self._instance, appended, output_type)
 
     async def _append(
         self, request: models.AppendRecordsRequest[Any]
