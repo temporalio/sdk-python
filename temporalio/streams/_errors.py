@@ -24,6 +24,10 @@ class StreamError(ApplicationError):
     doesn't support (yet). A blind retry rarely helps with those, so the caller
     decides what to do.
 
+    Workflow code never gets ``STREAM_ERROR_REASON_STORE_UNAVAILABLE``. Core fails
+    the Workflow Task for an outage during an append, and a create or a describe
+    raises :exc:`RuntimeError`.
+
     .. warning::
         This API is experimental and subject to change.
     """
