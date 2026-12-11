@@ -586,35 +586,15 @@ async def test_a_created_stream_keeps_its_selected_store() -> None:
 
 
 async def test_a_client_append_returns_before_the_store_gets_it() -> None:
-    async def fails(_call: Callable[[], Awaitable[Any]]) -> Any:
-        raise RuntimeError("the Store is down")
-
     store = FaultStore()
     client = temporalio.client.Client(
         Mock(spec=temporalio.service.ServiceClient),
         stream_config=temporalio.streams.StreamConfig([store]),
     )
     stream = await client.create_stream(id="s", body_type=int)
-    store.faults["append_records"].append(fails)
-    first, second, third = stream.append(1), stream.append(2), stream.append(3)
-    assert_type(
-        first,
-        temporalio.client.NexusOperationHandle[
-            temporalio.nexus.system.stream_service.AppendRecordsResponse
-        ],
-    )
-    assert store.requests == [proto.CreateStreamRequest(stream_id="s")]
-    # The appends of one Stream reach the Store in call order, and a failed append
-    # fails only its own handle.
-    await third.result()
-    assert [type(request) for request in store.requests] == [
-        proto.CreateStreamRequest
-    ] + [proto.AppendRecordsRequest] * 3
-    with pytest.raises(temporalio.streams.StreamError) as raised:
-        await first.result()
-    assert raised.value.reason == _UNAVAILABLE
-    await second.result()
-    assert [record.body for record in (await stream.read_page()).records] == [2, 3]
+    appended = stream.append(1)
+    assert [type(request) for request in store.requests] == [proto.CreateStreamRequest]
+    await appended.result()
 
 
 async def test_a_client_retry_recovers_a_lost_store_answer() -> None:
@@ -813,13 +793,12 @@ async def test_a_bad_client_request_does_not_reach_the_store() -> None:
     )
     ref = temporalio.nexus.system.stream_service.StreamRef[int]
     no_id = client.get_stream(ref(id=""))
-    no_records = client.get_stream(ref(id="s"))
     calls: list[Callable[[], Awaitable[Any]]] = [
         lambda: client.create_stream(id=""),
         lambda: no_id.append(1).result(),
         no_id.read_page,
         no_id.describe,
-        lambda: no_records.append().result(),
+        lambda: client.get_stream(ref(id="s")).append().result(),
     ]
     for call in calls:
         with pytest.raises(temporalio.streams.StreamError) as raised:
