@@ -31,6 +31,15 @@ if typing.TYPE_CHECKING:
         Timestamp,
     )
 
+    _NexusClient: typing.TypeAlias = (
+        temporalio.workflow.NexusClient[typing.Any]
+        | temporalio.client.NexusClient[typing.Any]
+    )
+    _AppendHandle: typing.TypeAlias = (
+        temporalio.workflow.NexusOperationHandle[AppendRecordsResponse]
+        | temporalio.client.NexusOperationHandle[AppendRecordsResponse]
+    )
+
 _BodyT = typing.TypeVar("_BodyT")
 
 
@@ -200,9 +209,7 @@ def resume_read_request(
 _APPEND_RECORDS = "AppendRecords"
 _FLUSH_STREAM = "FlushStream"
 
-# The last write of a Nexus client of client code is an attribute of that Nexus client,
-# so it goes away with the client. A map keyed by the client would keep the client alive
-# through the traceback of an error that no flush has raised yet.
+# Stored on the Nexus client object, so it's freed with that object.
 _LAST_WRITE = "_temporal_stream_last_write"
 # The event loop keeps only weak references to tasks.
 _pending_writes: "set[asyncio.Task[BaseException | None]]" = set()
@@ -226,17 +233,16 @@ def append_records(
 
 
 def append_records(
-    nexus_client: "temporalio.workflow.NexusClient[typing.Any] | temporalio.client.NexusClient[typing.Any]",
+    nexus_client: "_NexusClient",
     request: "AppendRecordsRequest[typing.Any]",
     *,
     rpc_metadata: collections.abc.Mapping[str, str | bytes] | None = None,
     rpc_timeout: timedelta | None = None,
-) -> "temporalio.workflow.NexusOperationHandle[AppendRecordsResponse] | temporalio.client.NexusOperationHandle[AppendRecordsResponse]":
-    """Start an append with no wait, and return its handle.
+) -> "_AppendHandle":
+    """Start an append without a wait and return its handle.
 
-    In Workflow code the append command is added at the call. In client code the
-    append starts in a task, and a later :py:func:`flush_stream` with the same Nexus
-    client object waits for it.
+    In client code, a later :py:func:`flush_stream` with the same Nexus client object
+    waits for this append.
     """
     import temporalio.workflow
     from temporalio.nexus.system.stream_service.models import AppendRecordsResponse
@@ -257,8 +263,7 @@ def append_records(
     return handle
 
 
-# This SDK's Stream service has no FlushStream models yet, so the request and the
-# answer of a flush are Any until it has them.
+# The Stream service has no FlushStream models, so the flush request and answer are `Any`.
 @typing.overload
 async def flush_stream(
     nexus_client: "temporalio.workflow.NexusClient[typing.Any]",
@@ -277,26 +282,22 @@ async def flush_stream(
 
 
 async def flush_stream(
-    nexus_client: "temporalio.workflow.NexusClient[typing.Any] | temporalio.client.NexusClient[typing.Any]",
+    nexus_client: "_NexusClient",
     request: typing.Any,
     *,
     rpc_metadata: collections.abc.Mapping[str, str | bytes] | None = None,
     rpc_timeout: timedelta | None = None,
 ) -> typing.Any:
-    """Wait for the earlier appends of a Nexus client, then flush, and return the answer.
+    """Flush after the earlier appends of a Nexus client, and return the answer.
 
-    In Workflow code the flush command comes after the commands of the earlier appends,
-    and Core answers the flush after them. In client code the flush first waits until
-    every earlier :py:func:`append_records` with the same Nexus client object has
-    finished its start, with success or with an error. If one of them failed since the
-    previous flush of that Nexus client, the flush raises the first such error and
-    doesn't call the operation. The next flush reports only later errors, and a flush
-    that is cancelled while it waits for the appends leaves the error to the next
-    flush. The flush doesn't wait for appends that start after it.
+    In Workflow code, command order puts the flush after the appends. In client code,
+    the flush waits until each earlier :py:func:`append_records` with the same Nexus
+    client object has finished its start. If one of them failed since the last flush,
+    the flush raises the first error and doesn't call the operation. A flush that's
+    cancelled while it waits leaves that error to the next flush.
 
-    asyncio doesn't log the error of an append that no flush reports, such as a
-    second error before the same flush or an error after the last flush. That error
-    comes only from the handle of its append.
+    asyncio doesn't log an append error that no flush raises. Only the append's handle
+    raises it.
     """
     import temporalio.workflow
 
@@ -335,20 +336,15 @@ async def _append_written(
     previous: "asyncio.Task[BaseException | None] | None",
     handle: "temporalio.client.NexusOperationHandle[typing.Any]",
 ) -> BaseException | None:
-    """Wait for an append after the earlier writes, and return the first error of the
-    appends since the last flush. It doesn't raise that error.
-    """
+    """Return the first append error since the last flush, after this append's start."""
     failure = await _failure_of(previous)
-    # The traceback of a failed append keeps this frame, which must not keep the
-    # earlier writes alive.
+    # The traceback of a failed append holds this frame. The frame must not hold the
+    # earlier writes.
     del previous
     try:
-        # A Stream append writes in its start, so its result is known once it started.
+        # A Stream append writes during its start, so `result()` doesn't wait longer.
         await handle.result()
-    except (Exception, asyncio.CancelledError) as err:
-        current = asyncio.current_task()
-        if current is not None and current.cancelling():
-            raise
+    except Exception as err:
         return err if failure is None else failure
     return failure
 
@@ -357,8 +353,8 @@ async def _flushed(
     previous: "asyncio.Task[BaseException | None]",
     window: "asyncio.Future[BaseException | None]",
 ) -> BaseException | None:
-    """Give a flush the first error of the appends since the last flush, and start the
-    next flush with none.
+    """Pass the first append error since the last flush to a flush. Later writes start
+    with none.
     """
     failure = await _failure_of(previous)
     if window.cancelled():
@@ -370,8 +366,8 @@ async def _flushed(
 async def _failure_of(
     previous: "asyncio.Task[BaseException | None] | None",
 ) -> BaseException | None:
-    """Return the error that the write before this one passes on. A write that was
-    cancelled, as at a shutdown, passes on none, so the writes after it go on.
+    """Return the error that the previous write passes on. A cancelled write passes on
+    none, so later writes don't stop.
     """
     if previous is None:
         return None
@@ -390,7 +386,7 @@ async def _take_append_failure(
     )
     link = _add_write(nexus_client, _flushed(previous, window))
 
-    # A cancelled link, also one cancelled before it ran, never resolves the window.
+    # A cancelled write never resolves the window, also when it's cancelled before it runs.
     def stop_waiting(link: "asyncio.Task[BaseException | None]") -> None:
         if link.cancelled():
             window.cancel()
