@@ -46,7 +46,7 @@ from temporalio.client import (
     WorkflowUpdateHandle,
     WorkflowUpdateStage,
 )
-from temporalio.common import RetryPolicy
+from temporalio.common import HeaderCodecBehavior, RetryPolicy
 from temporalio.contrib.pydantic import PydanticJSONPlainPayloadConverter
 from temporalio.converter import (
     ActivitySerializationContext,
@@ -1348,6 +1348,80 @@ async def test_codec_with_context(client: Client):
         ),
     ]
     del test_traces[workflow_id]
+
+
+class _HeaderContextRecordingCodec(PayloadCodec, WithSerializationContext):
+    def __init__(
+        self,
+        contexts: list[SerializationContext | None] | None = None,
+        context: SerializationContext | None = None,
+    ):
+        self.contexts = contexts if contexts is not None else []
+        self.context = context
+
+    def with_context(
+        self, context: SerializationContext | None
+    ) -> _HeaderContextRecordingCodec:
+        return _HeaderContextRecordingCodec(self.contexts, context)
+
+    async def encode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        self.contexts.append(self.context)
+        return list(payloads)
+
+    async def decode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        self.contexts.append(self.context)
+        return list(payloads)
+
+
+class _HeaderSettingInterceptor(Interceptor):
+    def intercept_client(self, next: OutboundInterceptor) -> OutboundInterceptor:
+        return _HeaderSettingOutboundInterceptor(super().intercept_client(next))
+
+
+class _HeaderSettingOutboundInterceptor(OutboundInterceptor):
+    async def start_workflow(self, input: Any) -> Any:
+        input.headers = {
+            "test-header": temporalio.api.common.v1.Payload(data=b"test-header")
+        }
+        return await super().start_workflow(input)
+
+
+async def test_client_header_encoded_with_serialization_context(client: Client):
+    # Header values the client sends must be encoded with the workflow
+    # serialization context, matching how the worker decodes them.
+    workflow_id = str(uuid.uuid4())
+    task_queue = str(uuid.uuid4())
+    contexts: list[SerializationContext | None] = []
+
+    client_config = client.config()
+    client_config["data_converter"] = dataclasses.replace(
+        DataConverter.default,
+        payload_codec=_HeaderContextRecordingCodec(contexts),
+    )
+    client_config["header_codec_behavior"] = HeaderCodecBehavior.CODEC
+    client_config["interceptors"] = [_HeaderSettingInterceptor()]
+    client = Client(**client_config)
+    async with Worker(
+        client,
+        task_queue=task_queue,
+        workflows=[CodecTestWorkflow],
+    ):
+        await client.execute_workflow(
+            CodecTestWorkflow.run,
+            "data",
+            id=workflow_id,
+            task_queue=task_queue,
+        )
+    assert contexts
+    assert all(
+        isinstance(context, WorkflowSerializationContext)
+        and context.workflow_id == workflow_id
+        for context in contexts
+    )
 
 
 async def test_command_context_resolved_only_with_codec_or_external_storage(

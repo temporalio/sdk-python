@@ -862,9 +862,7 @@ class ScheduleActionStartWorkflow(ScheduleAction):
                 action.start_workflow.header.fields,
                 client.config(active_config=True)["header_codec_behavior"]
                 == HeaderCodecBehavior.CODEC,
-                client.data_converter._with_store_context(
-                    StorageDriverStoreContext(namespace=client.namespace)
-                ),
+                data_converter,
             )
         return action
 
