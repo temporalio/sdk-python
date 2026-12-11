@@ -108,9 +108,33 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             )
         )
 
+    def start_nowait(
+        self, input: StartNexusOperationInput[Any, OutputT]
+    ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
+        """Add the command of an append, and return its handle with no wait.
+
+        Only an append can start this way, since Core answers it in a later
+        activation. A create or a describe runs as a Local Activity, and its call
+        waits for the result.
+        """
+        self._instance._assert_not_read_only("start a Stream call")
+        request = input.input
+        if not isinstance(request, models.AppendRecordsRequest):
+            raise TypeError(
+                f"{type(request).__name__} can't start without a wait, only an "
+                "AppendRecordsRequest can"
+            )
+        output_type: Any = input.output_type
+        return _StreamAppend(self._instance, self._add_append(request), output_type)
+
     async def _append(
         self, request: models.AppendRecordsRequest[Any]
     ) -> proto.AppendRecordsResponse:
+        return _append_response(await _wait(self._add_append(request)))
+
+    def _add_append(
+        self, request: models.AppendRecordsRequest[Any]
+    ) -> asyncio.Future[StreamAppended]:
         instance = self._instance
         store = self._store(request.stream_ref)
         # The generated converter encodes each Record body with the Workflow's payload
@@ -128,10 +152,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         append.stream.id, append.stream.store = request.stream_ref.id, store.name()
         append.bodies.extend(record.body for record in message.records)
         result = self._appends[seq] = instance.create_future()
-        appended = await _wait(result)
-        return proto.AppendRecordsResponse(
-            first_offset=appended.first_offset, last_offset=appended.last_offset
-        )
+        return result
 
     async def _create(
         self, request: models.CreateStreamRequest[Any]
@@ -261,6 +282,51 @@ async def _wait(result: asyncio.Future[_T]) -> _T:
         result.cancel()
         raise
     return result.result()
+
+
+def _append_response(appended: StreamAppended) -> proto.AppendRecordsResponse:
+    return proto.AppendRecordsResponse(
+        first_offset=appended.first_offset, last_offset=appended.last_offset
+    )
+
+
+class _StreamAppend(temporalio.workflow.NexusOperationHandle[OutputT]):
+    """The handle of an append that started with no wait. It is done when Core
+    answers the append.
+    """
+
+    def __init__(
+        self,
+        instance: _WorkflowInstanceImpl,
+        appended: asyncio.Future[StreamAppended],
+        output_type: Any,
+    ) -> None:
+        self._instance = instance
+        self._appended = appended
+        self._output_type = output_type
+
+    @property
+    def operation_token(self) -> str | None:
+        return None
+
+    def __await__(self) -> Generator[Any, Any, OutputT]:
+        return self._result().__await__()
+
+    def cancel(self) -> bool:
+        # Core finishes an append that it has started.
+        return False
+
+    async def _result(self) -> OutputT:
+        # A cancel of the awaiting task leaves the answer of the append for a later
+        # await of the handle.
+        await asyncio.wait([self._appended])
+        instance = self._instance
+        return _model_from_proto(
+            _append_response(self._appended.result()),
+            self._output_type,
+            instance._context_free_payload_converter,
+            instance._context_free_failure_converter,
+        )
 
 
 class _StreamCall(temporalio.workflow.NexusOperationHandle[OutputT]):

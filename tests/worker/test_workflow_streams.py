@@ -57,8 +57,12 @@ from temporalio.converter import (
     WorkflowSerializationContext,
 )
 from temporalio.exceptions import ApplicationError
+from temporalio.nexus.system import _support
 from temporalio.nexus.system.stream_service import StreamRef as ModelRef
 from temporalio.nexus.system.stream_service.models import (
+    AppendRecord,
+    AppendRecordsRequest,
+    AppendRecordsResponse,
     CreateStreamRequest,
     CreateStreamResult,
     DescribeStreamRequest,
@@ -472,6 +476,120 @@ async def test_a_create_or_describe_with_an_empty_id_adds_no_command() -> None:
         invalid,
         invalid,
     ]
+
+
+def _stream_input(
+    operation: str, request: Any, output_type: Any = None
+) -> temporalio.worker.StartNexusOperationInput[Any, Any]:
+    return temporalio.worker.StartNexusOperationInput(
+        endpoint="__temporal_system",
+        service="temporal.api.streamservice.v1.StreamService",
+        operation=operation,
+        input=request,
+        output_type=output_type,
+        schedule_to_close_timeout=None,
+        schedule_to_start_timeout=None,
+        start_to_close_timeout=None,
+        cancellation_type=workflow.NexusOperationCancellationType.WAIT_COMPLETED,
+        headers=None,
+        summary=None,
+    )
+
+
+def _append_input(body: int) -> temporalio.worker.StartNexusOperationInput[Any, Any]:
+    return _stream_input(
+        "AppendRecords",
+        AppendRecordsRequest(
+            stream_ref=ModelRef[int](id="s", store="a"),
+            records=[AppendRecord(body=body)],
+            producer=_support.workflow_producer(),
+        ),
+        AppendRecordsResponse,
+    )
+
+
+_nowait_outcomes: list[Any] = []
+
+
+@workflow.defn
+class _NowaitAppendWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        instance = workflow._Runtime.current()
+        assert isinstance(instance, _WorkflowInstanceImpl)
+        streams = instance._streams
+        try:
+            streams.start_nowait(
+                _stream_input(
+                    "DescribeStream",
+                    DescribeStreamRequest(stream_ref=ModelRef[int](id="s", store="a")),
+                )
+            )
+        except TypeError as err:
+            _nowait_outcomes.append(str(err))
+        first = streams.start_nowait(_append_input(1))
+        refused = streams.start_nowait(_append_input(2))
+
+        async def wait_for(handle: workflow.NexusOperationHandle[Any]) -> Any:
+            return await handle
+
+        # A cancelled waiter leaves the answer for a later await.
+        waiter = asyncio.ensure_future(wait_for(first))
+        await asyncio.sleep(0)
+        waiter.cancel()
+        # An awaited append adds its command after the two.
+        last = await temporalio.streams.workflow.get_stream(
+            ModelRef[int](id="s", store="a")
+        ).append(3)
+        appended = await first
+        _nowait_outcomes.append((appended.first_offset, appended.last_offset))
+        try:
+            await refused
+        except StreamError as err:
+            _nowait_outcomes.append(err.reason)
+        _nowait_outcomes.append((last.first_offset, last.last_offset))
+
+
+@pytest.mark.parametrize("replaying", [False, True])
+async def test_an_append_with_no_wait_adds_its_command_at_the_call(
+    replaying: bool,
+) -> None:
+    _nowait_outcomes.clear()
+    instance = _new_instance(
+        _NowaitAppendWorkflow,
+        temporalio.streams.StreamConfig([MemoryStreamStore(name="a")]),
+    )
+    completion = await _activate(
+        instance,
+        WorkflowActivationJob(initialize_workflow=InitializeWorkflow()),
+        replaying=replaying,
+    )
+    converter = temporalio.converter.DefaultPayloadConverter()
+    commands = completion.successful.commands
+    assert [command.append_to_stream.seq for command in commands] == [1, 2, 3]
+    assert [
+        converter.from_payloads(command.append_to_stream.bodies) for command in commands
+    ] == [[1], [2], [3]]
+    calls = [
+        _Call("append", "s", "a", [1]),
+        _Call("append", "s", "a", [2], refusal=_REFUSALS[0]),
+        _Call("append", "s", "a", [3]),
+    ]
+    completion = await _activate(
+        instance,
+        *(_resolve_call(call, seq) for seq, call in enumerate(calls, start=1)),
+        replaying=replaying,
+    )
+    [command] = completion.successful.commands
+    assert command.HasField("complete_workflow_execution")
+    assert _nowait_outcomes == [
+        "DescribeStreamRequest can't start without a wait, only an "
+        "AppendRecordsRequest can",
+        (b"first1", b"last1"),
+        _REFUSALS[0],
+        (b"first3", b"last3"),
+    ]
+    assert not instance._streams._appends
 
 
 @pytest.mark.parametrize("replaying", [False, True])
