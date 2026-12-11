@@ -501,6 +501,23 @@ class _Runtime(ABC):
     ) -> NexusOperationHandle[OutputT]: ...
 
     @abstractmethod
+    def workflow_start_nexus_operation_nowait(
+        self,
+        endpoint: str,
+        service: str,
+        operation: nexusrpc.Operation[InputT, OutputT] | str | Callable[..., Any],
+        input: Any,
+        output_type: type[OutputT] | None,
+        schedule_to_close_timeout: timedelta | None,
+        schedule_to_start_timeout: timedelta | None,
+        start_to_close_timeout: timedelta | None,
+        cancellation_type: NexusOperationCancellationType,
+        headers: Mapping[str, str] | None,
+        summary: str | None,
+        event_groups: Sequence[EventGroup] | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    @abstractmethod
     def workflow_time_ns(self) -> int: ...
 
     @abstractmethod

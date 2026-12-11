@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -786,6 +787,320 @@ class NexusClient(ABC, Generic[NexusServiceType]):
     # Overload for nexusrpc.Operation
     @overload
     @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: nexusrpc.Operation[InputT, OutputT],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for string operation name with result_type. Callbacks must accept
+    # the result type.
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: str,
+        arg: Any,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        result_type: type[OutputT],
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for string operation name without result_type. Callbacks of any
+    # output type are accepted.
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: str,
+        arg: Any,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        result_type: None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[Any]: ...
+
+    # Overload for workflow_run_operation methods
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType, temporalio.nexus.WorkflowRunOperationContext, InputT],
+            Awaitable[temporalio.nexus.WorkflowHandle[OutputT]],
+        ],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for sync_operation methods (async def)
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType, nexusrpc.handler.StartOperationContext, InputT],
+            Awaitable[OutputT],
+        ],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for sync_operation methods (def)
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType, nexusrpc.handler.StartOperationContext, InputT],
+            OutputT,
+        ],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overload for operation_handler
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [NexusServiceType], nexusrpc.handler.OperationHandler[InputT, OutputT]
+        ],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    # Overloads for temporal_operation methods
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [
+                NexusServiceType,
+                temporalio.nexus.TemporalNexusClient,
+                InputT,
+            ],
+            Awaitable[temporalio.nexus.TemporalOperationResult[OutputT]],
+        ],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    @overload
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: Callable[
+            [
+                NexusServiceType,
+                temporalio.nexus.TemporalNexusClient,
+                InputT,
+            ],
+            Awaitable[OutputT],
+        ],
+        arg: InputT,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[
+            temporalio.nexus.CompletionCallback[OutputT]
+        ] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[OutputT]: ...
+
+    @abstractmethod
+    def start_operation_nowait(
+        self,
+        operation: nexusrpc.Operation[Any, Any] | str | Callable[..., Any],
+        arg: Any,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        result_type: type | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[temporalio.nexus.CompletionCallback[Any]] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[Any]:
+        """Start a Nexus operation in a task and return its handle at once.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        The call runs :py:meth:`start_operation` in a task, so it needs a running event
+        loop. The no-wait starts of one Nexus client object run one at a time, in call
+        order. Each one starts after the previous one finishes, with or without an
+        error. :py:meth:`start_operation` doesn't wait for them.
+
+        The start converts ``arg`` when it runs, so don't change ``arg`` before then.
+
+        Each handle method waits for the start and raises a start failure.
+
+        Args:
+            operation: The operation to start. Can be a ``nexusrpc.Operation``,
+                a callable operation method, or a string name.
+            arg: Input argument for the operation.
+            id: Unique identifier for this operation.
+            id_reuse_policy: Policy for reusing operation IDs.
+            id_conflict_policy: Policy for handling ID conflicts.
+            result_type: For string operation names, this can set the specific
+                result type hint to deserialize into.
+            schedule_to_close_timeout: End-to-end timeout for the Nexus
+                operation. If unset, defaults to the maximum allowed by the
+                Temporal server.
+            schedule_to_start_timeout: Maximum time to wait for the operation
+                to be started (or completed, if synchronous) by the handler. If
+                unset, no schedule-to-start timeout is enforced.
+            start_to_close_timeout: Maximum time to wait for an asynchronous
+                operation to complete after it has been started. Only applies to
+                asynchronous operations and is ignored for synchronous
+                operations. If unset, no start-to-close timeout is enforced.
+            search_attributes: Search attributes for the operation.
+            summary: Summary for the operation.
+            headers: Headers to attach to the Nexus request.
+            completion_callbacks: Callbacks that report the outcome of the
+                operation. Create them with
+                :py:func:`temporalio.nexus.create_completion_callback`. Each
+                callback must accept the output type of the operation. For a
+                string operation name, type checkers check callbacks against
+                ``result_type`` if it is set.
+            rpc_metadata: Headers used on the RPC call.
+            rpc_timeout: Optional RPC deadline to set for the RPC call.
+
+        Returns:
+            A handle to the operation.
+        """
+        ...
+
+    # Overload for nexusrpc.Operation
+    @overload
+    @abstractmethod
     async def execute_operation(
         self,
         operation: nexusrpc.Operation[InputT, OutputT],
@@ -1109,6 +1424,7 @@ class _NexusClient(NexusClient[NexusServiceType]):  # pyright: ignore[reportUnus
         else:
             self._service_name = service.__name__
         self._endpoint = endpoint
+        self._last_nowait_start: asyncio.Task[NexusOperationHandle[Any]] | None = None
 
     def _resolve_operation(
         self,
@@ -1188,6 +1504,77 @@ class _NexusClient(NexusClient[NexusServiceType]):  # pyright: ignore[reportUnus
         ):
             return await _start_system_nexus_operation(self._client._impl, input)
         return await self._client._impl.start_nexus_operation(input)
+
+    def start_operation_nowait(
+        self,
+        operation: nexusrpc.Operation[Any, Any] | str | Callable[..., Any],
+        arg: Any,
+        *,
+        id: str,
+        id_reuse_policy: temporalio.common.NexusOperationIDReusePolicy = temporalio.common.NexusOperationIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy: temporalio.common.NexusOperationIDConflictPolicy = temporalio.common.NexusOperationIDConflictPolicy.FAIL,
+        result_type: type | None = None,
+        schedule_to_close_timeout: timedelta | None = None,
+        schedule_to_start_timeout: timedelta | None = None,
+        start_to_close_timeout: timedelta | None = None,
+        search_attributes: temporalio.common.TypedSearchAttributes | None = None,
+        summary: str | None = None,
+        headers: Mapping[str, str] | None = None,
+        completion_callbacks: Sequence[temporalio.nexus.CompletionCallback[Any]] = (),
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationHandle[Any]:
+        """Start a Nexus operation in a task and return its handle at once.
+
+        .. warning::
+           This API is experimental and unstable.
+        """
+        loop = asyncio.get_running_loop()
+        # A bad operation raises at the call, not from the handle.
+        self._resolve_operation(operation)
+        # The start can run after later calls, which may reuse these containers.
+        headers = dict(headers) if headers else None
+        completion_callbacks = tuple(completion_callbacks)
+        rpc_metadata = dict(rpc_metadata)
+        handle = _NowaitNexusOperationHandle[Any](
+            self._client, id, endpoint=self._endpoint, service=self._service_name
+        )
+
+        async def start(
+            previous: asyncio.Task[NexusOperationHandle[Any]] | None,
+        ) -> NexusOperationHandle[Any]:
+            if previous is not None and not previous.done():
+                # Unlike await, asyncio.wait doesn't raise the error of the previous start.
+                await asyncio.wait([previous])
+            # The traceback of a failed start holds this frame. The frame must not hold
+            # the earlier starts.
+            del previous
+            started = await self.start_operation(
+                operation,
+                arg,
+                id=id,
+                id_reuse_policy=id_reuse_policy,
+                id_conflict_policy=id_conflict_policy,
+                result_type=result_type,
+                schedule_to_close_timeout=schedule_to_close_timeout,
+                schedule_to_start_timeout=schedule_to_start_timeout,
+                start_to_close_timeout=start_to_close_timeout,
+                search_attributes=search_attributes,
+                summary=summary,
+                headers=headers,
+                completion_callbacks=completion_callbacks,
+                rpc_metadata=rpc_metadata,
+                rpc_timeout=rpc_timeout,
+            )
+            handle._run_id = started.run_id
+            return started
+
+        task = loop.create_task(start(self._last_nowait_start))
+        self._last_nowait_start = task
+        _nowait_starts.add(task)
+        task.add_done_callback(_nowait_starts.discard)
+        handle._start = task
+        return handle
 
     async def execute_operation(
         self,
@@ -1418,6 +1805,71 @@ class NexusOperationHandle(Generic[ReturnType]):
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
             )
+        )
+
+
+# The event loop keeps only weak references to tasks, and the caller of a no-wait
+# start may drop its handle.
+_nowait_starts: set[asyncio.Task[Any]] = set()
+
+
+class _NowaitNexusOperationHandle(NexusOperationHandle[ReturnType]):
+    """Handle of :py:meth:`NexusClient.start_operation_nowait`. Each method waits for
+    the start first.
+    """
+
+    def __init__(
+        self, client: Client, operation_id: str, *, endpoint: str, service: str
+    ) -> None:
+        super().__init__(client, operation_id, endpoint=endpoint, service=service)
+        # Set after the handle is created, since the start sets the run ID on it.
+        self._start: asyncio.Task[NexusOperationHandle[ReturnType]] | None = None
+
+    async def _started(self) -> NexusOperationHandle[ReturnType]:
+        assert self._start is not None
+        # A cancelled caller must not cancel the start. Later no-wait starts wait for it.
+        return await asyncio.shield(self._start)
+
+    async def result(
+        self,
+        *,
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> ReturnType:
+        handle = await self._started()
+        return await handle.result(rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout)
+
+    async def describe(
+        self,
+        *,
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> NexusOperationExecutionDescription:
+        handle = await self._started()
+        return await handle.describe(rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout)
+
+    async def cancel(
+        self,
+        *,
+        reason: str | None = None,
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> None:
+        handle = await self._started()
+        await handle.cancel(
+            reason=reason, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
+        )
+
+    async def terminate(
+        self,
+        *,
+        reason: str | None = None,
+        rpc_metadata: Mapping[str, str | bytes] = {},
+        rpc_timeout: timedelta | None = None,
+    ) -> None:
+        handle = await self._started()
+        await handle.terminate(
+            reason=reason, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
         )
 
 

@@ -8,7 +8,9 @@ and interceptor integration.
 from __future__ import annotations
 
 import asyncio
+import gc
 import uuid
+import weakref
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Literal
@@ -1037,6 +1039,189 @@ async def test_interceptor_receives_inputs(client: Client, env: WorkflowEnvironm
         count_input = interceptor.count_calls[-1]
         assert isinstance(count_input, CountNexusOperationsInput)
         assert count_input.query == query
+
+
+# ---------------------------------------------------------------------------
+# No-wait start tests
+# ---------------------------------------------------------------------------
+
+
+class _StartSpanOutboundInterceptor(OutboundInterceptor):
+    def __init__(self, next: OutboundInterceptor, events: list[str]) -> None:
+        super().__init__(next)
+        self._events = events
+
+    async def start_nexus_operation(
+        self, input: StartNexusOperationInput
+    ) -> NexusOperationHandle[Any]:
+        self._events.append(f"start {input.arg.value}")
+        try:
+            return await super().start_nexus_operation(input)
+        finally:
+            self._events.append(f"end {input.arg.value}")
+
+
+class _StartSpanInterceptor(Interceptor):
+    """Records when each start RPC begins and ends."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.events: list[str] = []
+
+    def intercept_client(self, next: OutboundInterceptor) -> OutboundInterceptor:
+        return _StartSpanOutboundInterceptor(next, self.events)
+
+
+async def test_start_operation_nowait_starts_in_call_order(
+    client: Client, env: WorkflowEnvironment
+):
+    """Each no-wait start begins after the previous one finished, and each handle
+    waits for its start.
+    """
+    if env.supports_time_skipping_v1:
+        pytest.skip(
+            "Standalone Nexus Operation tests don't work with time-skipping server"
+        )
+
+    task_queue = str(uuid.uuid4())
+    endpoint_name = make_nexus_endpoint_name(task_queue)
+    interceptor = _StartSpanInterceptor()
+    intercepted_client = Client(
+        service_client=client.service_client,
+        namespace=client.namespace,
+        interceptors=[interceptor],
+    )
+
+    async with Worker(
+        client,
+        task_queue=task_queue,
+        nexus_service_handlers=[StandaloneTestServiceHandler()],
+        workflows=[EchoHandlerWorkflow, BlockingHandlerWorkflow],
+    ):
+        await env.create_nexus_endpoint(endpoint_name, task_queue)
+
+        nexus_client = intercepted_client.create_nexus_client(
+            service=StandaloneTestService, endpoint=endpoint_name
+        )
+        values = ["a", "b", "c"]
+        handles = [
+            nexus_client.start_operation_nowait(
+                StandaloneTestService.echo_sync,
+                EchoInput(value=value),
+                id=str(uuid.uuid4()),
+                schedule_to_close_timeout=timedelta(seconds=30),
+            )
+            for value in values
+        ]
+        # The calls returned without a wait, so no start has begun yet.
+        assert interceptor.events == []
+        assert [handle.run_id for handle in handles] == [None, None, None]
+
+        # A cancelled caller of a handle method doesn't cancel the start.
+        waiter = asyncio.create_task(handles[0].result())
+        await asyncio.sleep(0)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+
+        results = [await handle.result() for handle in reversed(handles)]
+        assert results == [EchoOutput(value=value) for value in reversed(values)]
+        assert interceptor.events == [
+            "start a",
+            "end a",
+            "start b",
+            "end b",
+            "start c",
+            "end c",
+        ]
+        assert all(handle.run_id for handle in handles)
+
+
+async def test_start_operation_nowait_raises_start_error_from_handle(
+    client: Client, env: WorkflowEnvironment
+):
+    """A failed no-wait start raises from its handle, and the next start still runs."""
+    if env.supports_time_skipping_v1:
+        pytest.skip(
+            "Standalone Nexus Operation tests don't work with time-skipping server"
+        )
+
+    task_queue = str(uuid.uuid4())
+    endpoint_name = make_nexus_endpoint_name(task_queue)
+
+    async with Worker(
+        client,
+        task_queue=task_queue,
+        nexus_service_handlers=[StandaloneTestServiceHandler()],
+        workflows=[EchoHandlerWorkflow, BlockingHandlerWorkflow],
+    ):
+        await env.create_nexus_endpoint(endpoint_name, task_queue)
+
+        nexus_client = client.create_nexus_client(
+            service=StandaloneTestService, endpoint=endpoint_name
+        )
+        op_id = str(uuid.uuid4())
+
+        def start_blocking(value: str) -> NexusOperationHandle[EchoOutput]:
+            return nexus_client.start_operation_nowait(
+                StandaloneTestService.blocking_async,
+                EchoInput(value=value),
+                id=op_id,
+                id_conflict_policy=NexusOperationIDConflictPolicy.FAIL,
+                schedule_to_close_timeout=timedelta(seconds=30),
+            )
+
+        blocking = start_blocking(f"nowait-first-{op_id}")
+        duplicate = start_blocking(f"nowait-second-{op_id}")
+        echo = nexus_client.start_operation_nowait(
+            StandaloneTestService.echo_sync,
+            EchoInput(value="after"),
+            id=str(uuid.uuid4()),
+            schedule_to_close_timeout=timedelta(seconds=30),
+        )
+
+        with pytest.raises(NexusOperationAlreadyStartedError):
+            await duplicate.result()
+        assert await echo.result() == EchoOutput(value="after")
+        await blocking.terminate(reason="test cleanup")
+
+
+class _RefusingOutboundInterceptor(OutboundInterceptor):
+    async def start_nexus_operation(
+        self, input: StartNexusOperationInput
+    ) -> NexusOperationHandle[Any]:
+        raise RuntimeError("refused")
+
+
+class _RefusingInterceptor(Interceptor):
+    def intercept_client(self, next: OutboundInterceptor) -> OutboundInterceptor:
+        return _RefusingOutboundInterceptor(next)
+
+
+async def test_start_operation_nowait_drops_failed_starts(client: Client):
+    """A failed start doesn't keep the earlier starts alive."""
+    nexus_client = Client(
+        service_client=client.service_client,
+        namespace=client.namespace,
+        interceptors=[_RefusingInterceptor()],
+    ).create_nexus_client(service=StandaloneTestService, endpoint="unused")
+    handles = [
+        nexus_client.start_operation_nowait(
+            StandaloneTestService.echo_sync,
+            EchoInput(value=str(index)),
+            id=str(uuid.uuid4()),
+        )
+        for index in range(3)
+    ]
+    for handle in handles:
+        with pytest.raises(RuntimeError, match="refused"):
+            await handle.result()
+    first = weakref.ref(handles[0])
+    handles = handles[-1:]
+    # Callbacks of the done futures hold their failures until the loop runs them.
+    await asyncio.sleep(0)
+    gc.collect()
+    assert first() is None
 
 
 async def _assert_workflow_started_with_nexus_operation_link(

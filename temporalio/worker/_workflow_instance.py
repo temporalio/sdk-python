@@ -350,6 +350,9 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._pending_activities: dict[int, _ActivityHandle] = {}
         self._pending_child_workflows: dict[int, _ChildWorkflowHandle] = {}
         self._pending_nexus_operations: dict[int, _NexusOperationHandle] = {}
+        # True while start_operation_nowait runs the outbound chain. The terminal then
+        # returns the handle without waiting for the start.
+        self._nexus_start_nowait = False
         self._pending_external_signals: dict[int, tuple[asyncio.Future, str]] = {}
         self._pending_external_cancels: dict[int, tuple[asyncio.Future, str]] = {}
         # Keyed by type
@@ -1882,6 +1885,50 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             )
         )
 
+    def workflow_start_nexus_operation_nowait(
+        self,
+        endpoint: str,
+        service: str,
+        operation: nexusrpc.Operation[InputT, OutputT] | str | Callable[..., Any],
+        input: Any,
+        output_type: type[OutputT] | None,
+        schedule_to_close_timeout: timedelta | None,
+        schedule_to_start_timeout: timedelta | None,
+        start_to_close_timeout: timedelta | None,
+        cancellation_type: temporalio.workflow.NexusOperationCancellationType,
+        headers: Mapping[str, str] | None,
+        summary: str | None,
+        event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
+    ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
+        # A task would add the command on a later loop turn, after later commands. When
+        # the terminal doesn't wait, one step of the chain adds it at the call.
+        start = self.workflow_start_nexus_operation(
+            endpoint=endpoint,
+            service=service,
+            operation=operation,
+            input=input,
+            output_type=output_type,
+            schedule_to_close_timeout=schedule_to_close_timeout,
+            schedule_to_start_timeout=schedule_to_start_timeout,
+            start_to_close_timeout=start_to_close_timeout,
+            cancellation_type=cancellation_type,
+            headers=headers,
+            summary=summary,
+            event_groups=event_groups,
+        )
+        self._nexus_start_nowait = True
+        try:
+            start.send(None)
+        except StopIteration as done:
+            return done.value
+        finally:
+            self._nexus_start_nowait = False
+        start.close()
+        raise RuntimeError(
+            "A Workflow outbound interceptor waited in start_operation_nowait, "
+            "which can't wait"
+        )
+
     def workflow_time_ns(self) -> int:
         return self._time_ns
 
@@ -2305,9 +2352,13 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         # resolved with an operation token). See comments in tests/worker/test_nexus.py for worked
         # examples of the evolution of the resulting handle state machine in the sync and async
         # Nexus response cases.
+        #
+        # start_operation_nowait gets the handle before the start.
+        nowait, self._nexus_start_nowait = self._nexus_start_nowait, False
         handle: _NexusOperationHandle[OutputT]
 
         async def operation_handle_fn() -> OutputT:
+            handle._started = True
             return cast(
                 OutputT,
                 await self._await_temporal_operation(
@@ -2355,9 +2406,12 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             operation_handle_fn(),
             payload_converter,
             failure_converter,
+            nowait=nowait,
         )
         handle._apply_schedule_command()
         self._pending_nexus_operations[handle._seq] = handle
+        if nowait:
+            return handle
 
         await self._await_temporal_operation(
             handle._start_fut,
@@ -3883,10 +3937,13 @@ class _NexusOperationHandle(temporalio.workflow.NexusOperationHandle[OutputT]):
         fn: Coroutine[Any, Any, OutputT],
         payload_converter: temporalio.converter.PayloadConverter,
         failure_converter: temporalio.converter.FailureConverter,
+        *,
+        nowait: bool = False,
     ):
         self._instance = instance
         self._seq = seq
         self._input = input
+        self._nowait = nowait
         self._task = instance.create_task(
             fn, name=f"nexus: {input.service}/{input.operation_name}"
         )
@@ -3895,6 +3952,7 @@ class _NexusOperationHandle(temporalio.workflow.NexusOperationHandle[OutputT]):
         self._payload_converter = payload_converter
         self._failure_converter = failure_converter
         self._event_group_markers = _capture_event_group_markers(input.event_groups)
+        self._started = False
 
     @property
     def operation_token(self) -> str | None:
@@ -3907,7 +3965,12 @@ class _NexusOperationHandle(temporalio.workflow.NexusOperationHandle[OutputT]):
         return self._task.__await__()
 
     def cancel(self) -> bool:
-        return self._task.cancel()
+        if self._started or self._task.done() or self._instance._deleting:
+            return self._task.cancel()
+        # A task that's cancelled before it runs can't add the cancel command, and a
+        # no-wait handle can be cancelled that early.
+        self._apply_cancel_command(self._instance._add_command())
+        return True
 
     def _resolve_start_success(self, operation_token: str | None) -> None:
         # We intentionally let this error if already done
@@ -3918,7 +3981,9 @@ class _NexusOperationHandle(temporalio.workflow.NexusOperationHandle[OutputT]):
         self._result_fut.set_result(result)
 
     def _resolve_failure(self, err: BaseException) -> None:
-        if self._start_fut.done():
+        # Nothing waits for the start of a no-wait handle, so its task gets a start
+        # failure from the result future.
+        if self._start_fut.done() or self._nowait:
             # We intentionally let this error if already done
             self._result_fut.set_exception(err)
         else:

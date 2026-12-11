@@ -7,7 +7,7 @@ import threading
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import IntEnum
 from typing import Any
 from urllib.request import urlopen
@@ -29,7 +29,7 @@ from nexusrpc.handler._decorators import operation_handler
 import temporalio.api
 import temporalio.api.enums.v1
 import temporalio.nexus._operation_handlers
-from temporalio import nexus, workflow
+from temporalio import activity, nexus, workflow
 from temporalio.client import (
     Client,
     WithStartWorkflowOperation,
@@ -59,6 +59,7 @@ from temporalio.worker import (
     ExecuteNexusOperationStartInput,
     Interceptor,
     NexusOperationInboundInterceptor,
+    Replayer,
     StartNexusOperationInput,
     Worker,
     WorkflowInboundInterceptor,
@@ -2308,3 +2309,258 @@ async def test_request_deadline_is_accessible_in_operation(
             "request_deadline should be set in CancelOperationContext"
         )
         assert deadline.tzinfo is timezone.utc, "request_deadline should be in utc"
+
+
+# -----------------------------------------------------------------------------
+# start_operation_nowait
+#
+
+
+@service_handler
+class NowaitService:
+    @sync_operation
+    async def echo(self, _ctx: StartOperationContext, input: str) -> str:
+        return input
+
+    @sync_operation
+    async def fail(self, _ctx: StartOperationContext, _input: None) -> str:
+        raise nexusrpc.HandlerError(
+            "refused", type=nexusrpc.HandlerErrorType.BAD_REQUEST
+        )
+
+    @sync_operation
+    async def header(self, ctx: StartOperationContext, _input: None) -> str:
+        return ctx.headers.get("x-nowait", "")
+
+
+@activity.defn
+async def nowait_activity() -> str:
+    return "activity"
+
+
+def nowait_client(task_queue: str) -> workflow.NexusClient[NowaitService]:
+    return workflow.create_nexus_client(
+        service=NowaitService, endpoint=make_nexus_endpoint_name(task_queue)
+    )
+
+
+@workflow.defn
+class NowaitOrderWorkflow:
+    @workflow.run
+    async def run(self, task_queue: str) -> list[str]:
+        nexus_client = nowait_client(task_queue)
+        first = nexus_client.start_operation_nowait(NowaitService.echo, "first")
+        activity_handle = workflow.start_activity(
+            nowait_activity, start_to_close_timeout=timedelta(seconds=10)
+        )
+        second = nexus_client.start_operation_nowait(NowaitService.echo, "second")
+        return [await first, await activity_handle, await second]
+
+
+@workflow.defn
+class NowaitErrorWorkflow:
+    @workflow.run
+    async def run(self, task_queue: str, cancel: bool) -> str:
+        nexus_client = nowait_client(task_queue)
+        if cancel:
+            handle = nexus_client.start_operation_nowait(NowaitService.echo, "x")
+            handle.cancel()
+        else:
+            handle = nexus_client.start_operation_nowait(NowaitService.fail, None)
+        try:
+            await handle
+        except NexusOperationError as err:
+            return type(err.cause).__name__
+        return "no error"
+
+
+@workflow.defn
+class NowaitInterceptedWorkflow:
+    @workflow.run
+    async def run(self, task_queue: str) -> str:
+        try:
+            handle = nowait_client(task_queue).start_operation_nowait(
+                NowaitService.header, None
+            )
+        except RuntimeError as err:
+            return str(err)
+        return await handle
+
+
+class _HeaderNowaitOutbound(WorkflowOutboundInterceptor):
+    async def start_nexus_operation(
+        self, input: StartNexusOperationInput
+    ) -> workflow.NexusOperationHandle:
+        input = dataclasses.replace(input, headers={"x-nowait": "intercepted"})
+        return await super().start_nexus_operation(input)
+
+
+class _WaitingNowaitOutbound(WorkflowOutboundInterceptor):
+    async def start_nexus_operation(
+        self, input: StartNexusOperationInput
+    ) -> workflow.NexusOperationHandle:
+        await asyncio.sleep(0)
+        return await super().start_nexus_operation(input)
+
+
+class _NowaitInterceptor(Interceptor):
+    def __init__(self, outbound: type[WorkflowOutboundInterceptor]) -> None:
+        self.outbound = outbound
+
+    def workflow_interceptor_class(
+        self, input: WorkflowInterceptorClassInput
+    ) -> type[WorkflowInboundInterceptor]:
+        outbound_class = self.outbound
+
+        class Inbound(WorkflowInboundInterceptor):
+            def init(self, outbound: WorkflowOutboundInterceptor) -> None:
+                super().init(outbound_class(outbound))
+
+        return Inbound
+
+
+async def test_start_operation_nowait_adds_command_at_call(
+    client: Client, env: WorkflowEnvironment
+):
+    if env.supports_time_skipping_v1:
+        pytest.skip("Nexus tests don't work with time-skipping server")
+
+    task_queue = str(uuid.uuid4())
+    async with Worker(
+        client,
+        nexus_service_handlers=[NowaitService()],
+        workflows=[NowaitOrderWorkflow],
+        activities=[nowait_activity],
+        task_queue=task_queue,
+    ):
+        await env.create_nexus_endpoint(
+            make_nexus_endpoint_name(task_queue), task_queue
+        )
+        handle = await client.start_workflow(
+            NowaitOrderWorkflow.run,
+            task_queue,
+            id=str(uuid.uuid4()),
+            task_queue=task_queue,
+        )
+        assert await handle.result() == ["first", "activity", "second"]
+        history = await handle.fetch_history()
+
+    event_type = temporalio.api.enums.v1.EventType
+    scheduled = [
+        event
+        for event in history.events
+        if event.event_type
+        in (
+            event_type.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED,
+            event_type.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
+        )
+    ]
+    # A command added on a later loop turn would come after the activity's.
+    assert [event.event_type for event in scheduled] == [
+        event_type.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED,
+        event_type.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
+        event_type.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED,
+    ]
+    first, activity_event, second = scheduled
+    assert [
+        PayloadConverter.default.from_payload(
+            event.nexus_operation_scheduled_event_attributes.input, str
+        )
+        for event in (first, second)
+    ] == ["first", "second"]
+    assert (
+        first.nexus_operation_scheduled_event_attributes.workflow_task_completed_event_id
+        == activity_event.activity_task_scheduled_event_attributes.workflow_task_completed_event_id
+        == second.nexus_operation_scheduled_event_attributes.workflow_task_completed_event_id
+    )
+    await Replayer(workflows=[NowaitOrderWorkflow]).replay_workflow(history)
+
+
+@pytest.mark.parametrize(
+    ("cancel", "cause", "scheduled_events"),
+    [(False, "HandlerError", 1), (True, "CancelledError", 0)],
+)
+async def test_start_operation_nowait_handle_raises_start_failure(
+    client: Client,
+    env: WorkflowEnvironment,
+    cancel: bool,
+    cause: str,
+    scheduled_events: int,
+):
+    """A failed start raises from the handle. A cancel before the handle's task runs
+    still cancels the operation.
+    """
+    if env.supports_time_skipping_v1:
+        pytest.skip("Nexus tests don't work with time-skipping server")
+
+    task_queue = str(uuid.uuid4())
+    async with Worker(
+        client,
+        nexus_service_handlers=[NowaitService()],
+        workflows=[NowaitErrorWorkflow],
+        task_queue=task_queue,
+    ):
+        await env.create_nexus_endpoint(
+            make_nexus_endpoint_name(task_queue), task_queue
+        )
+        handle = await client.start_workflow(
+            NowaitErrorWorkflow.run,
+            args=[task_queue, cancel],
+            id=str(uuid.uuid4()),
+            task_queue=task_queue,
+        )
+        assert await handle.result() == cause
+        history = await handle.fetch_history()
+
+    scheduled = [
+        event
+        for event in history.events
+        if event.event_type
+        == temporalio.api.enums.v1.EventType.EVENT_TYPE_NEXUS_OPERATION_SCHEDULED
+    ]
+    # Core removes a schedule command that's cancelled in the same Workflow Task.
+    assert len(scheduled) == scheduled_events
+    await Replayer(workflows=[NowaitErrorWorkflow]).replay_workflow(history)
+
+
+@pytest.mark.parametrize(
+    ("outbound", "result"),
+    [
+        (_HeaderNowaitOutbound, "intercepted"),
+        (
+            _WaitingNowaitOutbound,
+            "A Workflow outbound interceptor waited in start_operation_nowait, "
+            "which can't wait",
+        ),
+    ],
+)
+async def test_start_operation_nowait_runs_outbound_interceptors(
+    client: Client,
+    env: WorkflowEnvironment,
+    outbound: type[WorkflowOutboundInterceptor],
+    result: str,
+):
+    """Outbound interceptors see the call, and one that waits makes it raise."""
+    if env.supports_time_skipping_v1:
+        pytest.skip("Nexus tests don't work with time-skipping server")
+
+    task_queue = str(uuid.uuid4())
+    async with Worker(
+        client,
+        nexus_service_handlers=[NowaitService()],
+        workflows=[NowaitInterceptedWorkflow],
+        task_queue=task_queue,
+        interceptors=[_NowaitInterceptor(outbound)],
+    ):
+        await env.create_nexus_endpoint(
+            make_nexus_endpoint_name(task_queue), task_queue
+        )
+        assert (
+            await client.execute_workflow(
+                NowaitInterceptedWorkflow.run,
+                task_queue,
+                id=str(uuid.uuid4()),
+                task_queue=task_queue,
+            )
+            == result
+        )

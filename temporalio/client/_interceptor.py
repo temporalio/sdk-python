@@ -969,6 +969,9 @@ class OutboundInterceptor(_SystemNexusClientOutboundInterceptorBase):
     ) -> NexusOperationHandle[Any]:
         """Called for every :py:meth:`NexusClient.start_operation` call.
 
+        Also called for every :py:meth:`NexusClient.start_operation_nowait` call,
+        in the task that the call creates.
+
         .. warning::
            This API is experimental and unstable.
         """
