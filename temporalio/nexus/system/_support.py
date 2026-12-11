@@ -323,11 +323,12 @@ def _last_write(
 def _add_write(
     nexus_client: "temporalio.client.NexusClient[typing.Any]",
     write: collections.abc.Coroutine[typing.Any, typing.Any, BaseException | None],
-) -> None:
+) -> "asyncio.Task[BaseException | None]":
     task = asyncio.get_running_loop().create_task(write)
     setattr(nexus_client, _LAST_WRITE, task)
     _pending_writes.add(task)
     task.add_done_callback(_pending_writes.discard)
+    return task
 
 
 async def _append_written(
@@ -359,12 +360,7 @@ async def _flushed(
     """Give a flush the first error of the appends since the last flush, and start the
     next flush with none.
     """
-    try:
-        failure = await _failure_of(previous)
-    except asyncio.CancelledError:
-        # The flush waits for the window, so it must not wait forever.
-        window.cancel()
-        raise
+    failure = await _failure_of(previous)
     if window.cancelled():
         return failure
     window.set_result(failure)
@@ -392,7 +388,14 @@ async def _take_append_failure(
     window: asyncio.Future[BaseException | None] = (
         asyncio.get_running_loop().create_future()
     )
-    _add_write(nexus_client, _flushed(previous, window))
+    link = _add_write(nexus_client, _flushed(previous, window))
+
+    # A cancelled link, also one cancelled before it ran, never resolves the window.
+    def stop_waiting(link: "asyncio.Task[BaseException | None]") -> None:
+        if link.cancelled():
+            window.cancel()
+
+    link.add_done_callback(stop_waiting)
     return await window
 
 

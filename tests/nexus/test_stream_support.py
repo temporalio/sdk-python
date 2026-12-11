@@ -210,7 +210,8 @@ async def test_client_writes_go_on_after_a_cancelled_write() -> None:
     producer = _support.default_producer(nexus_client)
     earlier = set(_support._pending_writes)
     held = _support.append_records(nexus_client, _append_request("a", producer))
-    # A shutdown cancels the write of the held append.
+    await hold.started.wait()
+    # A shutdown cancels the write of the held append while it waits.
     for write in _support._pending_writes - earlier:
         write.cancel()
     refused = _support.append_records(nexus_client, _append_request("b", producer))
@@ -223,6 +224,44 @@ async def test_client_writes_go_on_after_a_cancelled_write() -> None:
     with pytest.raises(temporalio.streams.StreamError) as appended:
         await refused.result()
     assert flushed.value is appended.value
+    assert (await held.result()).last_offset is not None
+
+
+@pytest.mark.parametrize("link_ran", [False, True])
+async def test_client_flush_stops_waiting_when_its_write_is_cancelled(
+    link_ran: bool,
+) -> None:
+    store = FaultStore()
+    await store.memory.create_stream(
+        proto.CreateStreamRequest(stream_id="s"),
+        request_id="setup",
+        context=temporalio.streams.StreamStoreCallContext(),
+    )
+    hold = Hold()
+    store.faults["append_records"].append(hold)
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([store]),
+    )
+    nexus_client = client.create_nexus_client(
+        service=StreamService, endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT
+    )
+    held = _support.append_records(
+        nexus_client,
+        _append_request("a", _support.default_producer(nexus_client)),
+    )
+    await hold.started.wait()
+    earlier = set(_support._pending_writes)
+    flush = asyncio.create_task(_support.flush_stream(nexus_client, FlushRequest("s")))
+    # The flush adds its write in its first step, and that write runs in the next.
+    for _ in range(2 if link_ran else 1):
+        await asyncio.sleep(0)
+    for write in _support._pending_writes - earlier:
+        write.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(flush, timeout=5)
+    hold.release()
     assert (await held.result()).last_offset is not None
 
 
