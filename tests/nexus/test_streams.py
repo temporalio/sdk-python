@@ -246,7 +246,7 @@ async def test_a_client_call_reaches_the_selected_store(
                 id_conflict_policy=temporalio.nexus.system.stream_service.StreamIdConflictPolicy.StreamIdConflictPolicyUseExisting,
             )
         if operation == "append":
-            return await stream.append(3, 5)
+            return await stream.append(3, 5).result()
         if operation == "read":
             return await stream.read_page(
                 max_records=2, max_bytes=4096, wait=timedelta(seconds=5)
@@ -393,10 +393,10 @@ async def test_a_store_gets_the_rpc_metadata_of_each_call() -> None:
     stream = await client.create_stream(
         id="s", body_type=int, rpc_metadata={"call": "create"}
     )
-    await stream.append(1, rpc_metadata={"call": "append"})
+    await stream.append(1, rpc_metadata={"call": "append"}).result()
     await stream.read_page(rpc_metadata={"call": b"read"})
     await stream.describe(rpc_metadata={"call": "describe"})
-    await stream.append(2)
+    await stream.append(2).result()
     assert [context.rpc_metadata for context in store.contexts] == [
         {"call": "create"},
         {"call": "append"},
@@ -574,7 +574,7 @@ async def test_a_created_stream_keeps_its_selected_store() -> None:
     )
     stream = await client.create_stream(id="s", body_type=int)
     selected = b
-    await stream.append(1)
+    await stream.append(1).result()
     await stream.describe()
     assert stream.stream_ref.store == "a"
     assert [type(request) for request in a.requests] == [
@@ -583,6 +583,38 @@ async def test_a_created_stream_keeps_its_selected_store() -> None:
         proto.DescribeStreamRequest,
     ]
     assert not b.calls
+
+
+async def test_a_client_append_returns_before_the_store_gets_it() -> None:
+    async def fails(_call: Callable[[], Awaitable[Any]]) -> Any:
+        raise RuntimeError("the Store is down")
+
+    store = FaultStore()
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([store]),
+    )
+    stream = await client.create_stream(id="s", body_type=int)
+    store.faults["append_records"].append(fails)
+    first, second, third = stream.append(1), stream.append(2), stream.append(3)
+    assert_type(
+        first,
+        temporalio.client.NexusOperationHandle[
+            temporalio.nexus.system.stream_service.AppendRecordsResponse
+        ],
+    )
+    assert store.requests == [proto.CreateStreamRequest(stream_id="s")]
+    # The appends of one Stream reach the Store in call order, and a failed append
+    # fails only its own handle.
+    await third.result()
+    assert [type(request) for request in store.requests] == [
+        proto.CreateStreamRequest
+    ] + [proto.AppendRecordsRequest] * 3
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await first.result()
+    assert raised.value.reason == _UNAVAILABLE
+    await second.result()
+    assert [record.body for record in (await stream.read_page()).records] == [2, 3]
 
 
 async def test_a_client_retry_recovers_a_lost_store_answer() -> None:
@@ -631,8 +663,8 @@ async def test_a_client_retry_recovers_a_lost_store_answer() -> None:
     )
     stream = await client.create_stream(id="s", body_type=int)
     assert stream.created is True
-    await stream.append(1)
-    await stream.append(2)
+    await stream.append(1).result()
+    await stream.append(2).result()
     create, create_retry, append, append_retry, second = (key for _, key in store.calls)
     assert create == create_retry
     assert append == append_retry
@@ -658,7 +690,7 @@ async def test_each_store_failure_becomes_a_stream_error_with_its_reason() -> No
         "append_records": (
             "AppendRecords",
             "AppendRecordsResponse",
-            lambda: stream.append(1),
+            lambda: stream.append(1).result(),
         ),
         "read_records": ("ReadRecords", "ReadRecordsResponse", stream.read_page),
         "describe_stream": (
@@ -781,12 +813,13 @@ async def test_a_bad_client_request_does_not_reach_the_store() -> None:
     )
     ref = temporalio.nexus.system.stream_service.StreamRef[int]
     no_id = client.get_stream(ref(id=""))
+    no_records = client.get_stream(ref(id="s"))
     calls: list[Callable[[], Awaitable[Any]]] = [
         lambda: client.create_stream(id=""),
-        lambda: no_id.append(1),
+        lambda: no_id.append(1).result(),
         no_id.read_page,
         no_id.describe,
-        client.get_stream(ref(id="s")).append,
+        lambda: no_records.append().result(),
     ]
     for call in calls:
         with pytest.raises(temporalio.streams.StreamError) as raised:
@@ -806,7 +839,7 @@ async def test_the_client_codec_gets_each_record_body_alone_before_the_limits() 
         stream_config=temporalio.streams.StreamConfig([store]),
     )
     stream = await client.create_stream(id="s", body_type=int)
-    await stream.append(1, 2)
+    await stream.append(1, 2).result()
     _, append = store.requests
     to_payload = converter.payload_converter.to_payload
     assert [record.body for record in append.records] == [
@@ -830,7 +863,7 @@ async def test_the_client_codec_gets_each_record_body_alone_before_the_limits() 
         ),
     )
     with pytest.raises(temporalio.streams.StreamError) as raised:
-        await tight.get_stream(stream.stream_ref).append(1)
+        await tight.get_stream(stream.stream_ref).append(1).result()
     assert raised.value.message == (
         f"Record 0 of the batch has {encoded} bytes, more than {encoded - 1}"
     )
@@ -1606,7 +1639,7 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
         # A Record that arrives during a wait ends it immediately, and the caller stops.
         async def append_later() -> None:
             await asyncio.sleep(90)
-            await stream.append(1)
+            await stream.append(1).result()
 
         store.reads.clear()
         start = loop.time()
