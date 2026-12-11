@@ -56,6 +56,7 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
         *,
         skip_search_attributes: bool = False,
         skip_headers: bool = False,
+        skip_stream_bodies: bool = False,
         concurrency_limit: int = 1,
     ) -> None:
         """Creates a new command-aware payload visitor.
@@ -63,12 +64,15 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
         Args:
             skip_search_attributes: If True, search attributes are not visited.
             skip_headers: If True, headers are not visited.
+            skip_stream_bodies: If True, the Record bodies of Workflow Stream
+                commands and activation jobs are not visited.
             concurrency_limit: Maximum number of payload visits that may run
                 concurrently during a single call to visit(). Defaults to 1.
         """
         super().__init__(
             skip_search_attributes=skip_search_attributes,
             skip_headers=skip_headers,
+            skip_stream_bodies=skip_stream_bodies,
             concurrency_limit=concurrency_limit,
         )
 
