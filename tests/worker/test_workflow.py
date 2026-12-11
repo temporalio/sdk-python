@@ -9196,46 +9196,49 @@ async def test_workflow_deadlock_interruptible(client: Client):
 
 
 deadlock_uninterruptible_event = threading.Event()
-deadlock_uninterruptible_completed = 0
+deadlock_uninterruptible_resumed: list[bool] = []
 
 
 @workflow.defn(sandboxed=False)
 class DeadlockUninterruptibleWorkflow:
     @workflow.run
     async def run(self) -> None:
-        # Wait on event, which is not interruptible via PyThreadState_SetAsyncExc
+        # A pending thread interrupt can only be delivered once the wait returns.
+        resumed = False
         try:
-            deadlock_uninterruptible_event.wait()
+            resumed = deadlock_uninterruptible_event.wait(30)
         finally:
-            global deadlock_uninterruptible_completed
-            deadlock_uninterruptible_completed += 1
+            deadlock_uninterruptible_resumed.append(resumed)
 
 
-async def test_workflow_deadlock_uninterruptible(client: Client):
-    # This worker used to not be able to shutdown because we hung evictions on
-    # deadlock
-    async with new_worker(client, DeadlockUninterruptibleWorkflow) as worker:
-        # Start the workflow
-        assert deadlock_uninterruptible_completed == 0
+@pytest.mark.parametrize("disable_interruption", [False, True])
+async def test_workflow_deadlock_uninterruptible(
+    client: Client, disable_interruption: bool
+):
+    deadlock_uninterruptible_event.clear()
+    deadlock_uninterruptible_resumed.clear()
+    async with new_worker(
+        client,
+        DeadlockUninterruptibleWorkflow,
+        disable_workflow_deadlock_interruption=disable_interruption,
+    ) as worker:
         handle = await client.start_workflow(
             DeadlockUninterruptibleWorkflow.run,
             id=f"workflow-{uuid.uuid4()}",
             task_queue=worker.task_queue,
         )
-        # Wait for task fail
-        await assert_task_fail_eventually(handle, message_contains="deadlock")
-        # Confirm could not be interrupted
-        assert deadlock_uninterruptible_completed == 0
-
-        # Now complete the event and confirm the workflow does complete
-        deadlock_uninterruptible_event.set()
+        try:
+            await assert_task_fail_eventually(handle, message_contains="TMPRL1101")
+            assert not deadlock_uninterruptible_resumed
+        finally:
+            deadlock_uninterruptible_event.set()
 
         async def check_completed():
-            assert deadlock_uninterruptible_completed >= 1
+            assert deadlock_uninterruptible_resumed
 
         await assert_eventually(check_completed)
+        assert deadlock_uninterruptible_resumed[0] is disable_interruption
         completed_sec = time.monotonic()
-    # Confirm worker shutdown didn't hang
     assert time.monotonic() - completed_sec < 20
 
 
