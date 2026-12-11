@@ -179,6 +179,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
 
         self._unsandboxed_workflow_runner = unsandboxed_workflow_runner
         self._data_converter = data_converter
+        self._shared_payload_converter_caches: dict[object, object] = {}
         # Build the interceptor classes and collect extern functions
         self._extern_functions: MutableMapping[str, Callable] = {}
         self._interceptor_classes: list[type[WorkflowInboundInterceptor]] = []
@@ -812,7 +813,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
 
         # Create instance from details
         det = WorkflowInstanceDetails(
-            payload_converter_factory=self._data_converter._new_payload_converter,
+            payload_converter_factory=self._new_workflow_payload_converter,
             failure_converter_class=self._data_converter.failure_converter_class,
             interceptor_classes=self._interceptor_classes,
             defn=defn,
@@ -833,6 +834,15 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             return self._workflow_runner.create_instance(det)
         else:
             return self._unsandboxed_workflow_runner.create_instance(det)
+
+    def _new_workflow_payload_converter(
+        self,
+    ) -> temporalio.converter.PayloadConverter:
+        converter = self._data_converter._new_payload_converter()
+        _attach_shared_payload_converter_caches(
+            converter, self._shared_payload_converter_caches
+        )
+        return converter
 
     def nondeterminism_as_workflow_fail(self) -> bool:
         return any(
@@ -1070,3 +1080,23 @@ class _CommandAwareDataConverter(temporalio.converter.DataConverter):
 
 class _InterruptDeadlockError(BaseException):
     pass
+
+
+def _attach_shared_payload_converter_caches(
+    converter: temporalio.converter.PayloadConverter,
+    worker_caches: dict[object, object],
+) -> None:
+    inner = getattr(converter, "_inner_payload_converter", None)
+    target = (
+        inner if isinstance(inner, temporalio.converter.PayloadConverter) else converter
+    )
+    attach = getattr(target, "_attach_shared_type_adapter_cache", None)
+    if callable(attach):
+        attach(worker_caches)
+    if isinstance(target, temporalio.converter.CompositePayloadConverter):
+        for sub_converter in target.converters.values():
+            sub_attach = getattr(
+                sub_converter, "_attach_shared_type_adapter_cache", None
+            )
+            if callable(sub_attach):
+                sub_attach(worker_caches)

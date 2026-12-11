@@ -1,0 +1,1 @@
+Share a worker-scoped Pydantic `TypeAdapter` cache for host/passthrough type hints across cached workflow instances, while keeping sandbox-local and dynamic type hints confined to each workflow's converter cache.
