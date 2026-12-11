@@ -851,6 +851,14 @@ def test_schedule_policy_proto() -> None:
     assert zero_policy._to_proto().catchup_window.ToTimedelta() == timedelta()
 
 
+def test_schedule_policy_keep_original_workflow_id_proto() -> None:
+    assert not SchedulePolicy().keep_original_workflow_id
+    assert not SchedulePolicy()._to_proto().keep_original_workflow_id
+    policy = SchedulePolicy(keep_original_workflow_id=True)
+    assert policy._to_proto().keep_original_workflow_id
+    assert SchedulePolicy._from_proto(policy._to_proto()) == policy
+
+
 @pytest.mark.requires_local_server
 async def test_schedule_basics(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
