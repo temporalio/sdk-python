@@ -1,0 +1,1 @@
+Workers now evict cached workflow runs at shutdown. Before, the garbage collector could close these runs later on any thread, and their `finally` blocks could then add commands to a different workflow ([#2217](https://github.com/temporalio/sdk-python/issues/2217)).

@@ -108,6 +108,9 @@ async def _wait_until_done(future: asyncio.Future, timeout: float | None) -> boo
     return bool(done)
 
 
+_SHUTDOWN_EVICTION_MAX_ATTEMPTS = 3
+
+
 class _WorkflowWorker:  # type:ignore[reportUnusedClass]
     def __init__(
         self,
@@ -214,6 +217,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
 
         # Keep track of workflows that could not be evicted
         self._could_not_evict_count = 0
+        self._abandoned_shutdown_eviction = False
 
         # Set the worker-level failure exception types into the runner
         workflow_runner.set_worker_level_failure_exception_types(
@@ -284,9 +288,13 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             ]
             if our_tasks:
                 await asyncio.wait(our_tasks)
-            # Shutdown the thread pool executor if we created it
+            # Shutdown the thread pool executor if we created it. If a shutdown
+            # eviction was abandoned, workflow code may still hold a thread, so
+            # do not wait for it.
             if not self._workflow_task_executor_user_provided:
-                self._workflow_task_executor.shutdown()
+                self._workflow_task_executor.shutdown(
+                    wait=not self._abandoned_shutdown_eviction
+                )
 
         if self._throw_after_activation:
             raise self._throw_after_activation
@@ -598,88 +606,19 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
 
         # Safe eviction...
         if workflow:
-            # We have to wait on the deadlocked task if it is set. This is
-            # because eviction may be the result of a deadlocked workflow but
-            # we cannot safely evict until that task is done with its thread. We
-            # don't care what errors may have occurred. We intentionally wait
-            # forever which means a deadlocked task cannot be evicted and give
-            # its slot back.
-            if workflow.deadlocked_activation_task:
-                logger.debug(
-                    "Waiting for deadlocked task to complete on run %s", act.run_id
-                )
-                try:
-                    await workflow.deadlocked_activation_task
-                except:
-                    pass
-
-            # Process the activation to evict. It is very important that
-            # eviction complete successfully because this is the only way we can
-            # confirm the event loop was torn down gracefully and therefore no
-            # GC'ing of the tasks occurs (which can cause them to wake up in
-            # different threads). Log if teardown times out, but keep waiting
-            # for the same call. Retry only if the call fails.
-            seen_fail = False
-            eviction_future: asyncio.Future | None = None
-            while True:
-                try:
-                    if self._debug_mode:
-                        await self._activate_inline_for_debug(
-                            asyncio.get_running_loop(), workflow, act
-                        )
-                    else:
-                        if eviction_future is None:
-                            eviction_future = (
-                                asyncio.get_running_loop().run_in_executor(
-                                    self._workflow_task_executor,
-                                    workflow.activate,
-                                    act,
-                                )
-                            )
-                        # Keep the call on timeout: it may still be running, or
-                        # it may finish while we sleep before checking again.
-                        if not await _wait_until_done(
-                            eviction_future, self._deadlock_timeout_seconds
-                        ):
-                            raise asyncio.TimeoutError
-                        try:
-                            eviction_future.result()
-                        finally:
-                            eviction_future = None
-                    # Break if it succeeds
-                    break
-                except BaseException as err:
-                    # Only want to log and mark as could not evict once
-                    if not seen_fail:
-                        seen_fail = True
-                        self._could_not_evict_count += 1
-                        # We give a different message for timeout vs other
-                        # exception
-                        if isinstance(err, asyncio.TimeoutError):
-                            logger.error(
-                                "Timed out running eviction job for run ID %s. "
-                                + "Waiting for the eviction call to finish before retrying. "
-                                + "This is usually caused by inadvertently "
-                                + "catching 'BaseException's like asyncio.CancelledError or "
-                                + "_WorkflowBeingEvictedError and still continuing work. "
-                                + "Since eviction could not be processed, this worker "
-                                + "may not complete and the slot may remain forever used "
-                                + "unless it eventually completes.",
-                                act.run_id,
-                            )
-                        else:
-                            logger.exception(
-                                "Failed running eviction job for run ID %s, continually retrying "
-                                + "eviction. Since eviction could not be processed, this worker "
-                                + "may not complete and the slot may remain forever used "
-                                + "unless it eventually completes.",
-                                act.run_id,
-                            )
-                    # We want to wait a couple of seconds before trying to evict again
-                    await asyncio.sleep(2)
-            # Decrement the could-not-evict-count if it finally succeeded
-            if seen_fail:
-                self._could_not_evict_count -= 1
+            # Shutdown waits for each WORKER_SHUTDOWN eviction. The attempts are
+            # limited so that workflow code that ignores eviction cannot stop
+            # the shutdown.
+            shutting_down = (
+                job.reason
+                == temporalio.bridge.proto.workflow_activation.RemoveFromCache.EvictionReason.WORKER_SHUTDOWN
+            )
+            if not await self._tear_down_workflow(
+                workflow,
+                act,
+                max_attempts=_SHUTDOWN_EVICTION_MAX_ATTEMPTS if shutting_down else None,
+            ):
+                self._abandoned_shutdown_eviction = True
 
         # Remove from map and send completion
         if act.run_id in self._running_workflows:
@@ -705,6 +644,124 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 self._throw_after_activation = e
                 logger.debug("Shutting down worker on eviction hook exception")
                 self._bridge_worker().initiate_shutdown()
+
+    async def _tear_down_workflow(
+        self,
+        workflow: _RunningWorkflow,
+        act: temporalio.bridge.proto.workflow_activation.WorkflowActivation,
+        *,
+        max_attempts: int | None = None,
+    ) -> bool:
+        """Run the eviction activation and return whether it succeeded.
+
+        Without ``max_attempts``, retry until the eviction succeeds.
+        """
+        # We have to wait on the deadlocked task if it is set. This is
+        # because eviction may be the result of a deadlocked workflow but
+        # we cannot safely evict until that task is done with its thread. We
+        # don't care what errors may have occurred. We intentionally wait
+        # forever which means a deadlocked task cannot be evicted and give
+        # its slot back.
+        if workflow.deadlocked_activation_task:
+            if (
+                max_attempts is not None
+                and asyncio.isfuture(workflow.deadlocked_activation_task)
+                and not workflow.deadlocked_activation_task.done()
+            ):
+                logger.error(
+                    "Cannot evict workflow with run ID %s because its deadlocked "
+                    "activation is still running",
+                    act.run_id,
+                )
+                return False
+            logger.debug(
+                "Waiting for deadlocked task to complete on run %s", act.run_id
+            )
+            try:
+                await workflow.deadlocked_activation_task
+            except:
+                pass
+
+        # Process the activation to evict. It is very important that
+        # eviction complete successfully because this is the only way we can
+        # confirm the event loop was torn down gracefully and therefore no
+        # GC'ing of the tasks occurs (which can cause them to wake up in
+        # different threads). Log if teardown times out, but keep waiting
+        # for the same call. Retry only if the call fails.
+        seen_fail = False
+        attempts = 0
+        eviction_future: asyncio.Future | None = None
+        while True:
+            try:
+                if self._debug_mode:
+                    await self._activate_inline_for_debug(
+                        asyncio.get_running_loop(), workflow, act
+                    )
+                else:
+                    if eviction_future is None:
+                        eviction_future = asyncio.get_running_loop().run_in_executor(
+                            self._workflow_task_executor,
+                            workflow.activate,
+                            act,
+                        )
+                    # Keep the call on timeout: it may still be running, or
+                    # it may finish while we sleep before checking again.
+                    if not await _wait_until_done(
+                        eviction_future, self._deadlock_timeout_seconds
+                    ):
+                        raise asyncio.TimeoutError
+                    try:
+                        eviction_future.result()
+                    finally:
+                        eviction_future = None
+                # Break if it succeeds
+                break
+            except BaseException as err:
+                attempts += 1
+                if max_attempts is not None and attempts >= max_attempts:
+                    if seen_fail:
+                        self._could_not_evict_count -= 1
+                    logger.error(
+                        "Stopped evicting workflow with run ID %s after %s "
+                        "attempts. Its tasks remain and the garbage collector "
+                        "may close them later on any thread.",
+                        act.run_id,
+                        attempts,
+                        exc_info=err,
+                    )
+                    return False
+                # Only want to log and mark as could not evict once
+                if not seen_fail:
+                    seen_fail = True
+                    self._could_not_evict_count += 1
+                    # We give a different message for timeout vs other
+                    # exception
+                    if isinstance(err, asyncio.TimeoutError):
+                        logger.error(
+                            "Timed out running eviction job for run ID %s. "
+                            + "Waiting for the eviction call to finish before retrying. "
+                            + "This is usually caused by inadvertently "
+                            + "catching 'BaseException's like asyncio.CancelledError or "
+                            + "_WorkflowBeingEvictedError and still continuing work. "
+                            + "Since eviction could not be processed, this worker "
+                            + "may not complete and the slot may remain forever used "
+                            + "unless it eventually completes.",
+                            act.run_id,
+                        )
+                    else:
+                        logger.exception(
+                            "Failed running eviction job for run ID %s, continually retrying "
+                            + "eviction. Since eviction could not be processed, this worker "
+                            + "may not complete and the slot may remain forever used "
+                            + "unless it eventually completes.",
+                            act.run_id,
+                        )
+                # We want to wait a couple of seconds before trying to evict again
+                await asyncio.sleep(2)
+        # Decrement the could-not-evict-count if it finally succeeded
+        if seen_fail:
+            self._could_not_evict_count -= 1
+        return True
 
     async def _decode_nexus_previous_run_outcome(
         self,
