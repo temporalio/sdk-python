@@ -399,8 +399,8 @@ async def test_activity_cancel_catch(
         wait_cancel,
         cancel_after_ms=100,
         wait_for_cancellation=True,
-        heartbeat_timeout_ms=2000,
         shared_state_manager=shared_state_manager,
+        worker_config={"max_heartbeat_throttle_interval": timedelta(milliseconds=300)},
     )
     assert (
         result.result
