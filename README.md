@@ -2056,6 +2056,12 @@ users are encouraged to not use gevent in asyncio applications (including Tempor
 The Python SDK supports Python 3.11 through 3.15. It is built using
 [SDK Core](https://github.com/temporalio/sdk-rust/) which is written in Rust.
 
+The SDK provides experimental wheels for free-threaded CPython 3.14 and 3.15.
+The client and worker do not import `grpcio`, even if it is installed. Importing a
+generated gRPC stub such as `WorkflowServiceStub` loads `grpcio`, which can enable
+the GIL. Check `sys._is_gil_enabled()` after importing your application. On these
+builds, protobuf uses its slower Python implementation.
+
 ### Building
 
 #### Prepare

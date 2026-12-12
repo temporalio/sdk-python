@@ -503,11 +503,11 @@ class UnsupportedTaskGroupWorkflow:
 
 
 async def test_workflow_sandbox_task_group_warning(client: Client):
-    async with new_worker(client, UnsupportedTaskGroupWorkflow) as worker:
-        with pytest.warns(
-            UserWarning,
-            match=r"asyncio\.TaskGroup\(\) has non-deterministic task cancellation order",
-        ) as warnings:
+    with pytest.warns(
+        UserWarning,
+        match=r"asyncio\.TaskGroup\(\) has non-deterministic task cancellation order",
+    ) as warnings:
+        async with new_worker(client, UnsupportedTaskGroupWorkflow) as worker:
             result = await client.execute_workflow(
                 UnsupportedTaskGroupWorkflow.run,
                 id=f"workflow-{uuid.uuid4()}",
@@ -582,13 +582,13 @@ async def test_workflow_sandbox_import_default_warnings(client: Client):
         | {"tests.worker.workflow_sandbox.test_runner"},
     )
 
-    async with Worker(
-        client,
-        task_queue=str(uuid.uuid4()),
-        workflows=[LazyImportWorkflow],
-        workflow_runner=SandboxedWorkflowRunner(restrictions),
-    ) as worker:
-        with pytest.warns() as recorder:
+    with pytest.warns() as recorder:
+        async with Worker(
+            client,
+            task_queue=str(uuid.uuid4()),
+            workflows=[LazyImportWorkflow],
+            workflow_runner=SandboxedWorkflowRunner(restrictions),
+        ) as worker:
             await client.execute_workflow(
                 LazyImportWorkflow.run,
                 id=f"workflow-{uuid.uuid4()}",
@@ -660,14 +660,14 @@ async def test_workflow_sandbox_import_all_warnings(client: Client):
         | {"tests.worker.workflow_sandbox.test_runner"},
     )
 
-    async with Worker(
-        client,
-        task_queue=str(uuid.uuid4()),
-        workflows=[LazyImportWorkflow],
-        interceptors=[_TestInterceptor()],
-        workflow_runner=SandboxedWorkflowRunner(restrictions),
-    ) as worker:
-        with pytest.warns() as recorder:
+    with pytest.warns() as recorder:
+        async with Worker(
+            client,
+            task_queue=str(uuid.uuid4()),
+            workflows=[LazyImportWorkflow],
+            interceptors=[_TestInterceptor()],
+            workflow_runner=SandboxedWorkflowRunner(restrictions),
+        ) as worker:
             await client.execute_workflow(
                 LazyImportWorkflow.run,
                 id=f"workflow-{uuid.uuid4()}",
@@ -736,14 +736,14 @@ async def test_workflow_sandbox_import_suppress_warnings(client: Client):
         | {"tests.worker.workflow_sandbox.test_runner"},
     )
 
-    async with Worker(
-        client,
-        task_queue=str(uuid.uuid4()),
-        workflows=[SupressWarningsLazyImportWorkflow],
-        workflow_runner=SandboxedWorkflowRunner(restrictions),
-    ) as worker:
-        with warnings.catch_warnings(record=True) as recorder:
-            warnings.simplefilter("always")
+    with warnings.catch_warnings(record=True) as recorder:
+        warnings.simplefilter("always")
+        async with Worker(
+            client,
+            task_queue=str(uuid.uuid4()),
+            workflows=[SupressWarningsLazyImportWorkflow],
+            workflow_runner=SandboxedWorkflowRunner(restrictions),
+        ) as worker:
             await client.execute_workflow(
                 SupressWarningsLazyImportWorkflow.run,
                 id=f"workflow-{uuid.uuid4()}",
