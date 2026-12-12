@@ -686,7 +686,8 @@ class ScheduleActionStartWorkflow(ScheduleAction):
             self._from_raw = True
             # Ignore other fields
             self.workflow = raw_info.workflow_type.name
-            self.args = raw_info.input.payloads if raw_info.input else []
+            # Pure Python protobuf cannot compare a repeated message field to a list.
+            self.args = list(raw_info.input.payloads)
             self.id = raw_info.workflow_id
             self.task_queue = raw_info.task_queue.name
             self.execution_timeout = (

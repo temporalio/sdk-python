@@ -7303,23 +7303,20 @@ class UnfinishedHandlersWarningsWorkflow:
 
 
 async def test_unfinished_update_handler(client: Client):
-    async with new_worker(client, UnfinishedHandlersWarningsWorkflow) as worker:
-        test = _UnfinishedHandlersWarningsTest(client, worker, "update")
-        await test.test_wait_all_handlers_finished_and_unfinished_handlers_warning()
-        await test.test_unfinished_handlers_cause_exceptions_in_test_suite()
+    test = _UnfinishedHandlersWarningsTest(client, "update")
+    await test.test_wait_all_handlers_finished_and_unfinished_handlers_warning()
+    await test.test_unfinished_handlers_cause_exceptions_in_test_suite()
 
 
 async def test_unfinished_signal_handler(client: Client):
-    async with new_worker(client, UnfinishedHandlersWarningsWorkflow) as worker:
-        test = _UnfinishedHandlersWarningsTest(client, worker, "signal")
-        await test.test_wait_all_handlers_finished_and_unfinished_handlers_warning()
-        await test.test_unfinished_handlers_cause_exceptions_in_test_suite()
+    test = _UnfinishedHandlersWarningsTest(client, "signal")
+    await test.test_wait_all_handlers_finished_and_unfinished_handlers_warning()
+    await test.test_unfinished_handlers_cause_exceptions_in_test_suite()
 
 
 @dataclass
 class _UnfinishedHandlersWarningsTest:
     client: Client
-    worker: Worker
     handler_type: Literal["update", "signal"]
 
     async def test_wait_all_handlers_finished_and_unfinished_handlers_warning(self):
@@ -7350,16 +7347,23 @@ class _UnfinishedHandlersWarningsTest:
         # If we don't capture warnings then -- since the unfinished handler warning is converted to
         # an exception in the test suite -- we see WFT failures when we don't wait for handlers.
         handle: asyncio.Future[WorkflowHandle] = asyncio.Future()
-        asyncio.create_task(
-            self._get_workflow_result(
-                wait_all_handlers_finished=False, handle_future=handle
+        async with new_worker(
+            self.client, UnfinishedHandlersWarningsWorkflow
+        ) as worker:
+            task = asyncio.create_task(
+                self._get_workflow_result(
+                    worker, wait_all_handlers_finished=False, handle_future=handle
+                )
             )
-        )
-        await assert_eq_eventually(
-            True,
-            partial(self._workflow_task_failed, workflow_id=(await handle).id),
-            timeout=timedelta(seconds=20),
-        )
+            try:
+                await assert_eq_eventually(
+                    True,
+                    partial(self._workflow_task_failed, workflow_id=(await handle).id),
+                    timeout=timedelta(seconds=20),
+                )
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
     async def _workflow_task_failed(self, workflow_id: str) -> bool:
         resp = await self.client.workflow_service.get_workflow_execution_history(
@@ -7381,10 +7385,15 @@ class _UnfinishedHandlersWarningsTest:
         wait_all_handlers_finished: bool,
         unfinished_policy: workflow.HandlerUnfinishedPolicy | None = None,
     ) -> tuple[bool, bool]:
+        # Free-threaded builds scope warning filters to a context, so start the
+        # worker inside the recorder.
         with pytest.WarningsRecorder() as warnings:
-            wf_result = await self._get_workflow_result(
-                wait_all_handlers_finished, unfinished_policy
-            )
+            async with new_worker(
+                self.client, UnfinishedHandlersWarningsWorkflow
+            ) as worker:
+                wf_result = await self._get_workflow_result(
+                    worker, wait_all_handlers_finished, unfinished_policy
+                )
             unfinished_handler_warning_emitted = any(
                 issubclass(w.category, self._unfinished_handler_warning_cls)
                 for w in warnings
@@ -7393,6 +7402,7 @@ class _UnfinishedHandlersWarningsTest:
 
     async def _get_workflow_result(
         self,
+        worker: Worker,
         wait_all_handlers_finished: bool,
         unfinished_policy: workflow.HandlerUnfinishedPolicy | None = None,
         handle_future: asyncio.Future[WorkflowHandle] | None = None,
@@ -7401,7 +7411,7 @@ class _UnfinishedHandlersWarningsTest:
             UnfinishedHandlersWarningsWorkflow.run,
             arg=wait_all_handlers_finished,
             id=f"wf-{uuid.uuid4()}",
-            task_queue=self.worker.task_queue,
+            task_queue=worker.task_queue,
         )
         if handle_future:
             handle_future.set_result(handle)
@@ -7631,12 +7641,12 @@ class _UnfinishedHandlersOnWorkflowTerminationTest:
         if self.workflow_termination_type == "-cancellation-":
             await handle.cancel()
 
-        async with new_worker(
-            self.client,
-            UnfinishedHandlersOnWorkflowTerminationWorkflow,
-            task_queue=task_queue,
-        ):
-            with pytest.WarningsRecorder() as warnings:
+        with pytest.WarningsRecorder() as warnings:
+            async with new_worker(
+                self.client,
+                UnfinishedHandlersOnWorkflowTerminationWorkflow,
+                task_queue=task_queue,
+            ):
                 if self.handler_type == "-update-":
                     assert update_task  # type: ignore[reportUnboundVariable]
                     if self.handler_waiting == "-wait-all-handlers-finish-":
