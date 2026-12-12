@@ -1075,7 +1075,11 @@ def value_to_type(
 
     # Iterable. We intentionally put this last as it catches several others.
     if inspect.isclass(origin) and issubclass(origin, collections.abc.Iterable):
-        if not isinstance(value, collections.abc.Iterable):
+        # str and dict are iterable, but silently splitting a string into
+        # characters or a dict into its keys is never what the hint means
+        if not isinstance(value, collections.abc.Iterable) or isinstance(
+            value, (str, collections.abc.Mapping)
+        ):
             raise TypeError(f"Expected {hint}, value was {type(value)}")
         ret_list = []
         # If there is no type arg, just return value as is
