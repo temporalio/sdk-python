@@ -217,10 +217,11 @@ _WRITES = "_temporal_stream_writes"
 class _Writes:
     """The appends of one Nexus client of client code."""
 
-    count: int = 0
+    flushes: int = 0
     pending: "set[asyncio.Task[None]]" = dataclasses.field(default_factory=set)
     errors: dict[int, BaseException] = dataclasses.field(default_factory=dict)
-    """The errors that no flush raised, by append number."""
+    """The first error after each flush call, by flush count. A flush can't raise the
+    later ones."""
 
 
 @typing.overload
@@ -268,9 +269,8 @@ def append_records(
         rpc_timeout=rpc_timeout,
     )
     writes = _writes(nexus_client)
-    writes.count += 1
     task = asyncio.get_running_loop().create_task(
-        _append_written(writes, writes.count, handle)
+        _append_written(writes, writes.flushes, handle)
     )
     writes.pending.add(task)
     task.add_done_callback(writes.pending.discard)
@@ -304,12 +304,12 @@ def flush_stream(
 ) -> collections.abc.Coroutine[typing.Any, typing.Any, typing.Any]:
     """Return a flush that runs after the earlier appends of a Nexus client.
 
-    In Workflow code, command order puts the flush after the earlier appends. In client
-    code, the flush waits until each :py:func:`append_records` with the same Nexus client
-    object before this call has finished its start. If any of them failed and no flush
-    raised it, the flush raises the first such error, drops the others and doesn't call
-    the operation. A flush that's cancelled or never awaited leaves the errors to the
-    next flush.
+    In Workflow code, the command is added at the first await, and command order puts the
+    flush after the appends before it. In client code, the flush waits until each
+    :py:func:`append_records` with the same Nexus client object before this call has
+    finished its start. If any of them failed and no flush raised it, the flush raises
+    the first such error, drops the others and doesn't call the operation. A flush that's
+    cancelled or never awaited leaves the error to the first later flush that runs.
 
     asyncio doesn't log an append error that no flush raises. Only the append's handle
     raises it.
@@ -319,10 +319,11 @@ def flush_stream(
     if isinstance(nexus_client, temporalio.workflow.NexusClient):
         return nexus_client.execute_operation(_FLUSH_STREAM, request)
     writes = _writes(nexus_client)
+    writes.flushes += 1
     return _flush(
         writes,
         list(writes.pending),
-        writes.count,
+        writes.flushes,
         lambda: nexus_client.execute_operation(
             _FLUSH_STREAM,
             request,
@@ -343,30 +344,31 @@ def _writes(nexus_client: "temporalio.client.NexusClient[typing.Any]") -> _Write
 
 async def _append_written(
     writes: _Writes,
-    number: int,
+    flushes: int,
     handle: "temporalio.client.NexusOperationHandle[typing.Any]",
 ) -> None:
     try:
         # A Stream append writes during its start, so `result()` doesn't wait longer.
         await handle.result()
     except Exception as err:
-        writes.errors[number] = err
+        # Starts finish in call order, so the first error after a flush call comes first.
+        writes.errors.setdefault(flushes, err)
 
 
 async def _flush(
     writes: _Writes,
     pending: "list[asyncio.Task[None]]",
-    count: int,
+    flushes: int,
     operation: collections.abc.Callable[[], collections.abc.Awaitable[typing.Any]],
 ) -> typing.Any:
     if pending:
         # Unlike `await`, `asyncio.wait` doesn't cancel the appends if this flush is cancelled.
         await asyncio.wait(pending)
-    earlier = sorted(number for number in writes.errors if number <= count)
+    earlier = sorted(key for key in writes.errors if key < flushes)
     if earlier:
         error = writes.errors[earlier[0]]
-        for number in earlier:
-            del writes.errors[number]
+        for key in earlier:
+            del writes.errors[key]
         raise error
     return await operation()
 
