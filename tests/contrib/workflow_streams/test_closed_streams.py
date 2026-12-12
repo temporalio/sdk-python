@@ -12,8 +12,11 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.protobuf.any_pb2 import Any as ProtoAny
 
 from temporalio import workflow
+from temporalio.api.common.v1 import GrpcStatus
+from temporalio.api.errordetails.v1 import WorkflowNotReadyFailure
 from temporalio.client import (
     Client,
     WorkflowExecutionStatus,
@@ -69,6 +72,18 @@ def mock_stream(
     read.query = AsyncMock(return_value=PollResult())
     client.get_workflow_handle.return_value = read
     return WorkflowStreamClient(poll, client=client), client, poll, read
+
+
+def workflow_not_ready_error() -> RPCError:
+    error = RPCError(
+        "Unable to perform workflow execution update due to unexpected workflow task failure.",
+        RPCStatusCode.FAILED_PRECONDITION,
+        b"",
+    )
+    detail = ProtoAny()
+    detail.Pack(WorkflowNotReadyFailure())
+    error._grpc_status = GrpcStatus(details=[detail])
+    return error
 
 
 @pytest.mark.parametrize("status", TERMINAL_STATUSES)
@@ -180,6 +195,65 @@ async def test_workflow_streams_unconfirmed_closure_and_query_errors(
     with pytest.raises(type(expected)) as err:
         _ = [item async for item in stream.subscribe()]
     assert err.value is expected
+
+
+async def test_workflow_streams_retries_unaccepted_workflow_not_ready_poll() -> None:
+    stream, _, poll, read = mock_stream(WorkflowExecutionStatus.RUNNING)
+    poll.start_update.side_effect = [
+        workflow_not_ready_error(),
+        SimpleNamespace(
+            workflow_run_id="running-run",
+            result=AsyncMock(
+                return_value=PollResult(
+                    [_WorkflowStreamWireItem("events", WIRE_ABC, 0)], 1
+                )
+            ),
+        ),
+        RPCError("closed", RPCStatusCode.NOT_FOUND, b""),
+    ]
+
+    async def describe() -> SimpleNamespace:
+        if poll.start_update.await_count == 1:
+            return SimpleNamespace(
+                status=WorkflowExecutionStatus.RUNNING, run_id="running-run"
+            )
+        return SimpleNamespace(
+            status=WorkflowExecutionStatus.COMPLETED, run_id="closed-run"
+        )
+
+    poll.describe.side_effect = describe
+    items = [
+        item
+        async for item in stream.subscribe(
+            "events", result_type=bytes, poll_cooldown=timedelta(0)
+        )
+    ]
+    assert [(item.offset, item.data) for item in items] == [(0, b"abc")]
+    assert [call.args for call in poll.start_update.await_args_list] == [
+        (POLL, PollInput(["events"], 0)),
+        (POLL, PollInput(["events"], 0)),
+        (POLL, PollInput(["events"], 1)),
+    ]
+    poll.describe.assert_awaited_once()
+    read.query.assert_awaited_once_with(
+        POLL, PollInput(["events"], 1), result_type=PollResult
+    )
+
+
+async def test_workflow_streams_does_not_retry_accepted_workflow_not_ready_poll() -> (
+    None
+):
+    stream, _, poll, read = mock_stream(WorkflowExecutionStatus.RUNNING)
+    expected = workflow_not_ready_error()
+    poll.start_update.side_effect = None
+    poll.start_update.return_value = SimpleNamespace(
+        workflow_run_id="accepted-run", result=AsyncMock(side_effect=expected)
+    )
+    with pytest.raises(RPCError) as err:
+        _ = [item async for item in stream.subscribe()]
+    assert err.value is expected
+    assert poll.start_update.await_count == 1
+    read.query.assert_not_awaited()
 
 
 @pytest.mark.parametrize("accepted", [False, True])

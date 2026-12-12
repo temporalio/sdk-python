@@ -29,6 +29,7 @@ from typing_extensions import Self
 
 from temporalio import activity
 from temporalio.api.common.v1 import Payload
+from temporalio.api.errordetails.v1 import WorkflowNotReadyFailure
 from temporalio.client import (
     Client,
     WorkflowExecutionDescription,
@@ -85,6 +86,13 @@ def _is_retryable_rpc_error(error: RPCError) -> bool:
         error.status == RPCStatusCode.RESOURCE_EXHAUSTED
         and error.message.startswith(_MESSAGE_TOO_LARGE_ERROR_PREFIXES)
     )
+
+
+def _is_workflow_not_ready_error(error: RPCError) -> bool:
+    if error.status != RPCStatusCode.FAILED_PRECONDITION:
+        return False
+    details = error.grpc_status.details
+    return bool(details) and details[0].Is(WorkflowNotReadyFailure.DESCRIPTOR)
 
 
 class WorkflowStreamClient:
@@ -526,7 +534,8 @@ class WorkflowStreamClient:
         """Async iterator that polls for new items.
 
         Automatically follows continue-as-new chains when the client
-        was created via :py:meth:`create`. After the workflow completes,
+        was created via :py:meth:`create`. Unaccepted polls aborted with
+        ``WorkflowNotReadyFailure`` are retried. After the workflow completes,
         fails, is canceled, terminated, or times out, queries deliver its
         remaining retained items before the iterator finishes. These reads
         require retained history and an available worker with the poll query
@@ -614,6 +623,15 @@ class WorkflowStreamClient:
                             continue
                     if isinstance(err.__cause__, asyncio.CancelledError):
                         raise err.__cause__
+                    if (
+                        polled_run_id is None
+                        and isinstance(err, RPCError)
+                        and _is_workflow_not_ready_error(err)
+                    ):
+                        cooldown_secs = poll_cooldown.total_seconds()
+                        if cooldown_secs > 0:
+                            await asyncio.sleep(cooldown_secs)
+                        continue
                     try:
                         desc = await self._describe_polled_run(
                             poll_handle, polled_run_id
