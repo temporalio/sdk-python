@@ -89,6 +89,79 @@ class PollerBehaviorAutoscaling:
 PollerBehavior: TypeAlias = PollerBehaviorSimpleMaximum | PollerBehaviorAutoscaling
 
 
+@dataclass(frozen=True)
+class SingleSessionAdmission:
+    """Dedicate the worker to a single workflow.
+
+    The server assigns the worker to the first workflow that needs a worker, and
+    sends it no other work, even after that workflow completes. The assignment
+    lasts across worker restarts that use the same ``stable_identity``.
+
+    Because the worker only receives work for its workflow, it doesn't take part
+    in eager workflow start, and Nexus can't be enabled. Activities that the
+    workflow starts outside a session run on other workers on the task queue.
+    Its default versioning behavior can't be auto-upgrade. Support for other
+    worker versioning options depends on the server version.
+
+    .. warning::
+        This API is experimental and unstable.
+    """
+
+    stable_identity: str
+    """Name the server uses to remember the worker's workflow. It must not be
+    empty or equal to the task queue name. Reuse it when you restart the same
+    worker, and never give it to two workers that run at the same time. It is
+    separate from the worker's ``identity``."""
+
+    def _to_bridge(self) -> temporalio.bridge.worker.SingleSessionOptions:
+        return temporalio.bridge.worker.SingleSessionOptions(
+            stable_identity=self.stable_identity,
+        )
+
+
+# More admission modes may be added later.
+SessionAdmission: TypeAlias = SingleSessionAdmission
+"""Which workflows a worker with sessions enabled accepts.
+
+The only mode today is :py:class:`SingleSessionAdmission`.
+
+.. warning::
+    This API is experimental and unstable.
+"""
+
+
+@dataclass(frozen=True)
+class WorkerSessionConfig:
+    """Enables sessions on a worker.
+
+    A worker with sessions enabled can run the activities of its workflows on
+    itself, for activities started with
+    :py:func:`temporalio.workflow.activity_session`. Requires a server with
+    sessions enabled.
+
+    The worker needs workflows, activities, and a workflow cache (a nonzero
+    ``max_cached_workflows``). Its activity slots must be fixed-size, with at
+    least two slots, or one with :py:class:`SingleSessionAdmission`. Unless it
+    uses :py:class:`SingleSessionAdmission`, it also needs worker heartbeats,
+    which are on by default. Support for worker versioning depends on the
+    server version.
+
+    .. warning::
+        This API is experimental and unstable.
+    """
+
+    admission: SessionAdmission | None = None
+    """Which workflows the worker accepts. Leave unset to accept any number of
+    workflows."""
+
+    def _to_bridge(self) -> temporalio.bridge.worker.WorkerSessionOptions:
+        return temporalio.bridge.worker.WorkerSessionOptions(
+            single_session=(
+                self.admission._to_bridge() if self.admission is not None else None
+            ),
+        )
+
+
 class Worker:
     """Worker to process workflows and/or activities.
 
@@ -147,6 +220,7 @@ class Worker:
         nexus_task_poller_behavior: PollerBehavior | None = None,
         disable_payload_error_limit: bool = False,
         max_workflow_task_external_storage_concurrency: int = _DEFAULT_WORKFLOW_TASK_EXTERNAL_STORAGE_CONCURRENCY,
+        session_config: WorkerSessionConfig | None = None,
     ) -> None:
         """Create a worker to process workflows and/or activities.
 
@@ -346,6 +420,10 @@ class Worker:
                 Please report any issues you encounter with this setting or if you
                 feel the default should be changed.
                 WARNING: This setting is experimental.
+            session_config: Enables sessions, so workflows can run activities
+                on the same worker as themselves. See
+                :py:class:`WorkerSessionConfig`.
+                WARNING: This setting is experimental.
 
         """
         config = WorkerConfig(
@@ -395,6 +473,7 @@ class Worker:
             nexus_task_poller_behavior=nexus_task_poller_behavior,
             disable_payload_error_limit=disable_payload_error_limit,
             max_workflow_task_external_storage_concurrency=max_workflow_task_external_storage_concurrency,
+            session_config=session_config,
         )
 
         plugins_from_client = cast(
@@ -602,6 +681,7 @@ class Worker:
             )
 
         bridge_tuner = tuner._to_bridge_tuner()
+        session_config = config.get("session_config")
 
         versioning_strategy: temporalio.bridge.worker.WorkerVersioningStrategy
         deployment_config = config.get("deployment_config")
@@ -715,6 +795,9 @@ class Worker:
                 storage_drivers=deduped_storage_driver_types,
                 disable_payload_error_limit=config.get(
                     "disable_payload_error_limit", False
+                ),
+                session_worker_options=(
+                    session_config._to_bridge() if session_config is not None else None
                 ),
             ),
         )
@@ -1062,6 +1145,7 @@ class WorkerConfig(TypedDict, total=False):
     nexus_task_poller_behavior: PollerBehavior | None
     disable_payload_error_limit: bool
     max_workflow_task_external_storage_concurrency: int
+    session_config: WorkerSessionConfig | None
 
 
 def _poller_behavior_to_bridge(

@@ -285,6 +285,17 @@ class StartActivityInput:
     # The types may be absent
     arg_types: list[type] | None
     ret_type: type | None
+    session_options: temporalio.common.ActivitySessionOptions | None = field(
+        default=None, kw_only=True
+    )
+    """Session options for the activity, from the enclosing
+    :py:func:`temporalio.workflow.activity_session` block. ``None`` means the
+    activity can run on any worker polling its task queue. Interceptors can
+    change it.
+
+    .. warning::
+        Activity session options are experimental and may change without notice.
+    """
 
 
 @dataclass

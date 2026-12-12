@@ -2794,6 +2794,7 @@ dependencies = [
  "temporalio-client",
  "temporalio-common",
  "temporalio-macros",
+ "temporalio-streams",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -2803,6 +2804,17 @@ dependencies = [
  "url",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "temporalio-streams"
+version = "0.1.0"
+dependencies = [
+ "enum-iterator",
+ "futures-util",
+ "prost",
+ "temporalio-common",
+ "thiserror",
 ]
 
 [[package]]

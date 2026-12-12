@@ -23,12 +23,14 @@ from typing import (
     overload,
 )
 
+import google.protobuf.empty_pb2
 import google.protobuf.internal.containers
 from typing_extensions import NamedTuple, Self
 
 import temporalio.api.common.v1
 import temporalio.api.deployment.v1
 import temporalio.api.enums.v1
+import temporalio.api.session.v1
 import temporalio.api.workflow.v1
 import temporalio.types
 
@@ -1334,6 +1336,48 @@ class OneTimeVersioningOverride(VersioningOverride):
             one_time=temporalio.api.workflow.v1.VersioningOverride.OneTimeOverride(
                 target_deployment_version=self.target_version._to_proto(),
             ),
+        )
+
+
+@dataclass(frozen=True)
+class UseWorkflowSession:
+    """Run the activity on the worker that is running its workflow.
+
+    The activity must use the workflow's task queue, and the worker must have
+    sessions enabled with :py:class:`temporalio.worker.WorkerSessionConfig`.
+
+    .. warning::
+        This API is experimental and unstable.
+    """
+
+
+# More placements may be added later.
+ActivitySessionPlacement: TypeAlias = UseWorkflowSession
+"""Where an activity in a session runs.
+
+The only placement today is :py:class:`UseWorkflowSession`.
+
+.. warning::
+    This API is experimental and unstable.
+"""
+
+
+@dataclass(frozen=True)
+class ActivitySessionOptions:
+    """Session options for activities.
+
+    Apply them to activities with :py:func:`temporalio.workflow.activity_session`.
+
+    .. warning::
+        This API is experimental and unstable.
+    """
+
+    placement: ActivitySessionPlacement
+    """Where the activities run."""
+
+    def _to_proto(self) -> temporalio.api.session.v1.ActivitySessionOptions:
+        return temporalio.api.session.v1.ActivitySessionOptions(
+            workflow_session=google.protobuf.empty_pb2.Empty()
         )
 
 

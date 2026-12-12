@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+import contextvars
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import timedelta
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, Concatenate, Generic, TypedDict, overload
@@ -32,6 +34,7 @@ __all__ = [
     "ActivityCancellationType",
     "ActivityConfig",
     "ActivityHandle",
+    "activity_session",
     "LocalActivityConfig",
     "execute_activity",
     "execute_activity_class",
@@ -81,6 +84,54 @@ class ActivityCancellationType(IntEnum):
     ABANDON = int(
         temporalio.bridge.proto.workflow_commands.ActivityCancellationType.ABANDON
     )
+
+
+_current_activity_session: contextvars.ContextVar[
+    temporalio.common.ActivitySessionOptions | None
+] = contextvars.ContextVar("__temporal_current_activity_session", default=None)
+
+
+@contextmanager
+def activity_session(
+    options: temporalio.common.ActivitySessionOptions,
+) -> Iterator[None]:
+    """Run the activities started in this block in a session.
+
+    With :py:class:`temporalio.common.UseWorkflowSession`, activities that the
+    workflow starts in the block run on the worker that is running the
+    workflow. This only applies to activities on the workflow's task queue.
+    Activities on other task queues run as usual. The worker must have sessions
+    enabled with :py:class:`temporalio.worker.WorkerSessionConfig`.
+
+    Blocks can be nested, and the innermost block applies. Tasks created in the
+    block keep its options, even if they run after the block exits. Signal and
+    update handlers don't inherit the options of the workflow's run method, so
+    use a separate block in each handler. Local activities, child workflows,
+    and Nexus operations aren't affected.
+
+    .. code-block:: python
+
+        with workflow.activity_session(
+            ActivitySessionOptions(placement=UseWorkflowSession())
+        ):
+            await workflow.execute_activity(
+                my_activity, start_to_close_timeout=timedelta(seconds=30)
+            )
+
+    Can only be used in a workflow.
+
+    Args:
+        options: Session options for the activities started in this block.
+
+    .. warning::
+        This API is experimental and unstable.
+    """
+    _Runtime.current()
+    token = _current_activity_session.set(options)
+    try:
+        yield
+    finally:
+        _current_activity_session.reset(token)
 
 
 class ActivityConfig(TypedDict, total=False):
