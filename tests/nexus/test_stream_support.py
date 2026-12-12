@@ -239,6 +239,7 @@ async def test_client_flush_raises_the_first_failed_append_once(
             "append c": refused_now,
             "append d": refuse_d,
             "append f": refuse_f,
+            "append g": refused_now,
         }
     )
     intercepted = temporalio.client.Client(
@@ -273,7 +274,8 @@ async def test_client_flush_raises_the_first_failed_append_once(
         with pytest.raises(RuntimeError, match="refused append f"):
             await _support.flush_stream(nexus_client, FlushRequest("s"))
 
-        # The next flush raises the error of a flush that's cancelled while it waits.
+        # The flush that runs first raises the error of a flush that's cancelled while it
+        # waits, and drops the later errors.
         _support.append_records(nexus_client, _stand_in_append("d"))
         cancelled = asyncio.create_task(
             _support.flush_stream(nexus_client, FlushRequest("s"))
@@ -283,10 +285,14 @@ async def test_client_flush_raises_the_first_failed_append_once(
         cancelled.cancel()
         with pytest.raises(asyncio.CancelledError):
             await cancelled
+        _support.append_records(nexus_client, _stand_in_append("g"))
         refuse_d.set()
         with pytest.raises(RuntimeError, match="refused append d"):
             await _support.flush_stream(nexus_client, FlushRequest("s"))
-        assert stand_in.flushes == 1
+        assert (
+            await _support.flush_stream(nexus_client, FlushRequest("s")) == "flushed s"
+        )
+        assert stand_in.flushes == 2
 
 
 @workflow.defn
