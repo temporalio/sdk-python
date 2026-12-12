@@ -220,7 +220,7 @@ class _Writes:
     flushes: int = 0
     pending: "set[asyncio.Task[None]]" = dataclasses.field(default_factory=set)
     errors: dict[int, BaseException] = dataclasses.field(default_factory=dict)
-    """The first error after each flush call, by flush count. A flush can't raise the
+    """The first append error at each flush count, by that count. A flush can't raise the
     later ones."""
 
 

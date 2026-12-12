@@ -269,7 +269,7 @@ async def test_client_flush_raises_the_first_failed_append_once(
         # A flush waits only for the appends before its call, and reports only later errors.
         flush = _support.flush_stream(nexus_client, FlushRequest("s"))
         _support.append_records(nexus_client, _stand_in_append("f"))
-        assert await flush == "flushed s"
+        assert await asyncio.wait_for(flush, timeout=5) == "flushed s"
         refuse_f.set()
         with pytest.raises(RuntimeError, match="refused append f"):
             await _support.flush_stream(nexus_client, FlushRequest("s"))
