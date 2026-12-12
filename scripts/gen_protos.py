@@ -126,6 +126,10 @@ def fix_generated_output(base_path: Path):
         # Add docstring to API's init
         if str(base_path.as_posix()).endswith("/temporal/api"):
             f.write('"""Temporal API protobuf models."""\n')
+        if "service_pb2_grpc" in imports:
+            f.write(
+                "from importlib.util import find_spec\nfrom typing import TYPE_CHECKING\n\n"
+            )
         # Non-gRPC imports
         message_names = []
         for stem, messages in imports.items():
@@ -141,9 +145,12 @@ def fix_generated_output(base_path: Path):
             )
         # gRPC imports
         if "service_pb2_grpc" in imports:
-            message_names = []
-            f.write("\n# gRPC is optional\ntry:\n    import grpc\n")
-            for message in imports["service_pb2_grpc"]:
+            # Import grpcio only on access, because importing it can enable the GIL.
+            grpc_exports = sorted(imports["service_pb2_grpc"])
+            f.write('\nif TYPE_CHECKING or find_spec("grpc") is not None:\n')
+            f.write(f"    __all__.extend({grpc_exports!r})\n")
+            f.write("\nif TYPE_CHECKING:\n")
+            for message in grpc_exports:
                 # MyPy protobuf does not document this experimental class, see
                 # https://github.com/nipunn1313/mypy-protobuf/issues/212#issuecomment-885300106
                 import_suffix = ""
@@ -154,11 +161,17 @@ def fix_generated_output(base_path: Path):
                 ):
                     import_suffix = " # type: ignore"
                 f.write(f"    from .service_pb2_grpc import {message}{import_suffix}\n")
-                message_names.append(message)
-            # __all__
-            message_names = sorted(message_names)
-            f.write(f'    __all__.extend(["' + '", "'.join(message_names) + '"])\n')
-            f.write("except ImportError:\n    pass")
+            f.write("""else:
+    def __getattr__(name: str) -> object:
+        if name in __all__:
+            from . import service_pb2_grpc
+
+            return getattr(service_pb2_grpc, name)
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    def __dir__() -> list[str]:
+        return sorted(set(globals()) | set(__all__))
+""")
 
 
 def check_proto_toolchain_versions():
