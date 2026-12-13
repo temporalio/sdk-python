@@ -20,7 +20,7 @@ from temporalio.testing import (
     TimeSkippingConfig,
     WorkflowEnvironment,
 )
-from tests import DEV_SERVER_DOWNLOAD_VERSION
+from tests import DEV_SERVER_DOWNLOAD_VERSION, PROPAGATION_DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import (
     assert_duration_same,
     assert_eventually,
@@ -853,35 +853,42 @@ async def test_fast_forward_rejects_a_non_positive_duration(
         await ts_env.fast_forward(handle, timedelta(seconds=-1))
 
 
-async def test_fast_forward_propagation_is_stamped_on_the_config(
-    ts_env: WorkflowEnvironment,
-) -> None:
+async def test_fast_forward_propagation_is_stamped_on_the_config() -> None:
     """The fast-forward the server reports back carries the propagation flag."""
-    async with new_worker(ts_env.client, SleepWorkflow) as worker:
-        with ts_env.with_time_skipping_disabled():
-            handle = await ts_env.client.start_workflow(
-                SleepWorkflow.run,
-                100000.0,
-                id=f"wf-{uuid.uuid4()}",
-                task_queue=worker.task_queue,
+    async with await WorkflowEnvironment.start_time_skipping_v2(
+        dev_server_download_version=PROPAGATION_DEV_SERVER_DOWNLOAD_VERSION,
+        dev_server_extra_args=[
+            "--dynamic-config-value",
+            "system.workflowTimeSkippingEnabled=true",
+        ],
+    ) as ts_env:
+        async with new_worker(ts_env.client, SleepWorkflow) as worker:
+            with ts_env.with_time_skipping_disabled():
+                handle = await ts_env.client.start_workflow(
+                    SleepWorkflow.run,
+                    100000.0,
+                    id=f"wf-{uuid.uuid4()}",
+                    task_queue=worker.task_queue,
+                )
+            assert await ts_env.fast_forward(
+                handle, timedelta(seconds=1000), enable_propagation=True
             )
-        assert await ts_env.fast_forward(
-            handle, timedelta(seconds=1000), enable_propagation=True
-        )
 
-        tsi = await ts_env.get_time_skipping_info(handle)
-        assert tsi is not None
-        assert tsi.effective_config.fast_forward_config.enable_fast_forward_propagation
+            tsi = await ts_env.get_time_skipping_info(handle)
+            assert tsi is not None
+            assert (
+                tsi.effective_config.fast_forward_config.enable_fast_forward_propagation
+            )
 
-        await assert_time_was_skipped(handle)
-        await handle.cancel()
+            await assert_time_was_skipped(handle)
+            await handle.cancel()
 
 
 async def _child_state_propagation(propagate: bool) -> Any:
     """Run a parent that spawns a child under a fast-forward, and return the
     child's inherited TimeSkippingStatePropagation."""
     async with await WorkflowEnvironment.start_time_skipping_v2(
-        dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
+        dev_server_download_version=PROPAGATION_DEV_SERVER_DOWNLOAD_VERSION,
         dev_server_extra_args=[
             "--dynamic-config-value",
             "system.workflowTimeSkippingEnabled=true",
