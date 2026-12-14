@@ -20,6 +20,7 @@ from temporalio.bridge._visitor_functions import VisitorFunctions
 from temporalio.converter import BinaryProtoPayloadConverter, CompositePayloadConverter
 from temporalio.converter._payload_converter import (
     _TemporalTransferTypePayloadConverter,
+    _typed_decode_types,
 )
 
 TEMPORAL_SYSTEM_ENDPOINT = "__temporal_system"
@@ -219,3 +220,9 @@ __all__ = [
 # `temporalio.workflow` and the generated Workflow modules of a system service import each
 # other. This module imports it last, so a program can import any of them first.
 import temporalio.workflow  # noqa: E402  # pyright: ignore[reportUnusedImport]
+from temporalio.nexus.system.stream_service.models import StreamRef  # noqa: E402
+
+# Only an SDK with this rule lets Workflow code decode a `StreamRef`, so the rule
+# can't change the replay of an older History. Any import of the generated class
+# runs this module first, so the rule is always in place.
+_typed_decode_types.add(StreamRef)

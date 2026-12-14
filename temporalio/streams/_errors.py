@@ -25,8 +25,8 @@ class StreamError(ApplicationError):
     decides what to do.
 
     Workflow code never gets ``STREAM_ERROR_REASON_STORE_UNAVAILABLE``. Core fails
-    the Workflow Task for an outage during an append, and a create or a describe
-    raises :exc:`RuntimeError`.
+    the Workflow Task for an outage during an append or a read, and a create or a
+    describe raises :exc:`RuntimeError`.
 
     .. warning::
         This API is experimental and subject to change.

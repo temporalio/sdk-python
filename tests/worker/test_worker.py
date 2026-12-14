@@ -455,6 +455,33 @@ async def test_can_run_composite_tuner_worker(client: Client):
         await wf1.result()
 
 
+@pytest.mark.parametrize(
+    "read_time",
+    [timedelta(0), timedelta(milliseconds=-5), timedelta(microseconds=500)],
+)
+async def test_stream_read_time_must_be_at_least_one_millisecond(
+    client: Client, read_time: timedelta
+):
+    with pytest.raises(
+        ValueError, match="stream_read_time must be at least 1 millisecond"
+    ):
+        Worker(
+            client,
+            task_queue=f"task-queue-{uuid.uuid4()}",
+            workflows=[WaitOnSignalWorkflow],
+            stream_read_time=read_time,
+        )
+
+
+async def test_stream_read_time_of_one_millisecond_is_accepted(client: Client):
+    Worker(
+        client,
+        task_queue=f"task-queue-{uuid.uuid4()}",
+        workflows=[WaitOnSignalWorkflow],
+        stream_read_time=timedelta(milliseconds=1),
+    )
+
+
 async def test_cant_specify_max_concurrent_and_tuner(client: Client):
     tuner = WorkerTuner.create_resource_based(
         target_memory_usage=0.5,
