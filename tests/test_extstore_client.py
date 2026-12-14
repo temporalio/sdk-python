@@ -6,7 +6,8 @@ and how it reads responses without depending on a server.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
+from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -34,7 +35,9 @@ from temporalio.converter import (
     DataConverter,
     ExternalStorage,
     JSONProtoPayloadConverter,
+    StorageDriverActivityInfo,
     StorageDriverStoreContext,
+    StorageDriverWorkflowInfo,
 )
 from temporalio.exceptions import ApplicationError
 from temporalio.service import ServiceClient
@@ -243,7 +246,15 @@ async def test_create_schedule_encodes_action_input_reference() -> None:
     )
 
 
-async def test_create_schedule_stores_header_with_client_namespace() -> None:
+_SCHEDULED_WORKFLOW_STORE_CONTEXT = StorageDriverStoreContext(
+    namespace="test-namespace",
+    target=StorageDriverWorkflowInfo(
+        id="wf", type="Workflow", namespace="test-namespace"
+    ),
+)
+
+
+async def test_create_schedule_stores_header_for_the_scheduled_workflow() -> None:
     service = _FakeWorkflowService(
         {"create_schedule": temporalio.api.workflowservice.v1.CreateScheduleResponse()}
     )
@@ -268,9 +279,7 @@ async def test_create_schedule_stores_header_with_client_namespace() -> None:
         client.data_converter,
         req.schedule.action.start_workflow.header.fields["large"],
     )
-    assert driver._store_contexts == [
-        StorageDriverStoreContext(namespace="test-namespace")
-    ]
+    assert driver._store_contexts == [_SCHEDULED_WORKFLOW_STORE_CONTEXT]
 
 
 async def test_async_activity_completion_encodes_references() -> None:
@@ -311,13 +320,134 @@ class _LargeHeaderInterceptor(temporalio.client.Interceptor):
         return _LargeHeaderOutbound(next)
 
 
+def _add_large_header(input: Any) -> None:
+    [header] = temporalio.converter.default().payload_converter.to_payloads([LARGE])
+    input.headers = {**input.headers, "large": header}
+
+
 class _LargeHeaderOutbound(temporalio.client.OutboundInterceptor):
     async def start_workflow(
         self, input: temporalio.client.StartWorkflowInput
     ) -> temporalio.client.WorkflowHandle[Any, Any]:
-        [header] = temporalio.converter.default().payload_converter.to_payloads([LARGE])
-        input.headers = {**input.headers, "large": header}
+        _add_large_header(input)
         return await super().start_workflow(input)
+
+    async def signal_workflow(
+        self, input: temporalio.client.SignalWorkflowInput
+    ) -> None:
+        _add_large_header(input)
+        await super().signal_workflow(input)
+
+    async def query_workflow(self, input: temporalio.client.QueryWorkflowInput) -> Any:
+        _add_large_header(input)
+        return await super().query_workflow(input)
+
+    async def start_workflow_update(
+        self, input: temporalio.client.StartWorkflowUpdateInput
+    ) -> temporalio.client.WorkflowUpdateHandle[Any]:
+        _add_large_header(input)
+        return await super().start_workflow_update(input)
+
+    async def start_activity(
+        self, input: temporalio.client.StartActivityInput
+    ) -> temporalio.client.ActivityHandle[Any]:
+        _add_large_header(input)
+        return await super().start_activity(input)
+
+
+def _workflow_store_context(**target: Any) -> StorageDriverStoreContext:
+    return StorageDriverStoreContext(
+        namespace="test-namespace",
+        target=StorageDriverWorkflowInfo(namespace="test-namespace", **target),
+    )
+
+
+@pytest.mark.parametrize(
+    ("rpc", "response", "call", "store_context"),
+    [
+        pytest.param(
+            "start_workflow_execution",
+            temporalio.api.workflowservice.v1.StartWorkflowExecutionResponse(
+                run_id="run"
+            ),
+            lambda client: client.start_workflow(
+                "Workflow", LARGE, id="wf", task_queue="tq"
+            ),
+            _workflow_store_context(id="wf", type="Workflow"),
+            id="start_workflow",
+        ),
+        pytest.param(
+            "signal_workflow_execution",
+            temporalio.api.workflowservice.v1.SignalWorkflowExecutionResponse(),
+            lambda client: client.get_workflow_handle("wf").signal("signal", LARGE),
+            _workflow_store_context(id="wf"),
+            id="signal",
+        ),
+        pytest.param(
+            "query_workflow",
+            temporalio.api.workflowservice.v1.QueryWorkflowResponse(),
+            lambda client: client.get_workflow_handle("wf").query("query", LARGE),
+            _workflow_store_context(id="wf"),
+            id="query",
+        ),
+        pytest.param(
+            "update_workflow_execution",
+            temporalio.api.workflowservice.v1.UpdateWorkflowExecutionResponse(
+                stage=temporalio.api.enums.v1.UpdateWorkflowExecutionLifecycleStage.UPDATE_WORKFLOW_EXECUTION_LIFECYCLE_STAGE_COMPLETED,
+                outcome=temporalio.api.update.v1.Outcome(
+                    success=temporalio.api.common.v1.Payloads()
+                ),
+            ),
+            lambda client: client.get_workflow_handle("wf").execute_update(
+                "update", LARGE
+            ),
+            _workflow_store_context(id="wf"),
+            id="update",
+        ),
+        pytest.param(
+            "start_activity_execution",
+            temporalio.api.workflowservice.v1.StartActivityExecutionResponse(
+                run_id="run"
+            ),
+            lambda client: client.start_activity(
+                "Activity",
+                LARGE,
+                id="act",
+                task_queue="tq",
+                start_to_close_timeout=timedelta(seconds=10),
+            ),
+            StorageDriverStoreContext(
+                namespace="test-namespace",
+                target=StorageDriverActivityInfo(
+                    id="act", type="Activity", namespace="test-namespace"
+                ),
+            ),
+            id="start_activity",
+        ),
+    ],
+)
+async def test_header_is_stored_for_the_same_target_as_input(
+    rpc: str,
+    response: Any,
+    call: Callable[[Client], Awaitable[Any]],
+    store_context: StorageDriverStoreContext,
+) -> None:
+    service = _FakeWorkflowService({rpc: response})
+    driver = InMemoryTestDriver()
+    client = _client(
+        service,
+        DataConverter(
+            external_storage=ExternalStorage(
+                drivers=[driver], payload_size_threshold=50
+            )
+        ),
+        interceptors=[_LargeHeaderInterceptor()],
+    )
+
+    await call(client)
+
+    # One store for the input, one for the header.
+    assert driver._store_contexts == [store_context, store_context]
 
 
 async def test_start_workflow_encodes_header_reference_when_headers_use_codec() -> None:
@@ -384,9 +514,7 @@ async def test_create_schedule_encodes_header_reference_without_header_codec() -
 
     sent = service.requests["create_schedule"].schedule.action.start_workflow
     await _assert_encoded_reference(data_converter, sent.header.fields["large"])
-    assert driver._store_contexts == [
-        StorageDriverStoreContext(namespace="test-namespace")
-    ]
+    assert driver._store_contexts == [_SCHEDULED_WORKFLOW_STORE_CONTEXT]
 
 
 async def test_workflow_result_decodes_reference() -> None:

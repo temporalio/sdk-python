@@ -30,20 +30,21 @@ async def _apply_headers(  # pyright: ignore[reportUnusedFunction]
     dest: MessageMap[str, temporalio.api.common.v1.Payload],
     encode_headers: bool,
     data_converter: DataConverter,
-    reference_data_converter: DataConverter,
+    request_data_converter: DataConverter,
 ) -> None:
     if source is None:
         return
     for key, payload in source.items():
         if encode_headers:
             [payload] = await data_converter._encode_payload_sequence([payload])
-        if data_converter.external_storage:
-            payload = await data_converter.external_storage._store_payload(payload)
-            # Readers decode a header's reference with the serialization context
-            # of the request it travels in.
-            [
+        if request_data_converter.external_storage:
+            # A header is stored for the request's workflow or activity, like its
+            # input, and readers decode its reference with the serialization
+            # context of the request it travels in.
+            payload = await request_data_converter.external_storage._store_payload(
                 payload
-            ] = await reference_data_converter._encode_reference_payload_sequence(
+            )
+            [payload] = await request_data_converter._encode_reference_payload_sequence(
                 [payload]
             )
         dest[key].CopyFrom(payload)
