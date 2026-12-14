@@ -110,7 +110,7 @@ def gcs_server_url(
                         f"{endpoint}/storage/v1/b?project=temporal-test", timeout=1
                     ):
                         pass
-                except urllib.error.URLError:
+                except (TimeoutError, urllib.error.URLError):
                     time.sleep(0.05)
                 else:
                     yield endpoint

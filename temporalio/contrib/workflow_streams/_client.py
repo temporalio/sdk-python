@@ -256,7 +256,8 @@ class WorkflowStreamClient:
             try:
                 await self._flush_task
             except asyncio.CancelledError:
-                pass
+                if (task := asyncio.current_task()) and task.cancelling():
+                    raise
             self._flush_task = None
         # Drain both pending and buffer. A single _flush() processes
         # either pending OR buffer, not both — so if the flusher was

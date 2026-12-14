@@ -19,3 +19,28 @@ async def ts_env() -> AsyncGenerator[WorkflowEnvironment, None]:
         ],
     ) as workflow_env:
         yield workflow_env
+
+
+@pytest_asyncio.fixture(scope="module")  # type: ignore[reportUntypedFunctionDecorator]
+async def ts_schedule_env() -> AsyncGenerator[WorkflowEnvironment, None]:
+    """Module-scoped V2 dev server with the CHASM scheduler turned on."""
+    async with await WorkflowEnvironment.start_time_skipping_v2(
+        dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
+        dev_server_extra_args=[
+            "--dynamic-config-value",
+            "frontend.WorkflowTimeSkippingEnabled=true",
+            "--dynamic-config-value",
+            "system.workflowTimeSkippingEnabled=true",
+            "--dynamic-config-value",
+            "system.chasmSchedulerTimeSkippingEnabled=true",
+            "--dynamic-config-value",
+            "history.enableCHASMSchedulerTimeSkipping=true",
+            "--dynamic-config-value",
+            "history.enableCHASMSchedulerCreation=true",
+            "--dynamic-config-value",
+            "history.chasmSchedulerCreationRolloutPercent=100",
+            "--dynamic-config-value",
+            "history.enableCHASMSchedulerRouting=true",
+        ],
+    ) as workflow_env:
+        yield workflow_env

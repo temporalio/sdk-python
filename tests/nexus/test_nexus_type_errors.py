@@ -5,7 +5,7 @@ It doesn't contain any test functions.
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, assert_type
 from unittest.mock import Mock
 
 import nexusrpc
@@ -111,7 +111,6 @@ class OperationKindsNotificationHandler:
     @temporalio.nexus.temporal_operation
     async def temporal_on_complete(
         self,
-        _ctx: temporalio.nexus.TemporalStartOperationContext,
         _client: temporalio.nexus.TemporalNexusClient,
         _input: temporalio.nexus.notifications.OnCompleteRequest[
             MyOutput, NotificationSourceContext
@@ -124,7 +123,6 @@ class OperationKindsNotificationHandler:
     @temporalio.nexus.temporal_operation
     async def temporal_on_raw_complete(
         self,
-        _ctx: temporalio.nexus.TemporalStartOperationContext,
         _client: temporalio.nexus.TemporalNexusClient,
         _input: temporalio.nexus.notifications.OnCompleteRequest[
             temporalio.common.RawValue, NotificationSourceContext
@@ -461,7 +459,6 @@ class MyServiceHandler:
     @temporalio.nexus.temporal_operation
     async def my_temporal_operation(
         self,
-        _ctx: temporalio.nexus.TemporalStartOperationContext,
         client: temporalio.nexus.TemporalNexusClient,
         input: int,
     ) -> temporalio.nexus.TemporalOperationResult[None]:
@@ -683,7 +680,6 @@ class MyServiceHandler2:
     @temporalio.nexus.temporal_operation
     async def my_temporal_operation(
         self,
-        _ctx: temporalio.nexus.TemporalStartOperationContext,
         _client: temporalio.nexus.TemporalNexusClient,
         _input: int,
     ) -> temporalio.nexus.TemporalOperationResult[None]:
@@ -707,48 +703,75 @@ class MyServiceHandlerWithoutServiceDefinition:
     @temporalio.nexus.temporal_operation
     async def my_temporal_operation(
         self,
-        _ctx: temporalio.nexus.TemporalStartOperationContext,
         _client: temporalio.nexus.TemporalNexusClient,
         _input: int,
     ) -> temporalio.nexus.TemporalOperationResult[None]:
         raise NotImplementedError
 
+    @temporalio.nexus.temporal_operation(name="direct_temporal_operation")
+    async def direct_temporal_operation(
+        self,
+        _client: temporalio.nexus.TemporalNexusClient,
+        _input: MyInput,
+    ) -> MyOutput | None:
+        return None
+
+
+async def direct_temporal_operation_types(client: Client) -> None:
+    service = MyServiceHandlerWithoutServiceDefinition
+    operation = service.direct_temporal_operation
+    workflow_client = workflow.create_nexus_client(service=service, endpoint="endpoint")
+    assert_type(
+        await workflow_client.start_operation(operation, MyInput()),
+        workflow.NexusOperationHandle[MyOutput | None],
+    )
+    assert_type(
+        await workflow_client.execute_operation(operation, MyInput()), MyOutput | None
+    )
+
+    nexus_client = client.create_nexus_client(service, "endpoint")
+    assert_type(
+        await nexus_client.start_operation(operation, MyInput(), id="op"),
+        NexusOperationHandle[MyOutput | None],
+    )
+    assert_type(
+        await nexus_client.execute_operation(operation, MyInput(), id="op"),
+        MyOutput | None,
+    )
+
 
 _handler: TemporalOperationStartHandlerFunc[
     MyServiceHandler,
     int,
-    None,
+    temporalio.nexus.TemporalOperationResult[None],
 ] = MyServiceHandler.my_temporal_operation
 
 _BadHandler: TypeAlias = temporalio.nexus.TemporalOperationStartHandlerFunc[
     MyServiceHandler,
     str,
-    None,
+    temporalio.nexus.TemporalOperationResult[None],
 ]
 
 _bad_handler: TemporalOperationStartHandlerFunc[
     MyServiceHandler,
     str,
-    None,
+    temporalio.nexus.TemporalOperationResult[None],
     # assert-type-error-pyright: 'is not assignable to declared type'
 ] = MyServiceHandler.my_temporal_operation  # type: ignore
 
 
-class MyUnsafeContextAnnotationServiceHandler:
-    # A temporal operation receives TemporalStartOperationContext at runtime, so
-    # requiring an arbitrary user subclass is not safe.
-    class MyCustomTemporalStartOperationContext(
-        temporalio.nexus.TemporalStartOperationContext
-    ):
+class MyUnsafeParameterAnnotationServiceHandler:
+    # A temporal operation receives TemporalNexusClient at runtime, so requiring
+    # an arbitrary user subclass is not safe.
+    class MyCustomTemporalNexusClient(temporalio.nexus.TemporalNexusClient):
         def custom_state(self) -> str:
             raise NotImplementedError
 
     # assert-type-error-pyright: 'cannot be assigned to parameter "start".+temporal_operation'
     @temporalio.nexus.temporal_operation  # type: ignore
-    async def my_temporal_operation_with_workflow_run_context(
+    async def my_temporal_operation_with_custom_client(
         self,
-        _ctx: MyCustomTemporalStartOperationContext,
-        _client: temporalio.nexus.TemporalNexusClient,
+        _client: MyCustomTemporalNexusClient,
         _input: int,
     ) -> temporalio.nexus.TemporalOperationResult[None]:
         raise NotImplementedError

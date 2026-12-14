@@ -11,6 +11,8 @@ import google.protobuf.duration_pb2
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
+import temporalio.bridge.proto.common.common_pb2
+
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
 @typing.final
@@ -30,6 +32,7 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
     BACKOFF_FIELD_NUMBER: builtins.int
     ORIGINAL_SCHEDULE_TIME_FIELD_NUMBER: builtins.int
     ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
     seq: builtins.int
     attempt: builtins.int
     """The number of attempts at execution before we recorded this result. Typically starts at 1,
@@ -62,6 +65,12 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         schedule-to-close timeouts when timer-based backoffs are used
         """
 
+    @property
+    def local_activity_origin(
+        self,
+    ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
+        """Replay of a backoff must give the retry its original scheduling identity."""
+
     def __init__(
         self,
         *,
@@ -73,6 +82,8 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         backoff: google.protobuf.duration_pb2.Duration | None = ...,
         original_schedule_time: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         activation_index: builtins.int | None = ...,
+        local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -85,6 +96,8 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
             b"backoff",
             "complete_time",
             b"complete_time",
+            "local_activity_origin",
+            b"local_activity_origin",
             "original_schedule_time",
             b"original_schedule_time",
         ],
@@ -106,6 +119,8 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
             b"backoff",
             "complete_time",
             b"complete_time",
+            "local_activity_origin",
+            b"local_activity_origin",
             "original_schedule_time",
             b"original_schedule_time",
             "seq",

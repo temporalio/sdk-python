@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import (
     Awaitable,
     Callable,
@@ -27,7 +28,9 @@ import temporalio.common
 import temporalio.converter
 import temporalio.runtime
 import temporalio.service
+import temporalio.streams
 import temporalio.workflow
+from temporalio.nexus.system.stream_service.client import StreamServiceClientExtension
 from temporalio.service import (
     ConnectConfig,
     DnsLoadBalancingConfig,
@@ -114,7 +117,7 @@ if TYPE_CHECKING:
     from ._plugin import Plugin
 
 
-class Client:
+class Client(StreamServiceClientExtension):
     """Client for accessing Temporal.
 
     Most users will use :py:meth:`connect` to create a client. The
@@ -156,6 +159,7 @@ class Client:
         grpc_compression: GrpcCompression = GrpcCompression.GZIP,
         payload_limits: PayloadLimitsConfig = PayloadLimitsConfig(),
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> Self:
         """Connect to a Temporal server.
 
@@ -225,6 +229,12 @@ class Client:
             payload_limits: Warning thresholds for outbound payload/memo sizes. Over-threshold
                 fields are logged but still sent. Set a threshold to 0 to disable it.
             header_codec_behavior: Encoding behavior for headers sent by the client.
+            stream_config: Stream Stores for this client and the Workers that use
+                it. Each Stream call goes to one of these Stores. Without it, a
+                Stream call raises :exc:`ValueError`.
+
+                .. warning::
+                    This API is experimental and subject to change.
         """
         connect_config = temporalio.service.ConnectConfig(
             target_host=target_host,
@@ -262,6 +272,7 @@ class Client:
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
             plugins=plugins,
+            stream_config=stream_config,
         )
 
     def __init__(
@@ -275,6 +286,7 @@ class Client:
         default_workflow_query_reject_condition: None
         | (temporalio.common.QueryRejectCondition) = None,
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ):
         """Create a Temporal client from a service client.
 
@@ -289,8 +301,10 @@ class Client:
             interceptors=interceptors,
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
+            stream_config=stream_config,
         )
         self._initial_config = config.copy()
+        self._stream_producer_id = str(uuid.uuid4())
 
         for plugin in plugins:
             config = plugin.configure_client(config)
@@ -2663,6 +2677,7 @@ class Client:
         ) = None,
         rpc_metadata: Mapping[str, str | bytes] = {},
         rpc_timeout: timedelta | None = None,
+        time_skipping_config: temporalio.common.TimeSkippingConfig | None = None,
     ) -> ScheduleHandle:
         """Create a schedule and return its handle.
 
@@ -2682,6 +2697,12 @@ class Client:
             rpc_metadata: Headers used on the RPC call. Keys here override
                 client-level RPC metadata keys.
             rpc_timeout: Optional RPC deadline to set for the RPC call.
+            time_skipping_config: Time skipping (V2) configuration for the
+                schedule. A ``fast_forward_config`` with a ``duration`` is
+                required.
+
+                .. warning::
+                   This API is experimental and unstable.
 
         Returns:
             A handle to the created schedule.
@@ -2701,6 +2722,7 @@ class Client:
                 search_attributes=search_attributes,
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
+                time_skipping_config=time_skipping_config,
             )
         )
 
@@ -3029,6 +3051,7 @@ class ClientConnectConfig(TypedDict, total=False):
     grpc_compression: GrpcCompression
     payload_limits: PayloadLimitsConfig
     header_codec_behavior: HeaderCodecBehavior
+    stream_config: temporalio.streams.StreamConfig | None
 
 
 class ClientConfig(TypedDict, total=False):
@@ -3043,3 +3066,4 @@ class ClientConfig(TypedDict, total=False):
         temporalio.common.QueryRejectCondition | None
     ]
     header_codec_behavior: Required[HeaderCodecBehavior]
+    stream_config: Required[temporalio.streams.StreamConfig | None]

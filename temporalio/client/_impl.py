@@ -42,10 +42,14 @@ from temporalio.converter import (
     StorageDriverWorkflowInfo,
     WorkflowSerializationContext,
 )
+from temporalio.nexus.system.stream_service.client._system_nexus_interceptor import (
+    _SystemNexusClientOutboundInterceptorTerminal,
+)
 from temporalio.service import (
     RPCError,
     RPCStatusCode,
 )
+from temporalio.types import ReturnType
 
 from ..common import HeaderCodecBehavior
 from ._activity import (
@@ -126,6 +130,7 @@ from ._schedule import (
     ScheduleUpdate,
     ScheduleUpdateInput,
 )
+from ._stream_store import _STREAM_SERVICE, _call_stream_store
 from ._worker_versioning import WorkerBuildIdVersionSets, WorkerTaskReachability
 from ._workflow import (
     WorkflowExecutionAsyncIterator,
@@ -142,7 +147,9 @@ if TYPE_CHECKING:
     from ._client import Client
 
 
-class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
+class _ClientImpl(  # pyright: ignore[reportUnusedClass]
+    _SystemNexusClientOutboundInterceptorTerminal, OutboundInterceptor
+):
     def __init__(self, client: Client) -> None:  # type: ignore
         # We are intentionally not calling the base class's __init__ here
         self._client = client
@@ -338,13 +345,13 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
         if input.start_delay is not None:
             req.workflow_start_delay.FromTimedelta(input.start_delay)
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.header.fields)
+            await self._apply_headers(input.headers, req.header.fields, data_converter)
         if input.priority is not None:  # type:ignore[reportUnnecessaryComparison]
             req.priority.CopyFrom(input.priority._to_proto())
         if input.versioning_override is not None:
             req.versioning_override.CopyFrom(input.versioning_override._to_proto())
         if input.time_skipping_config is not None:
-            req.time_skipping_config.CopyFrom(input.time_skipping_config)
+            req.time_skipping_config.CopyFrom(input.time_skipping_config._to_proto())
 
     async def cancel_workflow(self, input: CancelWorkflowInput) -> None:
         await self._client.workflow_service.request_cancel_workflow_execution(
@@ -447,7 +454,9 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 await data_converter.encode(input.args)
             )
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.query.header.fields)
+            await self._apply_headers(
+                input.headers, req.query.header.fields, data_converter
+            )
         try:
             resp = await self._client.workflow_service.query_workflow(
                 req,
@@ -509,7 +518,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
         if input.args:
             req.input.payloads.extend(await data_converter.encode(input.args))
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.header.fields)
+            await self._apply_headers(input.headers, req.header.fields, data_converter)
         with temporalio.nexus._operation_context._signal_request_nexus_context(req):
             resp = await self._client.workflow_service.signal_workflow_execution(
                 req, retry=True, metadata=input.rpc_metadata, timeout=input.rpc_timeout
@@ -664,7 +673,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
 
         # Set headers
         if input.headers:
-            await self._apply_headers(input.headers, req.header.fields)
+            await self._apply_headers(input.headers, req.header.fields, data_converter)
 
         # Set priority
         req.priority.CopyFrom(input.priority._to_proto())
@@ -971,7 +980,9 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 await data_converter.encode(input.args)
             )
         if input.headers is not None:  # type:ignore[reportUnnecessaryComparison]
-            await self._apply_headers(input.headers, req.request.input.header.fields)
+            await self._apply_headers(
+                input.headers, req.request.input.header.fields, data_converter
+            )
         return req
 
     async def start_update_with_start_workflow(
@@ -1340,7 +1351,11 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
             )
 
         initial_patch: temporalio.api.schedule.v1.SchedulePatch | None = None
-        if input.trigger_immediately or input.backfill:
+        if (
+            input.trigger_immediately
+            or input.backfill
+            or input.time_skipping_config is not None
+        ):
             initial_patch = temporalio.api.schedule.v1.SchedulePatch(
                 trigger_immediately=temporalio.api.schedule.v1.TriggerImmediatelyRequest(
                     overlap_policy=temporalio.api.enums.v1.ScheduleOverlapPolicy.ValueType(
@@ -1351,6 +1366,9 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 else None,
                 backfill_request=[b._to_proto() for b in input.backfill]
                 if input.backfill
+                else None,
+                time_skipping_config=input.time_skipping_config._to_proto()
+                if input.time_skipping_config is not None
                 else None,
             )
         try:
@@ -1577,6 +1595,14 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
 
     ### Nexus operation calls
 
+    async def _start_system_nexus_operation(
+        self,
+        input: StartNexusOperationInput[Any, ReturnType],
+    ) -> NexusOperationHandle[ReturnType]:
+        if input.service != _STREAM_SERVICE.name:
+            raise ValueError(f"unsupported System Nexus service: {input.service}")
+        return await _call_stream_store(self._client, input)
+
     async def start_nexus_operation(
         self, input: StartNexusOperationInput
     ) -> NexusOperationHandle[Any]:
@@ -1611,6 +1637,11 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
                 await cb._to_proto(data_converter) for cb in input.completion_callbacks
             ],
         )
+        # Under the USE_EXISTING conflict policy, attach callbacks to an
+        # already-running operation instead of dropping them.
+        if req.completion_callbacks:
+            req.on_conflict_options.attach_request_id = True
+            req.on_conflict_options.attach_completion_callbacks = True
 
         if input.schedule_to_close_timeout is not None:
             req.schedule_to_close_timeout.FromTimedelta(input.schedule_to_close_timeout)
@@ -1814,6 +1845,7 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
         self,
         source: Mapping[str, temporalio.api.common.v1.Payload] | None,
         dest: MessageMap[str, temporalio.api.common.v1.Payload],
+        request_data_converter: temporalio.converter.DataConverter,
     ) -> None:
         await _apply_headers(
             source,
@@ -1821,4 +1853,5 @@ class _ClientImpl(OutboundInterceptor):  # pyright: ignore[reportUnusedClass]
             self._client.config(active_config=True)["header_codec_behavior"]
             == HeaderCodecBehavior.CODEC,
             self._targetless_data_converter,
+            request_data_converter,
         )

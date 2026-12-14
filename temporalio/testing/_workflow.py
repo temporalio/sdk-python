@@ -1,4 +1,4 @@
-"""Workflow test environment."""
+"""Test environment."""
 
 from __future__ import annotations
 
@@ -25,8 +25,11 @@ import temporalio.converter
 import temporalio.exceptions
 import temporalio.runtime
 import temporalio.service
+import temporalio.streams
 import temporalio.worker
 from temporalio.testing._timeskipping import (
+    SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+    ScheduleFastForwardPollResult,
     TimeSkipper,
     TimeSkippingConfig,
 )
@@ -102,6 +105,7 @@ class WorkflowEnvironment:
         dev_server_download_ttl: timedelta | None = None,
         dev_server_startup_timeout: timedelta | None = None,
         ui_port: int | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> WorkflowEnvironment:
         """Start a full Temporal server locally, downloading if necessary.
 
@@ -165,6 +169,8 @@ class WorkflowEnvironment:
                 become ready after spawning. Defaults to 5 seconds and does not
                 include download time.
             ui_port: UI port to use if UI is enabled.
+            stream_config: See parameter of the same name on
+                :py:meth:`temporalio.client.Client.connect`.
 
         Returns:
             The started CLI dev server workflow environment.
@@ -194,6 +200,7 @@ class WorkflowEnvironment:
             dev_server_download_ttl=dev_server_download_ttl,
             dev_server_startup_timeout=dev_server_startup_timeout,
             ui_port=ui_port,
+            stream_config=stream_config,
         )
 
     @classmethod
@@ -216,6 +223,7 @@ class WorkflowEnvironment:
         test_server_extra_args: Sequence[str] = [],
         test_server_download_ttl: timedelta | None = None,
         test_server_startup_timeout: timedelta | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> WorkflowEnvironment:
         """Start a V1 time skipping workflow environment.
 
@@ -276,6 +284,8 @@ class WorkflowEnvironment:
             test_server_startup_timeout: Maximum time to wait for the test server to
                 become ready after spawning. Defaults to 5 seconds and does not
                 include download time.
+            stream_config: See parameter of the same name on
+                :py:meth:`temporalio.client.Client.connect`.
 
         Returns:
             The started workflow environment with time skipping.
@@ -296,6 +306,7 @@ class WorkflowEnvironment:
             test_server_extra_args=test_server_extra_args,
             test_server_download_ttl=test_server_download_ttl,
             test_server_startup_timeout=test_server_startup_timeout,
+            stream_config=stream_config,
         )
 
     @classmethod
@@ -475,6 +486,8 @@ class WorkflowEnvironment:
         handle: temporalio.client.WorkflowHandle[Any, Any],  # pyright: ignore[reportUnusedParameter]
         duration: timedelta | float | None = None,  # pyright: ignore[reportUnusedParameter]
         /,
+        *,
+        enable_propagation: bool = False,  # pyright: ignore[reportUnusedParameter]
     ) -> bool:
         """Fast-forward this workflow's virtual clock by ``duration``, and wait for it to complete.
 
@@ -489,12 +502,16 @@ class WorkflowEnvironment:
             duration: One-shot advance by this amount (``timedelta`` or
                 seconds as a ``float``). If ``None``, skip time until workflow
                 completion.
+            enable_propagation: Apply the fast-forward's target time to this
+                workflow's children too. Must be non-zero.
 
         Returns:
-            True if the fast-forward transition is observed; False if the
-            workflow terminates first.
+            True if the fast-forward transition is observed.
 
         Raises:
+            ValueError: If ``enable_propagation`` is set without a ``duration``.
+            FastForwardInterruptedError: If the workflow ends before the
+                fast-forward reaches its target.
             RuntimeError: If called on a V1 or non-time-skipping environment.
         """
         raise RuntimeError(
@@ -536,6 +553,165 @@ class WorkflowEnvironment:
         raise RuntimeError(
             "get_time_skipping_info requires a V2 time-skipping environment; "
             "use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def fast_forward_schedule(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+        duration: timedelta | float,  # pyright: ignore[reportUnusedParameter]
+        /,
+        *,
+        timeout: timedelta  # pyright: ignore[reportUnusedParameter]
+        | float
+        | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+        enable_propagation: bool = False,  # pyright: ignore[reportUnusedParameter]
+    ) -> bool:
+        """Advance a schedule's virtual clock by ``duration``, and wait for it.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Args:
+            handle: Target schedule.
+            duration: Advance by this amount (``timedelta``, or seconds as a
+                `float`). Must be positive.
+            timeout: How long to wait for the fast-forward. `None` waits
+                forever.
+            enable_propagation: Apply the fast-forward's target time to the
+                workflows this schedule starts.
+
+        Returns:
+            True once the fast-forward reaches its target; False if it stopped
+            first.
+
+        Raises:
+            ValueError: If ``duration`` is not positive.
+            FastForwardInterruptedError: If the schedule's ``end_at`` falls
+                before the fast-forward's target time.
+            RuntimeError: If called on a V1 or non-time-skipping environment, or
+                if a later fast-forward replaced this one.
+            TimeoutError: If ``timeout`` elapses first.
+        """
+        raise RuntimeError(
+            "fast_forward_schedule requires a V2 time-skipping environment; "
+            "use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def poll_schedule_fast_forward(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+        fast_forward_id: str,  # pyright: ignore[reportUnusedParameter]
+        /,
+        *,
+        timeout: timedelta  # pyright: ignore[reportUnusedParameter]
+        | float
+        | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+    ) -> ScheduleFastForwardPollResult:
+        """Wait for an identified fast-forward on a schedule to finish.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+        :py:meth:`fast_forward_schedule` already waits for the one it issues;
+        this is for waiting on a fast-forward someone else set.
+
+        Args:
+            handle: Target schedule.
+            fast_forward_id: The `FastForwardConfig.id` to wait for.
+            timeout: How long to wait. `None` waits forever.
+
+        Returns:
+            The outcome of the wait.
+
+        Raises:
+            ValueError: If ``fast_forward_id`` is empty.
+            FastForwardInterruptedError: If the schedule's ``end_at`` falls
+                before the fast-forward's target time.
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+            TimeoutError: If ``timeout`` elapses first.
+        """
+        raise RuntimeError(
+            "poll_schedule_fast_forward requires a V2 time-skipping environment; "
+            "use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def set_schedule_time_skipping_config(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+        config: TimeSkippingConfig | None,  # pyright: ignore[reportUnusedParameter]
+        /,
+    ) -> None:
+        """Replace a schedule's time-skipping configuration.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Args:
+            handle: Target schedule.
+            config: Configuration to apply. `None` clears it.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "set_schedule_time_skipping_config requires a V2 time-skipping "
+            "environment; use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def get_schedule_time_skipping_info(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+    ) -> temporalio.common.TimeSkippingInfo | None:
+        """Fetch a schedule's `TimeSkippingInfo` via ``DescribeSchedule``.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Returns:
+            The schedule's time-skipping state, or `None` if time skipping has
+            never been enabled on it.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "get_schedule_time_skipping_info requires a V2 time-skipping "
+            "environment; use WorkflowEnvironment.start_time_skipping_v2()."
+        )
+
+    async def get_schedule_current_time(
+        self,
+        handle: temporalio.client.ScheduleHandle,  # pyright: ignore[reportUnusedParameter]
+    ) -> datetime:
+        """Get a schedule's current virtual time.
+
+        .. warning::
+           This API is experimental and unstable.
+
+        Only supported on time-skipping V2 environments (created via
+        :py:meth:`start_time_skipping_v2`).
+
+        Returns:
+            The schedule's virtual clock, falling back to wall-clock time when
+            it has never had time skipping enabled.
+
+        Raises:
+            RuntimeError: If called on a V1 or non-time-skipping environment.
+        """
+        raise RuntimeError(
+            "get_schedule_current_time requires a V2 time-skipping "
+            "environment; use WorkflowEnvironment.start_time_skipping_v2()."
         )
 
 
@@ -582,6 +758,7 @@ class _HasAServer(WorkflowEnvironment):
         dev_server_download_ttl: timedelta | None = None,
         dev_server_startup_timeout: timedelta | None = None,
         ui_port: int | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> tuple[
         temporalio.bridge.testing.EphemeralServer,
         temporalio.client.Client,
@@ -649,6 +826,7 @@ class _HasAServer(WorkflowEnvironment):
                 rpc_metadata=rpc_metadata,
                 identity=identity,
                 runtime=runtime,
+                stream_config=stream_config,
             )
         except:
             try:
@@ -719,6 +897,7 @@ class _V1WorkflowEnvironment(_HasAServer):
         test_server_extra_args: Sequence[str],
         test_server_download_ttl: timedelta | None,
         test_server_startup_timeout: timedelta | None,
+        stream_config: temporalio.streams.StreamConfig | None,
     ) -> _V1WorkflowEnvironment:
         runtime = runtime or temporalio.runtime.Runtime.default()
         download_ttl_ms = None
@@ -753,6 +932,7 @@ class _V1WorkflowEnvironment(_HasAServer):
                 rpc_metadata=rpc_metadata,
                 identity=identity,
                 runtime=runtime,
+                stream_config=stream_config,
             )
         except:
             try:
@@ -884,8 +1064,12 @@ class _V2WorkflowEnvironment(_HasAServer):
         handle: temporalio.client.WorkflowHandle[Any, Any],
         duration: timedelta | float | None = None,
         /,
+        *,
+        enable_propagation: bool = False,
     ) -> bool:
-        return await self._ts_skipper.fast_forward(handle, duration)
+        return await self._ts_skipper.fast_forward(
+            handle, duration, enable_propagation=enable_propagation
+        )
 
     @contextmanager
     def with_time_skipping_disabled(self) -> Iterator[None]:
@@ -897,6 +1081,51 @@ class _V2WorkflowEnvironment(_HasAServer):
         handle: temporalio.client.WorkflowHandle[Any, Any],
     ) -> temporalio.api.common.v1.TimeSkippingInfo | None:
         return await self._ts_skipper.get_time_skipping_info(handle)
+
+    async def fast_forward_schedule(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        duration: timedelta | float,
+        /,
+        *,
+        timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+        enable_propagation: bool = False,
+    ) -> bool:
+        return await self._ts_skipper.fast_forward_schedule(
+            handle, duration, timeout=timeout, enable_propagation=enable_propagation
+        )
+
+    async def poll_schedule_fast_forward(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        fast_forward_id: str,
+        /,
+        *,
+        timeout: timedelta | float | None = SCHEDULE_FAST_FORWARD_POLL_TIMEOUT,
+    ) -> ScheduleFastForwardPollResult:
+        return await self._ts_skipper.poll_schedule_fast_forward(
+            handle, fast_forward_id, timeout=timeout
+        )
+
+    async def set_schedule_time_skipping_config(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+        config: TimeSkippingConfig | None,
+        /,
+    ) -> None:
+        await self._ts_skipper.set_schedule_time_skipping_config(handle, config)
+
+    async def get_schedule_time_skipping_info(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+    ) -> temporalio.common.TimeSkippingInfo | None:
+        return await self._ts_skipper.get_schedule_time_skipping_info(handle)
+
+    async def get_schedule_current_time(
+        self,
+        handle: temporalio.client.ScheduleHandle,
+    ) -> datetime:
+        return await self._ts_skipper.get_schedule_current_time(handle)
 
 
 class _AssertionErrorInterceptor(

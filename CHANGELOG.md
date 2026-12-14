@@ -7,6 +7,73 @@ This file contains assembled releases only.
 
 # Changelog
 
+## [1.38.0] - 2026-12-08
+
+### Added
+
+- Add `by_alias` to `temporalio.contrib.pydantic.ToJsonOptions` (default `True`) so a converter can serialize Pydantic fields under their names instead of their aliases, restoring round-trips for models whose fields set `serialization_alias` without an alias that validation accepts.
+
+- Add `@temporal_operation(dynamic=True)` for one unnamed Nexus operation fallback per service. The handler and inbound interceptors receive raw `temporalio.common.RawValue` input, reusing Temporal start, result, and cancellation behavior.
+
+- Add Local Activity task metadata for experimental Stream Producers.
+
+- `@temporal_operation` handlers can return a typed payload directly to complete a Nexus Operation synchronously. Explicit `TemporalOperationResult` values continue to support synchronous and asynchronous completion.
+
+- `TLSConfig.verification_server_name` now also accepts a sequence of names. The server certificate is accepted if it is valid for any one of them, for targets whose servers present different certificate names (for example, regional servers behind one global address). Requires `server_root_ca_cert`.
+
+- Add `temporalio.contrib.aws.secrets_manager`, an experimental envconfig extension that loads client credentials (API key or TLS) from AWS Secrets Manager based on secret IDs configured under `profile.<profile>.ext.aws_secrets_manager` in the config file or `TEMPORAL_EXT_AWS_SECRETS_MANAGER_*` environment variables. Fetching directly from AWS (without the Lambda extension) requires the new `boto3` extra.
+- Lambda workers can load client credentials from AWS Secrets Manager: `run_worker` now loads client config with the `temporalio.contrib.aws.secrets_manager` extension, so the API key and TLS cert/key/CA can be configured as secret IDs via `TEMPORAL_EXT_AWS_SECRETS_MANAGER_*` environment variables or `profile.<profile>.ext.aws_secrets_manager` in the config file.
+
+- Added time skipping for schedules, through `Client.create_schedule`, `TimeSkipper` and the time-skipping V2 test environment.
+
+### Changed
+
+- Workflow and Activity tasks that fail because of external storage now report the `EXTERNAL_STORAGE_FAILURE` cause, are counted with `failure_reason="ExternalStorageError"`, and fail with an application failure of type `ExternalStorageError` whose cause is the driver's error.
+- External storage failures, including TMPRL1105 and TMPRL1106, now raise an `ExternalStorageError`, a `TemporalError` whose `cause` is the original error, instead of the original error. This includes an `ApplicationError` raised by a storage driver.
+- A non-retryable `ApplicationError` raised while a worker handles a workflow activation, such as by a storage driver, fails the workflow task again instead of failing the workflow, as it did before external storage was added.
+
+- Core: TLS now uses AWS-LC and prefers `X25519MLKEM768` hybrid post-quantum key exchange, with classical fallback for compatibility. Building an SDK's native bridge from source requires a native C/C++ toolchain; prebuilt SDK packages do not require these build tools.
+- Core: New Core workflow compatibility flags become eligible for automatic adoption at their target Core release, normally the next minor release after introduction. Patch releases do not advance eligibility. New flags are recorded only when a workflow adopts the behavior they control. Build-time opt-ins still apply, and replay honors flags already recorded in history.
+
+- Core: The error logged when worker shutdown times out waiting for slots to be released now names the task queue and how many workflow, activity, and local activity slots were still held.
+
+### :boom: Breaking Changes
+
+- **Experimental**: `@temporalio.nexus.temporal_operation` handlers no longer receive `ctx`: start handlers take `(self, client, input)`, and typed cancel overrides take `(self, options)`.
+- `TemporalStartOperationContext` and `TemporalCancelOperationContext` are removed. Read `service`, `operation`, and `request_id` from `temporalio.nexus.info()`, and task cancellation from `temporalio.nexus.task_cancellation()`.
+- To read incoming Nexus headers, use `input.ctx.headers` in a `NexusOperationInboundInterceptor`.
+
+- The workflow sandbox now raises `RestrictedWorkflowAccessError` when workflow code calls `asyncio.as_completed()` or `asyncio.wait()`, instead of only warning. Use the deterministic `workflow.as_completed()` and `workflow.wait()` instead.
+
+- The built-in `__temporal_workflow_metadata` query may now result in failures if a worker's custom payload converter does not pass `RawValue` payloads through unchanged, as required by `PayloadConverter.to_payloads`. Converters built on `CompositePayloadConverter`, including `DefaultPayloadConverter` and the Pydantic converter, already support this behavior and require no changes.
+
+- **Experimental**: The third type argument of `temporalio.nexus.TemporalOperationStartHandlerFunc` is now the start method's whole return type instead of its payload type. Write `TemporalOperationStartHandlerFunc[MyService, MyInput, TemporalOperationResult[MyOutput]]` for a handler that returns a wrapper, or `TemporalOperationStartHandlerFunc[MyService, MyInput, MyOutput]` for one that returns its payload directly.
+
+### Fixed
+
+- Core: Task polls now measure the 60-second grace for non-retryable errors from the first such error, not from the start of the poll. An error ending a long poll no longer stops the worker at once.
+- Core: Avoid an extra task poll when shutdown races with a task slot becoming available.
+- Core: A cancellation request for an already terminated Child Workflow no longer fails the parent Workflow Task.
+- Core: Canceling an external Workflow Signal whose delivery has already failed no longer fails the sending Workflow Task.
+- Core: Cancelling a child workflow after it has continued-as-new now requests cancellation of the child's latest run rather than the original run, so the cancellation takes effect.
+
+- The built-in `__temporal_workflow_metadata` query now encodes its result with the default payload converter, allowing the UI and CLI to read workflow metadata even when the worker's payload converter cannot serialize protobuf. The configured payload codec still applies.
+
+- `WorkflowHandle.describe()` no longer raises `ValueError` for a paused workflow; `WorkflowExecutionStatus` now includes `PAUSED`.
+
+- **Experimental**: Standalone Nexus operations started with `USE_EXISTING` now attach `completion_callbacks` to an already-running operation instead of silently dropping them.
+
+- Core: A failed History fetch for an uncached legacy query no longer sends its token to the Workflow Task failure RPC, which the server rejects.
+- Core: Replayed Local Activity timeouts now report an Activity failure with the timeout as its cause, matching live execution.
+- Core: With `WorkflowErrorType::Nondeterminism` in `workflow_failure_errors`, a workflow that lang fails for nondeterminism during replay now fails once, with lang's failure, and the completion has only that `FailWorkflowExecution` command. Previously, the next event in history could replace that failure with a nondeterminism error from Core, or add a second terminal command after it, which the server refused, so the workflow task timed out and later attempts failed it without failing the workflow. A nondeterminism error that Core finds during replay no longer sends lang's commands of the replayed task, such as its `CompleteWorkflowExecution`, next to Core's fail command.
+- Core: When configured to fail workflows on nondeterminism, report the failure even if replay still needs more history pages.
+- Core: Calling into a worker after its shutdown has been finalized, such as completing or heartbeating an activity that finishes late, now returns an error instead of aborting the process.
+- Core: Workflow task heartbeats sent while a Local Activity runs now report the Workflow's versioning behavior instead of the worker's default. Previously, a Pinned Workflow on a worker defaulting to Auto-Upgrade could be moved to a new Worker Deployment Version and fail with a nondeterminism error.
+
+- **Experimental**: Exiting a `WorkflowStreamClient` context manager no longer swallows a cancellation of the task running the exit, so an Activity that publishes through it stops when cancelled, such as on worker shutdown.
+
+- External storage now applies to headers when `header_codec_behavior` does not codec-encode them, so large headers are offloaded and stored header references are retrieved.
+
 ## [1.37.0] - 2026-11-24
 
 ### Added

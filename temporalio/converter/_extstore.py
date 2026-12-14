@@ -10,13 +10,21 @@ import contextvars
 import dataclasses
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Coroutine, Generator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Generator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, ClassVar, TypeVar
 
 from typing_extensions import Self
 
+import temporalio.exceptions
 from temporalio.api.common.v1 import Payload, Payloads
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
 from temporalio.converter._payload_converter import (
@@ -32,11 +40,9 @@ _REFERENCE_MESSAGE_TYPE = ExternalStorageReference.DESCRIPTOR.full_name.encode()
 # _REFERENCE_ENCODING could be any value. The presence of the _REFERENCE_MARKER_KEY
 # with a value of b"true" is used to reliably identify such payloads.
 _REFERENCE_MARKER_KEY = "__temporal_external_storage_reference"
-# Writing marked, codec-encoded references is off until a release that can read
-# them has been out long enough for workers to upgrade: workers on earlier
-# versions cannot read encoded references. Reading is always on. Set to True in a
-# later release to start writing them.
-_ENCODE_STORAGE_REFERENCES = False
+# Tests set this to False to write the plain, unmarked references that histories
+# written before references were encoded hold.
+_ENCODE_STORAGE_REFERENCES = True
 
 
 @dataclass
@@ -293,6 +299,25 @@ class StorageDriver(ABC):
         raise NotImplementedError
 
 
+class ExternalStorageError(temporalio.exceptions.TemporalError):
+    """A failure to store, retrieve, or decode an externally stored payload.
+
+    Workers report a task that fails with one as failed because of external
+    storage. The error that caused it, if any, is its
+    :py:attr:`temporalio.exceptions.TemporalError.cause`.
+    """
+
+
+@contextlib.asynccontextmanager
+async def _external_storage_errors(message: str) -> AsyncIterator[None]:
+    try:
+        yield
+    except ExternalStorageError:
+        raise
+    except Exception as err:
+        raise ExternalStorageError(message) from err
+
+
 class StorageWarning(RuntimeWarning):
     """Warning for external storage issues.
 
@@ -315,6 +340,10 @@ class _StorageReference:
 @dataclass(frozen=True)
 class ExternalStorage:
     """Configuration for external storage behavior.
+
+    The references that replace stored payloads are encoded with
+    :py:attr:`temporalio.converter.DataConverter.payload_codec`, like any
+    other payload.
 
     .. warning::
         This API is experimental.
@@ -442,6 +471,7 @@ class ExternalStorage:
         )
         return result
 
+    @_external_storage_errors("External storage store failed")
     async def _store_payload(self, payload: Payload) -> Payload:
         start_time = time.monotonic()
 
@@ -476,6 +506,7 @@ class ExternalStorage:
         for i, payload in enumerate(stored_payloads):
             payloads.payloads[i].CopyFrom(payload)
 
+    @_external_storage_errors("External storage store failed")
     async def _store_payload_sequence(
         self,
         payloads: Sequence[Payload],
@@ -592,6 +623,7 @@ class ExternalStorage:
         for i, payload in enumerate(stored_payloads):
             payloads.payloads[i].CopyFrom(payload)
 
+    @_external_storage_errors("External storage retrieve failed")
     async def _retrieve_payload_sequence(
         self,
         payloads: Sequence[Payload],
