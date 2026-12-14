@@ -3,10 +3,11 @@ import contextlib
 import dataclasses
 import json
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -734,6 +735,272 @@ async def test_extstore_reference_payloads_codec_encoded_in_history(
     await Replayer(
         workflows=[ExtStoreWorkflow], data_converter=data_converter
     ).replay_workflow(history)
+
+
+class ContextKeyedCodec(PayloadCodec, WithSerializationContext):
+    """Only decodes a payload under the serialization context it was encoded
+    with, as a codec keyed by context does. Other payloads pass through, so a
+    reference decoded with the wrong context is not a reference."""
+
+    def __init__(self, context: SerializationContext | None = None) -> None:
+        # A workflow schedules an activity before it has an ID.
+        if isinstance(context, ActivitySerializationContext):
+            context = dataclasses.replace(context, activity_id=None)
+        self._context = repr(context).encode()
+
+    def with_context(self, context: SerializationContext) -> "ContextKeyedCodec":
+        return ContextKeyedCodec(context)
+
+    async def encode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        return [
+            Payload(
+                metadata={
+                    "encoding": b"binary/context-keyed",
+                    "context": self._context,
+                },
+                data=p.SerializeToString(),
+            )
+            for p in payloads
+        ]
+
+    async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        results = []
+        for p in payloads:
+            if (
+                p.metadata.get("encoding") != b"binary/context-keyed"
+                or p.metadata.get("context") != self._context
+            ):
+                results.append(p)
+                continue
+            inner = Payload()
+            inner.ParseFromString(p.data)
+            results.append(inner)
+        return results
+
+
+CONTEXT_KEYED_HEADER = "header-value"
+
+
+def _context_keyed_header() -> dict[str, Payload]:
+    return {
+        "h": temporalio.converter.default().payload_converter.to_payload(
+            CONTEXT_KEYED_HEADER
+        )
+    }
+
+
+def _assert_context_keyed_header(headers: Mapping[str, Payload]) -> None:
+    assert (
+        temporalio.converter.default().payload_converter.from_payload(headers["h"])
+        == CONTEXT_KEYED_HEADER
+    )
+
+
+@activity.defn
+async def context_keyed_activity(value: str) -> str:
+    return value
+
+
+@workflow.defn
+class ContextKeyedChildWorkflow:
+    @workflow.run
+    async def run(self, value: str) -> str:
+        return value
+
+
+@workflow.defn
+class ContextKeyedWorkflow:
+    def __init__(self) -> None:
+        self._signal: str | None = None
+
+    @workflow.run
+    async def run(self, value: str) -> list[str]:
+        activity_result = await workflow.execute_activity(
+            context_keyed_activity, value, start_to_close_timeout=timedelta(seconds=10)
+        )
+        local_activity_result = await workflow.execute_local_activity(
+            context_keyed_activity, value, start_to_close_timeout=timedelta(seconds=10)
+        )
+        child_result = await workflow.execute_child_workflow(
+            ContextKeyedChildWorkflow.run, value
+        )
+        await workflow.wait_condition(lambda: self._signal is not None)
+        assert self._signal is not None
+        return [activity_result, local_activity_result, child_result, self._signal]
+
+    @workflow.signal
+    def finish(self, value: str) -> None:
+        self._signal = value
+
+    @workflow.query
+    def echo(self, value: str) -> str:
+        return value
+
+    @workflow.update
+    def echo_update(self, value: str) -> str:
+        return value
+
+
+class ContextKeyedHeaderClientInterceptor(temporalio.client.Interceptor):
+    def intercept_client(
+        self, next: temporalio.client.OutboundInterceptor
+    ) -> temporalio.client.OutboundInterceptor:
+        return ContextKeyedHeaderClientOutboundInterceptor(next)
+
+
+class ContextKeyedHeaderClientOutboundInterceptor(
+    temporalio.client.OutboundInterceptor
+):
+    async def start_workflow(
+        self, input: temporalio.client.StartWorkflowInput
+    ) -> WorkflowHandle:
+        input.headers = _context_keyed_header()
+        return await super().start_workflow(input)
+
+    async def signal_workflow(
+        self, input: temporalio.client.SignalWorkflowInput
+    ) -> None:
+        input.headers = _context_keyed_header()
+        await super().signal_workflow(input)
+
+    async def query_workflow(self, input: temporalio.client.QueryWorkflowInput) -> Any:
+        input.headers = _context_keyed_header()
+        return await super().query_workflow(input)
+
+    async def start_workflow_update(
+        self, input: temporalio.client.StartWorkflowUpdateInput
+    ) -> temporalio.client.WorkflowUpdateHandle[Any]:
+        input.headers = _context_keyed_header()
+        return await super().start_workflow_update(input)
+
+
+class ContextKeyedHeaderWorkerInterceptor(temporalio.worker.Interceptor):
+    """Puts a header on every scheduled activity and child workflow, and checks
+    that each header arrives intact."""
+
+    def intercept_activity(
+        self, next: temporalio.worker.ActivityInboundInterceptor
+    ) -> temporalio.worker.ActivityInboundInterceptor:
+        return ContextKeyedHeaderActivityInboundInterceptor(
+            super().intercept_activity(next)
+        )
+
+    def workflow_interceptor_class(
+        self, input: temporalio.worker.WorkflowInterceptorClassInput
+    ) -> type[temporalio.worker.WorkflowInboundInterceptor] | None:
+        return ContextKeyedHeaderWorkflowInboundInterceptor
+
+
+class ContextKeyedHeaderActivityInboundInterceptor(
+    temporalio.worker.ActivityInboundInterceptor
+):
+    async def execute_activity(
+        self, input: temporalio.worker.ExecuteActivityInput
+    ) -> object:
+        _assert_context_keyed_header(input.headers)
+        return await super().execute_activity(input)
+
+
+class ContextKeyedHeaderWorkflowInboundInterceptor(
+    temporalio.worker.WorkflowInboundInterceptor
+):
+    def init(self, outbound: temporalio.worker.WorkflowOutboundInterceptor) -> None:
+        super().init(ContextKeyedHeaderWorkflowOutboundInterceptor(outbound))
+
+    async def execute_workflow(
+        self, input: temporalio.worker.ExecuteWorkflowInput
+    ) -> object:
+        _assert_context_keyed_header(input.headers)
+        return await super().execute_workflow(input)
+
+    async def handle_signal(self, input: temporalio.worker.HandleSignalInput) -> None:
+        _assert_context_keyed_header(input.headers)
+        await super().handle_signal(input)
+
+    async def handle_query(self, input: temporalio.worker.HandleQueryInput) -> Any:
+        _assert_context_keyed_header(input.headers)
+        return await super().handle_query(input)
+
+    async def handle_update_handler(
+        self, input: temporalio.worker.HandleUpdateInput
+    ) -> Any:
+        _assert_context_keyed_header(input.headers)
+        return await super().handle_update_handler(input)
+
+
+class ContextKeyedHeaderWorkflowOutboundInterceptor(
+    temporalio.worker.WorkflowOutboundInterceptor
+):
+    def start_activity(
+        self, input: temporalio.worker.StartActivityInput
+    ) -> workflow.ActivityHandle:
+        input.headers = _context_keyed_header()
+        return super().start_activity(input)
+
+    def start_local_activity(
+        self, input: temporalio.worker.StartLocalActivityInput
+    ) -> workflow.ActivityHandle:
+        input.headers = _context_keyed_header()
+        return super().start_local_activity(input)
+
+    async def start_child_workflow(
+        self, input: temporalio.worker.StartChildWorkflowInput
+    ) -> workflow.ChildWorkflowHandle:
+        input.headers = _context_keyed_header()
+        return await super().start_child_workflow(input)
+
+
+@pytest.mark.usefixtures("encode_storage_references")
+async def test_extstore_references_decode_with_the_context_they_were_encoded_with(
+    env: WorkflowEnvironment,
+) -> None:
+    """Every payload, headers included, is stored, and its reference is encoded
+    by a codec that only decodes under the context it encoded with, so the
+    workflow only completes if each reference is encoded and decoded with the
+    context of the request or event that carries it. Nothing is cached, so each
+    task replays the whole history."""
+    data_converter = dataclasses.replace(
+        temporalio.converter.default(),
+        payload_codec=ContextKeyedCodec(),
+        external_storage=ExternalStorage(
+            drivers=[InMemoryTestDriver()], payload_size_threshold=1
+        ),
+    )
+    client = await env.connect_client(
+        data_converter=data_converter,
+        interceptors=[ContextKeyedHeaderClientInterceptor()],
+    )
+    async with new_worker(
+        client,
+        ContextKeyedWorkflow,
+        ContextKeyedChildWorkflow,
+        activities=[context_keyed_activity],
+        interceptors=[ContextKeyedHeaderWorkerInterceptor()],
+        max_cached_workflows=0,
+    ) as worker:
+        handle = await client.start_workflow(
+            ContextKeyedWorkflow.run,
+            "value",
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            # A reference decoded with the wrong context fails the task until
+            # the run times out.
+            run_timeout=timedelta(seconds=30),
+        )
+        assert await handle.query(ContextKeyedWorkflow.echo, "query") == "query"
+        assert (
+            await handle.execute_update(ContextKeyedWorkflow.echo_update, "update")
+            == "update"
+        )
+        await handle.signal(ContextKeyedWorkflow.finish, "signal")
+        assert await handle.result() == ["value", "value", "value", "signal"]
+
+    history = await handle.fetch_history()
+    header = history.events[0].workflow_execution_started_event_attributes.header
+    assert header.fields["h"].metadata["encoding"] == b"binary/context-keyed"
+    assert (
+        header.fields["h"].metadata["__temporal_external_storage_reference"] == b"true"
+    )
 
 
 class ReferenceContextRecordingCodec(PayloadCodec, WithSerializationContext):
