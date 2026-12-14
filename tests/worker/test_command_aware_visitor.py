@@ -8,9 +8,9 @@ from temporalio.bridge.proto.workflow_activation import workflow_activation_pb2
 from temporalio.bridge.proto.workflow_commands import workflow_commands_pb2
 from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
 
-# The command-aware passes skip the Record bodies of these protos, and the Worker
-# encodes them in their own step, so they need no command context.
-_STREAM_BODY_PROTOS = {"AppendToStream"}
+# The command-aware passes skip the Record bodies of these protos, and the Worker runs
+# the codec on them in their own step, so they need no command context.
+_STREAM_BODY_PROTOS = {"AppendToStream", "ResolveStreamRead"}
 
 
 def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():

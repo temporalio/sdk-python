@@ -18,12 +18,16 @@ from temporalio.api.common.v1.message_pb2 import (
     SearchAttributes,
 )
 from temporalio.api.failure.v1.message_pb2 import ApplicationFailureInfo, Failure
+from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
 from temporalio.api.sdk.v1.user_metadata_pb2 import UserMetadata
+from temporalio.api.stream.v1 import StreamRecord
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
 from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import (
     InitializeWorkflow,
     ResolveStreamAppend,
+    ResolveStreamRead,
+    StreamPage,
     WorkflowActivation,
     WorkflowActivationJob,
 )
@@ -50,6 +54,7 @@ from temporalio.converter import (
     StorageDriverRetrieveContext,
     StorageDriverStoreContext,
 )
+from temporalio.converter._extstore import _REFERENCE_MARKER_KEY
 from temporalio.nexus.system.stream_service import workflow as stream_service_workflow
 from tests.helpers.streams import CodecCall, ContextCodec, wrapped
 from tests.worker.test_workflow import SimpleCodec
@@ -181,28 +186,65 @@ async def test_stream_bodies_skipped_on_request():
     assert not any("visited" in body.metadata for body in bodies)
 
 
+def _stream_failure() -> Failure:
+    return Failure(
+        message="fenced",
+        application_failure_info=ApplicationFailureInfo(
+            type="stream_fenced",
+            details=Payloads(payloads=[Payload(data=b"details")]),
+        ),
+    )
+
+
 async def test_core_built_stream_failure_not_visited():
     act = WorkflowActivation(
         jobs=[
             WorkflowActivationJob(
                 resolve_stream_append=ResolveStreamAppend(
+                    seq=1, failed=_stream_failure()
+                )
+            ),
+            WorkflowActivationJob(
+                resolve_stream_read=ResolveStreamRead(seq=2, failed=_stream_failure())
+            ),
+        ]
+    )
+
+    await PayloadVisitor().visit(Visitor(), act)
+    for failure in [
+        act.jobs[0].resolve_stream_append.failed,
+        act.jobs[1].resolve_stream_read.failed,
+    ]:
+        [details] = failure.application_failure_info.details.payloads
+        assert "visited" not in details.metadata
+
+
+async def test_stream_read_bodies_skipped_on_request():
+    original = WorkflowActivation(
+        jobs=[
+            WorkflowActivationJob(
+                resolve_stream_read=ResolveStreamRead(
                     seq=1,
-                    failed=Failure(
-                        message="fenced",
-                        application_failure_info=ApplicationFailureInfo(
-                            type="stream_fenced",
-                            details=Payloads(payloads=[Payload(data=b"details")]),
-                        ),
+                    page=StreamPage(
+                        records=[
+                            StreamRecord(body=Payload(data=b"body1")),
+                            StreamRecord(body=Payload(data=b"body2")),
+                        ]
                     ),
                 )
             )
         ]
     )
 
+    act = original.__deepcopy__()
     await PayloadVisitor().visit(Visitor(), act)
-    failure = act.jobs[0].resolve_stream_append.failed
-    [details] = failure.application_failure_info.details.payloads
-    assert "visited" not in details.metadata
+    records = act.jobs[0].resolve_stream_read.page.records
+    assert all("visited" in record.body.metadata for record in records)
+
+    act = original.__deepcopy__()
+    await PayloadVisitor(skip_stream_bodies=True).visit(Visitor(), act)
+    records = act.jobs[0].resolve_stream_read.page.records
+    assert not any("visited" in record.body.metadata for record in records)
 
 
 async def test_visit_payloads_on_other_commands():
@@ -633,6 +675,7 @@ async def test_bridge_encoding():
 class _RecordingDriver(StorageDriver):
     def __init__(self) -> None:
         self.stored: list[tuple[StorageDriverStoreContext, Payload]] = []
+        self.retrieved = 0
 
     def name(self) -> str:
         return "recording"
@@ -653,7 +696,8 @@ class _RecordingDriver(StorageDriver):
         context: StorageDriverRetrieveContext,
         claims: Sequence[StorageDriverClaim],
     ) -> list[Payload]:
-        raise NotImplementedError
+        self.retrieved += len(claims)
+        return [self.stored[int(claim.claim_data["key"])][1] for claim in claims]
 
 
 def _append_completion(*commands: WorkflowCommand) -> WorkflowActivationCompletion:
@@ -772,3 +816,105 @@ def test_stream_operations_declare_no_context_or_storage_target():
         ]
         assert operation_info.serialization_context is None
         assert operation_info.storage_target is None
+
+
+async def test_bridge_decoding_stream_bodies():
+    calls: list[CodecCall] = []
+    driver = _RecordingDriver()
+    context_free = temporalio.converter.DataConverter(
+        payload_codec=ContextCodec(calls),
+        external_storage=ExternalStorage(drivers=[driver], payload_size_threshold=0),
+    )
+    context = temporalio.converter.WorkflowSerializationContext(
+        namespace="default", workflow_id="workflow-id"
+    )
+    to_payload = temporalio.converter.PayloadConverter.default.to_payload
+    reference = to_payload(ExternalStorageReference(driver_name=driver.name()))
+    marked = Payload.FromString(reference.SerializeToString())
+    marked.metadata[_REFERENCE_MARKER_KEY] = b"true"
+    bodies = [wrapped(Payload(data=b"body")), reference, marked]
+    act = _read_activation(bodies)
+
+    await temporalio.bridge.worker.decode_activation(
+        act,
+        context_free.with_context(context),
+        True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=context_free,
+    )
+
+    # Each body gets its own codec call with no context, and bodies that look like
+    # references stay out of external storage
+    assert calls == [("decode", None, 1)] * 3
+    assert driver.retrieved == 0
+    records = act.jobs[0].resolve_stream_read.page.records
+    assert [record.body for record in records] == [
+        Payload(data=b"body"),
+        reference,
+        marked,
+    ]
+
+
+async def test_bridge_decoding_stream_bodies_follow_operation_definition(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    operation_info = stream_service_workflow.__nexus_operation_registry__[
+        ("temporal.api.streamservice.v1.StreamService", "ReadRecords")
+    ]
+    context = temporalio.converter.WorkflowSerializationContext(
+        namespace="default", workflow_id="stream-owner"
+    )
+    target = temporalio.converter.StorageDriverWorkflowInfo(
+        namespace="default", id="stream-owner"
+    )
+    requests: list[ResolveStreamRead] = []
+
+    def serialization_context(
+        request: ResolveStreamRead,
+    ) -> temporalio.converter.SerializationContext:
+        requests.append(request)
+        return context
+
+    monkeypatch.setattr(operation_info, "serialization_context", serialization_context)
+    monkeypatch.setattr(operation_info, "storage_target", lambda _: target)
+    calls: list[CodecCall] = []
+    driver = _RecordingDriver()
+    converter = temporalio.converter.DataConverter(
+        payload_codec=ContextCodec(calls),
+        external_storage=ExternalStorage(drivers=[driver], payload_size_threshold=0),
+    )
+    writer = converter.with_context(context)
+    [body] = await writer._encode_payload_sequence([Payload(data=b"body")])
+    [body] = await writer._external_store_payload_sequence([body])
+    [body] = await writer._encode_reference_payload_sequence([body])
+    act = _read_activation([body])
+    calls.clear()
+
+    await temporalio.bridge.worker.decode_activation(
+        act,
+        converter,
+        True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=converter,
+    )
+
+    assert requests == [act.jobs[0].resolve_stream_read]
+    assert calls and all(call[1] == context and call[2] == 1 for call in calls)
+    assert driver.retrieved == 1
+    [record] = act.jobs[0].resolve_stream_read.page.records
+    assert record.body == Payload(data=b"body")
+
+
+def _read_activation(bodies: Sequence[Payload]) -> WorkflowActivation:
+    return WorkflowActivation(
+        jobs=[
+            WorkflowActivationJob(
+                resolve_stream_read=ResolveStreamRead(
+                    seq=1,
+                    page=StreamPage(
+                        records=[StreamRecord(body=body) for body in bodies]
+                    ),
+                )
+            )
+        ]
+    )

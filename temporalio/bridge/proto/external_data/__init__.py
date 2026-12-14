@@ -5,6 +5,9 @@ from .external_data_pb2 import (
     StreamAppendOffsets,
     StreamAppendResult,
     StreamFailure,
+    StreamReadMarkerData,
+    StreamReadPage,
+    StreamReadResult,
 )
 
 __all__ = [
@@ -14,4 +17,7 @@ __all__ = [
     "StreamAppendOffsets",
     "StreamAppendResult",
     "StreamFailure",
+    "StreamReadMarkerData",
+    "StreamReadPage",
+    "StreamReadResult",
 ]

@@ -23,6 +23,7 @@ import temporalio.api.enums.v1.failed_cause_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.nexus.v1.message_pb2
+import temporalio.api.stream.v1.message_pb2
 import temporalio.api.update.v1.message_pb2
 import temporalio.bridge.proto.activity_result.activity_result_pb2
 import temporalio.bridge.proto.child_workflow.child_workflow_pb2
@@ -255,6 +256,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
     RESOLVE_NEXUS_OPERATION_START_FIELD_NUMBER: builtins.int
     RESOLVE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     RESOLVE_STREAM_APPEND_FIELD_NUMBER: builtins.int
+    RESOLVE_STREAM_READ_FIELD_NUMBER: builtins.int
     REMOVE_FROM_CACHE_FIELD_NUMBER: builtins.int
     @property
     def initialize_workflow(self) -> global___InitializeWorkflow:
@@ -334,6 +336,10 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         """A Stream append resolved."""
 
     @property
+    def resolve_stream_read(self) -> global___ResolveStreamRead:
+        """A Stream read resolved."""
+
+    @property
     def remove_from_cache(self) -> global___RemoveFromCache:
         """Remove the workflow identified by the [WorkflowActivation] containing this job from the
         cache after performing the activation. It is guaranteed that this will be the only job
@@ -363,6 +369,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         resolve_nexus_operation_start: global___ResolveNexusOperationStart | None = ...,
         resolve_nexus_operation: global___ResolveNexusOperation | None = ...,
         resolve_stream_append: global___ResolveStreamAppend | None = ...,
+        resolve_stream_read: global___ResolveStreamRead | None = ...,
         remove_from_cache: global___RemoveFromCache | None = ...,
     ) -> None: ...
     def HasField(
@@ -398,6 +405,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_signal_external_workflow",
             "resolve_stream_append",
             b"resolve_stream_append",
+            "resolve_stream_read",
+            b"resolve_stream_read",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -439,6 +448,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_signal_external_workflow",
             "resolve_stream_append",
             b"resolve_stream_append",
+            "resolve_stream_read",
+            b"resolve_stream_read",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -467,6 +478,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             "resolve_nexus_operation_start",
             "resolve_nexus_operation",
             "resolve_stream_append",
+            "resolve_stream_read",
             "remove_from_cache",
         ]
         | None
@@ -1737,3 +1749,76 @@ class StreamAppended(google.protobuf.message.Message):
     ) -> None: ...
 
 global___StreamAppended = StreamAppended
+
+@typing.final
+class ResolveStreamRead(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    PAGE_FIELD_NUMBER: builtins.int
+    FAILED_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `ReadStream` command."""
+    @property
+    def page(self) -> global___StreamPage: ...
+    @property
+    def failed(self) -> temporalio.api.failure.v1.message_pb2.Failure:
+        """The read failed. The failure has the same form as a `ResolveStreamAppend` failure."""
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        page: global___StreamPage | None = ...,
+        failed: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "failed", b"failed", "page", b"page", "status", b"status"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "failed", b"failed", "page", b"page", "seq", b"seq", "status", b"status"
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["status", b"status"]
+    ) -> typing.Literal["page", "failed"] | None: ...
+
+global___ResolveStreamRead = ResolveStreamRead
+
+@typing.final
+class StreamPage(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    RECORDS_FIELD_NUMBER: builtins.int
+    WAIT_CUT_FIELD_NUMBER: builtins.int
+    wait_cut: builtins.bool
+    """Set if the page is empty because the read time of the Workflow Task cut the read's wait
+    short. A reader that still wants a Record reads again from the same `after_offset`.
+    """
+    @property
+    def records(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        temporalio.api.stream.v1.message_pb2.StreamRecord
+    ]:
+        """In Stream order. Empty if no Record arrived while the read waited."""
+
+    def __init__(
+        self,
+        *,
+        records: collections.abc.Iterable[
+            temporalio.api.stream.v1.message_pb2.StreamRecord
+        ]
+        | None = ...,
+        wait_cut: builtins.bool = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["records", b"records", "wait_cut", b"wait_cut"]
+    ) -> None: ...
+
+global___StreamPage = StreamPage
