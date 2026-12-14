@@ -1845,13 +1845,12 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         self,
         source: Mapping[str, temporalio.api.common.v1.Payload] | None,
         dest: MessageMap[str, temporalio.api.common.v1.Payload],
-        request_data_converter: temporalio.converter.DataConverter,
+        data_converter: temporalio.converter.DataConverter,
     ) -> None:
         await _apply_headers(
             source,
             dest,
             self._client.config(active_config=True)["header_codec_behavior"]
             == HeaderCodecBehavior.CODEC,
-            self._targetless_data_converter,
-            request_data_converter,
+            data_converter,
         )
