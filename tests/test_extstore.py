@@ -425,7 +425,6 @@ class RecordingPayloadCodec(PayloadCodec):
         return results
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 class TestPayloadCodecWithExternalStorage:
     """Tests for interaction between DataConverter.payload_codec and external storage."""
 
@@ -676,9 +675,10 @@ class TestPayloadCodecWithExternalStorage:
             await DataConverter().decode(encoded, [str])
 
 
-async def test_references_written_unencoded_and_unmarked_by_default():
-    """Until writing encoded references is turned on, references are written as
-    in earlier releases: unencoded and unmarked, even with a codec configured."""
+@pytest.mark.usefixtures("plain_storage_references")
+async def test_plain_references_are_unencoded_and_unmarked():
+    """With encoded writes off, references are written as in earlier releases:
+    unencoded and unmarked, even with a codec configured, and still read back."""
     driver = InMemoryTestDriver()
     converter = DataConverter(
         payload_codec=RecordingPayloadCodec("binary/dc-encoded"),
@@ -695,16 +695,13 @@ async def test_references_written_unencoded_and_unmarked_by_default():
 async def test_encoded_references_read_while_writing_them_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Encoded references written by a later release can be read before writing
-    them is turned on."""
+    """A client or worker that writes plain references still reads encoded
+    ones."""
     converter = DataConverter(
         payload_codec=RecordingPayloadCodec("binary/dc-encoded"),
         external_storage=ExternalStorage(
             drivers=[InMemoryTestDriver()], payload_size_threshold=50
         ),
-    )
-    monkeypatch.setattr(
-        temporalio.converter._extstore, "_ENCODE_STORAGE_REFERENCES", True
     )
     encoded = await converter.encode(["x" * 200])
     assert encoded[0].metadata.get("encoding") == b"binary/dc-encoded"
@@ -746,7 +743,6 @@ class ReferenceFailingCodec(RecordingPayloadCodec):
         return decoded
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 class TestReferenceCodecFailures:
     """A codec failing on a reference fails like it does on any other payload,
     not as an external storage error."""
