@@ -36,6 +36,7 @@ from temporalio.nexus.system.stream_service.client import (
 )
 
 # END GENERATED NEXUS SYSTEM EXPORTS
+from ._appender import BufferedAppender
 from ._errors import StreamError
 from ._producer import current_producer
 from ._store import (
@@ -47,6 +48,7 @@ from ._store import (
 )
 
 __all__ = [
+    "BufferedAppender",
     "StreamConfig",
     "StreamError",
     "StreamSelectContext",

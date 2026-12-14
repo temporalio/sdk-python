@@ -1,0 +1,1 @@
+Add the experimental `temporalio.streams.BufferedAppender`, which batches the appends of client, Activity and Workflow code. In Workflow code it takes a Workflow Stream, and `append` works only inside `async with`.
