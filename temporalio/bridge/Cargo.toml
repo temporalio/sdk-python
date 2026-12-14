@@ -46,6 +46,7 @@ temporalio-common = { version = "1.4.0", path = "./sdk-core/crates/common", feat
     "envconfig", "otel"
 ]}
 temporalio-sdk-core = { version = "0.13.0", path = "./sdk-core/crates/sdk-core", features = [
+    "disable_workflow_task_chunking",
     "ephemeral-server",
     "envconfig",
     "prometheus",
