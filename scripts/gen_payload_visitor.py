@@ -22,6 +22,17 @@ from temporalio.bridge.proto.workflow_completion.workflow_completion_pb2 import 
 )
 from temporalio.converter._payload_converter import _get_transfer_type_converter
 
+# The visitor option that skips each field, by message and field name. Headers and
+# search attributes are skipped by field name alone.
+SKIP_OPTIONS: dict[tuple[str, str], str] = {
+    ("coresdk.workflow_commands.AppendToStream", "bodies"): "skip_stream_bodies",
+}
+
+# Core builds these failures itself, so their payloads never went through a codec.
+CORE_BUILT_FAILURES: set[tuple[str, str]] = {
+    ("coresdk.workflow_activation.ResolveStreamAppend", "failed"),
+}
+
 
 def discover_system_nexus_services() -> list[type]:
     services: list[type] = []
@@ -94,6 +105,7 @@ def emit_loop(
     field_name: str,
     iter_expr: str,
     child_method: str,
+    skip_option: str | None,
 ) -> str:
     # Emit a for-loop with direct await, with optional skip guard
     inner = (
@@ -101,33 +113,36 @@ def emit_loop(
         f"                await self._visit_{child_method}(fs, v)"
     )
     if field_name == "headers":
-        return f"        if not self.skip_headers:\n            {inner}"
+        skip_option = "skip_headers"
     elif field_name == "search_attributes":
-        return f"        if not self.skip_search_attributes:\n            {inner}"
-    else:
-        return f"        {inner}"
+        skip_option = "skip_search_attributes"
+    if skip_option:
+        return f"        if not self.{skip_option}:\n            {inner}"
+    return f"        {inner}"
 
 
 def emit_singular(
-    field_name: str, access_expr: str, child_method: str, presence_word: str | None
+    field_name: str,
+    access_expr: str,
+    child_method: str,
+    presence_word: str | None,
+    skip_option: str | None,
 ) -> str:
     # Emit a direct await self._visit_...() with optional HasField check and skip guard
+    if field_name == "headers":
+        skip_option = "skip_headers"
     if presence_word:
-        if field_name == "headers":
-            return (
-                "        if not self.skip_headers:\n"
-                f'            {presence_word} o.HasField("{field_name}"):\n'
-                f"                await self._visit_{child_method}(fs, {access_expr})"
-            )
-        else:
-            return (
-                f'        {presence_word} o.HasField("{field_name}"):\n'
-                f"            await self._visit_{child_method}(fs, {access_expr})"
-            )
+        # The guard joins the HasField check, so the next field of a oneof still
+        # follows it.
+        guard = f"not self.{skip_option} and " if skip_option else ""
+        return (
+            f'        {presence_word} {guard}o.HasField("{field_name}"):\n'
+            f"            await self._visit_{child_method}(fs, {access_expr})"
+        )
     else:
-        if field_name == "headers":
+        if skip_option:
             return (
-                "        if not self.skip_headers:\n"
+                f"        if not self.{skip_option}:\n"
                 f"            await self._visit_{child_method}(fs, {access_expr})"
             )
         else:
@@ -182,6 +197,7 @@ class PayloadVisitor:
         *,
         skip_search_attributes: bool = False,
         skip_headers: bool = False,
+        skip_stream_bodies: bool = False,
         concurrency_limit: int = 1,
     ):
         \"\"\"Creates a new payload visitor.
@@ -189,6 +205,8 @@ class PayloadVisitor:
         Args:
             skip_search_attributes: If True, search attributes are not visited.
             skip_headers: If True, headers are not visited.
+            skip_stream_bodies: If True, the Record bodies of Workflow Stream
+                commands and activation jobs are not visited.
             concurrency_limit: Maximum number of payload visits that may run
                 concurrently during a single call to visit(). Defaults to 1
                 (sequential).
@@ -197,6 +215,7 @@ class PayloadVisitor:
             raise ValueError("concurrency_limit must be positive")
         self.skip_search_attributes = skip_search_attributes
         self.skip_headers = skip_headers
+        self.skip_stream_bodies = skip_stream_bodies
         self._concurrency_limit = concurrency_limit
 
     async def visit(
@@ -226,6 +245,9 @@ class PayloadVisitor:
 
 """
 
+        unmatched = (set(SKIP_OPTIONS) | CORE_BUILT_FAILURES) - self.matched_fields
+        if unmatched:
+            raise ValueError(f"No such fields to skip: {sorted(unmatched)}")
         return header + "\n".join(self.methods)
 
     def __init__(self):
@@ -235,6 +257,7 @@ class PayloadVisitor:
             Payloads.DESCRIPTOR.full_name: True,
         }
         self.in_progress: set[str] = set()
+        self.matched_fields: set[tuple[str, str]] = set()
         self.methods: list[str] = [
             """\
     async def _visit_temporal_api_common_v1_Payload(
@@ -262,6 +285,13 @@ class PayloadVisitor:
         await fs.visit_payloads(o)
     """,
         ]
+
+    def skip_option(self, desc: Descriptor, field_name: str) -> str | None:
+        key = (desc.full_name, field_name)
+        if key not in SKIP_OPTIONS:
+            return None
+        self.matched_fields.add(key)
+        return SKIP_OPTIONS[key]
 
     def _collect_repeated(
         self, child_desc: Descriptor, field: FieldDescriptor, iter_expr: str
@@ -300,6 +330,9 @@ class PayloadVisitor:
 
         for field in desc.fields:
             if field.type != FieldDescriptor.TYPE_MESSAGE:
+                continue
+            if (desc.full_name, field.name) in CORE_BUILT_FAILURES:
+                self.matched_fields.add((desc.full_name, field.name))
                 continue
 
             # Skip synthetic oneofs (proto3 optional fields)
@@ -426,12 +459,23 @@ class PayloadVisitor:
             for item in emit_items:
                 if item[0] == "loop":
                     _, field_name, iter_expr, child_method = item
-                    lines.append(emit_loop(field_name, iter_expr, child_method))
+                    lines.append(
+                        emit_loop(
+                            field_name,
+                            iter_expr,
+                            child_method,
+                            self.skip_option(desc, field_name),
+                        )
+                    )
                 elif item[0] == "singular":
                     _, field_name, access_expr, child_method, presence_word = item
                     lines.append(
                         emit_singular(
-                            field_name, access_expr, child_method, presence_word
+                            field_name,
+                            access_expr,
+                            child_method,
+                            presence_word,
+                            self.skip_option(desc, field_name),
                         )
                     )
                 elif item[0] == "system_nexus":
@@ -446,7 +490,11 @@ class PayloadVisitor:
                     for field_name, access_expr, child_method, presence_word in item[1]:
                         lines.append(
                             emit_singular(
-                                field_name, access_expr, child_method, presence_word
+                                field_name,
+                                access_expr,
+                                child_method,
+                                presence_word,
+                                self.skip_option(desc, field_name),
                             )
                         )
 

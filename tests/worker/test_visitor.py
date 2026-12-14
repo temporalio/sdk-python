@@ -1,7 +1,7 @@
 import asyncio
 import dataclasses
 import time
-from collections.abc import MutableSequence
+from collections.abc import MutableSequence, Sequence
 
 import pytest
 from google.protobuf.duration_pb2 import Duration
@@ -17,15 +17,19 @@ from temporalio.api.common.v1.message_pb2 import (
     Priority,
     SearchAttributes,
 )
+from temporalio.api.failure.v1.message_pb2 import ApplicationFailureInfo, Failure
 from temporalio.api.sdk.v1.user_metadata_pb2 import UserMetadata
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
 from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import (
     InitializeWorkflow,
+    ResolveStreamAppend,
     WorkflowActivation,
     WorkflowActivationJob,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
+    AppendToStream,
+    CompleteWorkflowExecution,
     ContinueAsNewWorkflowExecution,
     ScheduleActivity,
     ScheduleLocalActivity,
@@ -39,6 +43,15 @@ from temporalio.bridge.proto.workflow_completion.workflow_completion_pb2 import 
     Success,
     WorkflowActivationCompletion,
 )
+from temporalio.converter import (
+    ExternalStorage,
+    StorageDriver,
+    StorageDriverClaim,
+    StorageDriverRetrieveContext,
+    StorageDriverStoreContext,
+)
+from temporalio.nexus.system.stream_service import workflow as stream_service_workflow
+from tests.helpers.streams import CodecCall, ContextCodec, wrapped
 from tests.worker.test_workflow import SimpleCodec
 
 
@@ -141,6 +154,55 @@ async def test_workflow_activation():
     act = original.__deepcopy__()
     await PayloadVisitor(skip_headers=True).visit(Visitor(), act)
     assert not act.jobs[0].initialize_workflow.headers["header"].metadata["visited"]
+
+
+async def test_stream_bodies_skipped_on_request():
+    original = WorkflowActivationCompletion(
+        successful=Success(
+            commands=[
+                WorkflowCommand(
+                    append_to_stream=AppendToStream(
+                        seq=1,
+                        bodies=[Payload(data=b"body1"), Payload(data=b"body2")],
+                    )
+                )
+            ]
+        )
+    )
+
+    comp = original.__deepcopy__()
+    await PayloadVisitor().visit(Visitor(), comp)
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    assert all("visited" in body.metadata for body in bodies)
+
+    comp = original.__deepcopy__()
+    await PayloadVisitor(skip_stream_bodies=True).visit(Visitor(), comp)
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    assert not any("visited" in body.metadata for body in bodies)
+
+
+async def test_core_built_stream_failure_not_visited():
+    act = WorkflowActivation(
+        jobs=[
+            WorkflowActivationJob(
+                resolve_stream_append=ResolveStreamAppend(
+                    seq=1,
+                    failed=Failure(
+                        message="fenced",
+                        application_failure_info=ApplicationFailureInfo(
+                            type="stream_fenced",
+                            details=Payloads(payloads=[Payload(data=b"details")]),
+                        ),
+                    ),
+                )
+            )
+        ]
+    )
+
+    await PayloadVisitor().visit(Visitor(), act)
+    failure = act.jobs[0].resolve_stream_append.failed
+    [details] = failure.application_failure_info.details.payloads
+    assert "visited" not in details.metadata
 
 
 async def test_visit_payloads_on_other_commands():
@@ -551,7 +613,12 @@ async def test_bridge_encoding():
     )
 
     await temporalio.bridge.worker.encode_completion(
-        comp, data_converter, True, storage_concurrency_limit=1
+        comp,
+        data_converter,
+        True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=data_converter,
+        namespace="default",
     )
 
     cmd = comp.successful.commands[0]
@@ -561,3 +628,147 @@ async def test_bridge_encoding():
     assert sa.arguments[0].metadata["simple-codec"]
 
     assert cmd.user_metadata.summary.metadata["simple-codec"]
+
+
+class _RecordingDriver(StorageDriver):
+    def __init__(self) -> None:
+        self.stored: list[tuple[StorageDriverStoreContext, Payload]] = []
+
+    def name(self) -> str:
+        return "recording"
+
+    async def store(
+        self, context: StorageDriverStoreContext, payloads: Sequence[Payload]
+    ) -> list[StorageDriverClaim]:
+        claims = []
+        for payload in payloads:
+            claims.append(StorageDriverClaim(claim_data={"key": str(len(self.stored))}))
+            self.stored.append(
+                (context, Payload.FromString(payload.SerializeToString()))
+            )
+        return claims
+
+    async def retrieve(
+        self,
+        context: StorageDriverRetrieveContext,
+        claims: Sequence[StorageDriverClaim],
+    ) -> list[Payload]:
+        raise NotImplementedError
+
+
+def _append_completion(*commands: WorkflowCommand) -> WorkflowActivationCompletion:
+    return WorkflowActivationCompletion(
+        run_id="1",
+        successful=Success(
+            commands=[
+                WorkflowCommand(
+                    append_to_stream=AppendToStream(
+                        seq=1,
+                        bodies=[Payload(data=b"body1"), Payload(data=b"body2")],
+                    )
+                ),
+                *commands,
+            ]
+        ),
+    )
+
+
+async def test_bridge_encoding_stream_bodies():
+    calls: list[CodecCall] = []
+    driver = _RecordingDriver()
+    context_free = temporalio.converter.DataConverter(
+        payload_codec=ContextCodec(calls),
+        external_storage=ExternalStorage(drivers=[driver], payload_size_threshold=0),
+    )
+    context = temporalio.converter.WorkflowSerializationContext(
+        namespace="default", workflow_id="workflow-id"
+    )
+    comp = _append_completion(
+        WorkflowCommand(
+            complete_workflow_execution=CompleteWorkflowExecution(
+                result=Payload(data=b"result")
+            )
+        )
+    )
+
+    await temporalio.bridge.worker.encode_completion(
+        comp,
+        context_free.with_context(context),
+        True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=context_free,
+        namespace="default",
+    )
+
+    # Each body gets its own codec call with no context, and stays out of external
+    # storage, which still takes the result
+    assert [call for call in calls if call[1] != context] == [
+        ("encode", None, 1),
+        ("encode", None, 1),
+    ]
+    assert [payload for _, payload in driver.stored] == [
+        wrapped(Payload(data=b"result"), context)
+    ]
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    assert await ContextCodec().decode(bodies) == [
+        Payload(data=b"body1"),
+        Payload(data=b"body2"),
+    ]
+
+
+async def test_bridge_encoding_stream_bodies_follow_operation_definition(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    operation_info = stream_service_workflow.__nexus_operation_registry__[
+        ("temporal.api.streamservice.v1.StreamService", "AppendRecords")
+    ]
+    context = temporalio.converter.WorkflowSerializationContext(
+        namespace="default", workflow_id="stream-owner"
+    )
+    target = temporalio.converter.StorageDriverWorkflowInfo(
+        namespace="stream-namespace", id="stream-owner"
+    )
+    requests: list[AppendToStream] = []
+
+    def serialization_context(
+        request: AppendToStream,
+    ) -> temporalio.converter.SerializationContext:
+        requests.append(request)
+        return context
+
+    monkeypatch.setattr(operation_info, "serialization_context", serialization_context)
+    monkeypatch.setattr(operation_info, "storage_target", lambda _: target)
+    calls: list[CodecCall] = []
+    driver = _RecordingDriver()
+    converter = temporalio.converter.DataConverter(
+        payload_codec=ContextCodec(calls),
+        external_storage=ExternalStorage(drivers=[driver], payload_size_threshold=0),
+    )
+    comp = _append_completion()
+
+    await temporalio.bridge.worker.encode_completion(
+        comp,
+        converter,
+        True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=converter,
+        namespace="default",
+    )
+
+    assert requests == [comp.successful.commands[0].append_to_stream]
+    assert calls and all(call[1] == context and call[2] == 1 for call in calls)
+    assert [store_context for store_context, _ in driver.stored] == [
+        StorageDriverStoreContext(namespace="default", target=target)
+    ] * 2
+
+
+def test_stream_operations_declare_no_context_or_storage_target():
+    # Client code gives a Record body no context and no external storage, and the
+    # Worker gives the factories a Workflow command, not the request model. A Stream
+    # operation that declares either needs both changed first.
+    for operation in ["AppendRecords", "ReadRecords"]:
+        operation_info = stream_service_workflow.__nexus_operation_registry__[
+            ("temporal.api.streamservice.v1.StreamService", operation)
+        ]
+        assert operation_info.serialization_context is None
+        assert operation_info.storage_target is None

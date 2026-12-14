@@ -1,5 +1,6 @@
 from .workflow_commands_pb2 import (
     ActivityCancellationType,
+    AppendToStream,
     CancelChildWorkflowExecution,
     CancelSignalWorkflow,
     CancelTimer,
@@ -28,6 +29,7 @@ from .workflow_commands_pb2 import (
 
 __all__ = [
     "ActivityCancellationType",
+    "AppendToStream",
     "CancelChildWorkflowExecution",
     "CancelSignalWorkflow",
     "CancelTimer",
