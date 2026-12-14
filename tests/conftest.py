@@ -333,9 +333,9 @@ def reset_otel_logger_provider():
 
 
 @pytest.fixture
-def encode_storage_references(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Turn on writing marked, codec-encoded external storage references, which
-    is off by default until a later release."""
+def plain_storage_references(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Write plain, unmarked external storage references, like the ones in
+    histories written before references were encoded."""
     monkeypatch.setattr(
-        temporalio.converter._extstore, "_ENCODE_STORAGE_REFERENCES", True
+        temporalio.converter._extstore, "_ENCODE_STORAGE_REFERENCES", False
     )
