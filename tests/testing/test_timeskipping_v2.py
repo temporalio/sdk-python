@@ -5,14 +5,20 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from temporalio import workflow
 from temporalio.api.enums.v1 import event_type_pb2 as _event_type
-from temporalio.client import WithStartWorkflowOperation
+from temporalio.api.enums.v1.time_skipping_pb2 import FastForwardPollingResult
+from temporalio.api.workflowservice.v1 import (
+    PollWorkflowExecutionTimeSkippingResponse,
+)
+from temporalio.client import Client, WithStartWorkflowOperation
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
+from temporalio.service import ServiceClient
 from temporalio.testing import (
     FastForwardConfig,
     FastForwardInterruptedError,
@@ -20,6 +26,7 @@ from temporalio.testing import (
     TimeSkippingConfig,
     WorkflowEnvironment,
 )
+from temporalio.testing._timeskipping import _EXECUTION_ENDED_REASON
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import (
     assert_duration_same,
@@ -344,6 +351,36 @@ async def test_fast_forward_raises_when_workflow_terminates_first(
             await ts_env.fast_forward(handle, timedelta(hours=2))
         assert "was interrupted" in str(err.value)
         assert handle.id in str(err.value)
+
+
+async def test_poll_raises_on_incomplete_polling_result() -> None:
+    """Mocked test for FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE.
+    Replace with an integration test once the server supports it.
+    """
+
+    async def poll(failed_reason: str) -> str:
+        service_client = Mock(spec=ServiceClient)
+        service_client.config = Mock(identity="test-identity")
+        service_client.workflow_service = Mock()
+        service_client.workflow_service.poll_workflow_execution_time_skipping = AsyncMock(
+            return_value=PollWorkflowExecutionTimeSkippingResponse(
+                fast_forward_polling_result=FastForwardPollingResult.FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE,
+                failed_reason=failed_reason,
+            )
+        )
+        skipper = TimeSkipper(
+            Client(service_client=service_client, namespace="test-namespace")
+        )
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await skipper._poll_fast_forward_completion(Mock(id="wf-1"), "ff-1")
+        return str(err.value)
+
+    message = await poll("the workflow completed")
+    assert "ff-1" in message
+    assert "wf-1" in message
+    assert "the workflow completed" in message
+
+    assert _EXECUTION_ENDED_REASON in await poll("")
 
 
 async def test_fast_forward_accepts_float_duration(
