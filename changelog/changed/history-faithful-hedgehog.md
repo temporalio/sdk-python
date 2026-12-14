@@ -1,0 +1,1 @@
+A payload codec now decodes an encoded external storage reference with its `__temporal_external_storage_reference` metadata and `external_payloads` still on it, exactly as the reference appears in history and as a codec server receives it.

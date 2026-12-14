@@ -2249,9 +2249,11 @@ poe test -s --log-cli-level=DEBUG -k test_sync_activity_thread_cancel_caught
 
 #### Proto Generation and Testing
 
-Generate protobuf code:
+`poe gen-protos` runs Nexgen to generate the system Nexus bindings, so install the
+version that CI uses first:
 
-```
+```bash
+cargo install --locked nexgen --version 0.2.15 --features advanced --force
 poe gen-protos
 ```
 

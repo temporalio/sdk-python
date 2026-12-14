@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Sequence
 
 from google.protobuf.internal.containers import RepeatedCompositeFieldContainer
 
@@ -34,6 +35,32 @@ class VisitorFunctions(ABC):
     async def drain_since(self, _checkpoint: int) -> None:
         """Wait for visits scheduled after ``checkpoint`` to finish."""
         return None
+
+
+class PayloadTransformVisitor(VisitorFunctions):
+    """Adapts a payload-sequence transform for use with a payload visitor."""
+
+    def __init__(
+        self, f: Callable[[Sequence[Payload]], Awaitable[list[Payload]]]
+    ) -> None:
+        """Create a visitor that replaces each payload with what ``f`` returns."""
+        self._f = f
+
+    async def visit_payload(self, payload: Payload) -> None:
+        """Replace a single payload in place."""
+        new_payload = (await self._f([payload]))[0]
+        if new_payload is not payload:
+            payload.CopyFrom(new_payload)
+
+    async def visit_payloads(self, payloads: PayloadSequence) -> None:
+        """Replace a sequence of payloads in place."""
+        if len(payloads) == 0:
+            return
+        new_payloads = await self._f(payloads)
+        if new_payloads is payloads:
+            return
+        del payloads[:]
+        payloads.extend(new_payloads)
 
 
 class BoundedVisitorFunctions(VisitorFunctions):

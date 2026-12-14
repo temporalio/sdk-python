@@ -6,7 +6,7 @@ import asyncio
 import concurrent.futures
 import contextvars
 import threading
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from functools import reduce
@@ -33,7 +33,7 @@ import temporalio.converter
 import temporalio.nexus
 import temporalio.nexus.system
 from temporalio.bridge._visitor import PayloadVisitor
-from temporalio.bridge._visitor_functions import PayloadSequence, VisitorFunctions
+from temporalio.bridge._visitor_functions import PayloadTransformVisitor
 from temporalio.bridge.worker import PollShutdownError
 from temporalio.exceptions import (
     ApplicationError,
@@ -238,15 +238,15 @@ class _NexusWorker:  # type:ignore[reportUnusedClass]
         any storage references in the completion's payloads.
         """
         await PayloadVisitor(skip_search_attributes=True, skip_headers=True).visit(
-            _PayloadTransformVisitor(data_converter._encode_payload_sequence),
+            PayloadTransformVisitor(data_converter._encode_payload_sequence),
             completion,
         )
         await PayloadVisitor(skip_search_attributes=True).visit(
-            _PayloadTransformVisitor(data_converter._external_store_payload_sequence),
+            PayloadTransformVisitor(data_converter._external_store_payload_sequence),
             completion,
         )
         await PayloadVisitor(skip_search_attributes=True, skip_headers=True).visit(
-            _PayloadTransformVisitor(data_converter._encode_reference_payload_sequence),
+            PayloadTransformVisitor(data_converter._encode_reference_payload_sequence),
             completion,
         )
 
@@ -539,33 +539,6 @@ class _NexusWorker:  # type:ignore[reportUnusedClass]
                 return response
 
 
-class _PayloadTransformVisitor(VisitorFunctions):
-    """Adapts a payload-sequence transform for use with :class:`PayloadVisitor`."""
-
-    def __init__(
-        self,
-        f: Callable[
-            [Sequence[temporalio.api.common.v1.Payload]],
-            Awaitable[list[temporalio.api.common.v1.Payload]],
-        ],
-    ) -> None:
-        self._f = f
-
-    async def visit_payload(self, payload: temporalio.api.common.v1.Payload) -> None:
-        new_payload = (await self._f([payload]))[0]
-        if new_payload is not payload:
-            payload.CopyFrom(new_payload)
-
-    async def visit_payloads(self, payloads: PayloadSequence) -> None:
-        if len(payloads) == 0:
-            return
-        new_payloads = await self._f(payloads)
-        if new_payloads is payloads:
-            return
-        del payloads[:]
-        payloads.extend(new_payloads)
-
-
 def _is_payload_validation_error(err: BaseException) -> TypeGuard[ApplicationError]:
     """Whether err is a non-retryable :py:class:`ApplicationError` whose type is
     exactly :py:data:`_PAYLOAD_VALIDATION_ERROR_TYPE`.
@@ -602,7 +575,7 @@ class _NexusPayloadSerializer:
         payload.CopyFrom(self.payload)
         try:
             await PayloadVisitor(skip_search_attributes=True, skip_headers=True).visit(
-                _PayloadTransformVisitor(dc._decode_reference_payload_sequence),
+                PayloadTransformVisitor(dc._decode_reference_payload_sequence),
                 payload,
             )
         except Exception as err:
@@ -613,7 +586,7 @@ class _NexusPayloadSerializer:
 
         try:
             await PayloadVisitor(skip_search_attributes=True).visit(
-                _PayloadTransformVisitor(dc._external_retrieve_payload_sequence),
+                PayloadTransformVisitor(dc._external_retrieve_payload_sequence),
                 payload,
             )
         except Exception as err:
@@ -625,7 +598,7 @@ class _NexusPayloadSerializer:
 
         try:
             await PayloadVisitor(skip_search_attributes=True, skip_headers=True).visit(
-                _PayloadTransformVisitor(dc._decode_payload_sequence), payload
+                PayloadTransformVisitor(dc._decode_payload_sequence), payload
             )
         except Exception as err:
             if _is_payload_validation_error(err):

@@ -173,6 +173,32 @@ def test_signal_with_start_serialization_context() -> None:
     assert context.workflow_id == "target-workflow-id"
 
 
+def test_signal_with_start_storage_target() -> None:
+    request = workflow_service_models.SignalWithStartWorkflowRequest(
+        workflow="test-workflow",
+        id="target-workflow-id",
+        task_queue="target-task-queue",
+        signal="test-signal",
+        namespace="target-namespace",
+        id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+    )
+    operation_info = workflow_service.__nexus_operation_registry__[
+        (
+            "temporal.api.workflowservice.v1.WorkflowService",
+            "SignalWithStartWorkflowExecution",
+        )
+    ]
+
+    assert operation_info.storage_target is not None
+    assert operation_info.storage_target(
+        request
+    ) == temporalio.converter.StorageDriverWorkflowInfo(
+        namespace="target-namespace",
+        id="target-workflow-id",
+        type="test-workflow",
+    )
+
+
 class RejectOuterSystemNexusCodec(PayloadCodec):
     def __init__(self) -> None:
         self.encode_count = 0

@@ -50,7 +50,11 @@ from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
 from temporalio.testing._workflow import WorkflowEnvironment
 from temporalio.worker import Replayer
 from tests.helpers import assert_eventually, new_worker
-from tests.test_extstore import InMemoryTestDriver, RecordingPayloadCodec
+from tests.test_extstore import (
+    InMemoryTestDriver,
+    RecordingPayloadCodec,
+    ReferenceFailingCodec,
+)
 
 
 @dataclass(frozen=True)
@@ -420,6 +424,120 @@ async def test_extstore_workflow_result_no_store(
     assert "ExternalStorageError" in _failure_reasons(
         buffer, "temporal_workflow_task_execution_failed"
     )
+
+
+async def _reference_codec_failure_client(
+    env: WorkflowEnvironment, runtime: Runtime, codec: PayloadCodec
+) -> temporalio.client.Client:
+    return await env.connect_client(
+        runtime=runtime,
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            payload_codec=codec,
+            external_storage=ExternalStorage(
+                drivers=[InMemoryTestDriver()], payload_size_threshold=1024
+            ),
+        ),
+    )
+
+
+@pytest.mark.usefixtures("encode_storage_references")
+@pytest.mark.parametrize(
+    "codec, workflow_input",
+    [
+        pytest.param(
+            ReferenceFailingCodec(),
+            ExtStoreWorkflowInput(
+                input_data="wi" * 1024,
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=10,
+            ),
+            id="input decode",
+        ),
+        pytest.param(
+            ReferenceFailingCodec(fail_encode=True),
+            ExtStoreWorkflowInput(
+                input_data="workflow input",
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=2000,
+            ),
+            id="result encode",
+        ),
+    ],
+)
+async def test_extstore_reference_codec_failure_fails_workflow_task(
+    env: WorkflowEnvironment,
+    codec: PayloadCodec,
+    workflow_input: ExtStoreWorkflowInput,
+):
+    """A codec failing on a reference fails the workflow task like a codec
+    failing on any other payload, not because of external storage."""
+    buffer, runtime = _metric_buffer_runtime()
+    client = await _reference_codec_failure_client(env, runtime, codec)
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            workflow_input,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        failure = await _first_workflow_task_failure(handle)
+        assert (
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_WORKFLOW_WORKER_UNHANDLED_FAILURE
+        )
+        assert "codec unavailable" in failure.failure.message
+        assert failure.failure.application_failure_info.type != "ExternalStorageError"
+        await handle.terminate()
+    assert set(_failure_reasons(buffer, "temporal_workflow_task_execution_failed")) == {
+        "WorkflowError"
+    }
+
+
+@pytest.mark.usefixtures("encode_storage_references")
+async def test_extstore_reference_codec_failure_fails_activity(
+    env: WorkflowEnvironment,
+):
+    """A codec failing on a reference in activity input fails the activity like
+    a codec failing on any other argument."""
+    buffer, runtime = _metric_buffer_runtime()
+    client = await _reference_codec_failure_client(
+        env, runtime, ReferenceFailingCodec()
+    )
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="workflow input",
+                activity_input_size=2000,
+                activity_output_size=10,
+                output_size=10,
+                max_activity_attempts=1,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+
+        assert isinstance(err.value.cause, ActivityError)
+        assert isinstance(err.value.cause.cause, ApplicationError)
+        assert err.value.cause.cause.message == "Failed decoding arguments"
+        assert isinstance(err.value.cause.cause.cause, ApplicationError)
+        assert err.value.cause.cause.cause.message == "codec unavailable"
+    assert _failure_reasons(buffer, "temporal_activity_execution_failed") == [
+        "ActivityError"
+    ]
 
 
 async def test_extstore_non_retryable_driver_error_fails_task(

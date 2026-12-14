@@ -5,7 +5,7 @@ Nothing in this module should be considered stable. The API may change.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import (
     TypeAlias,
@@ -21,8 +21,7 @@ import temporalio.bridge.runtime
 import temporalio.bridge.temporal_sdk_bridge
 import temporalio.converter
 import temporalio.converter._extstore
-from temporalio.api.common.v1.message_pb2 import Payload
-from temporalio.bridge._visitor_functions import PayloadSequence, VisitorFunctions
+from temporalio.bridge._visitor_functions import PayloadTransformVisitor
 from temporalio.bridge.temporal_sdk_bridge import (
     CustomSlotSupplier as BridgeCustomSlotSupplier,
 )
@@ -282,28 +281,6 @@ class Worker:
         await ref.finalize_shutdown()  # type: ignore[reportOptionalMemberAccess]
 
 
-class _Visitor(VisitorFunctions):
-    def __init__(
-        self,
-        f: Callable[[Sequence[Payload]], Awaitable[list[Payload]]],
-    ):
-        self._f = f
-
-    async def visit_payload(self, payload: Payload) -> None:
-        new_payload = (await self._f([payload]))[0]
-        if new_payload is not payload:
-            payload.CopyFrom(new_payload)
-
-    async def visit_payloads(self, payloads: PayloadSequence) -> None:
-        if len(payloads) == 0:
-            return
-        new_payloads = await self._f(payloads)
-        if new_payloads is payloads:
-            return
-        del payloads[:]
-        payloads.extend(new_payloads)
-
-
 async def decode_activation(
     activation: temporalio.bridge.proto.workflow_activation.WorkflowActivation,
     data_converter: temporalio.converter.DataConverter,
@@ -317,7 +294,10 @@ async def decode_activation(
     """
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
-    ).visit(_Visitor(data_converter._decode_reference_payload_sequence), activation)
+    ).visit(
+        PayloadTransformVisitor(data_converter._decode_reference_payload_sequence),
+        activation,
+    )
 
     metrics = temporalio.converter._extstore.StorageOperationMetrics()
     with metrics.track():
@@ -325,14 +305,17 @@ async def decode_activation(
             skip_search_attributes=True,
             concurrency_limit=storage_concurrency_limit,
         ).visit(
-            _Visitor(data_converter._external_retrieve_payload_sequence), activation
+            PayloadTransformVisitor(data_converter._external_retrieve_payload_sequence),
+            activation,
         )
 
     if data_converter.payload_codec:
         await CommandAwarePayloadVisitor(
             skip_search_attributes=True,
             skip_headers=not decode_headers,
-        ).visit(_Visitor(data_converter._decode_payload_sequence), activation)
+        ).visit(
+            PayloadTransformVisitor(data_converter._decode_payload_sequence), activation
+        )
 
     return metrics
 
@@ -356,7 +339,7 @@ async def encode_completion(
         skip_search_attributes=True,
         skip_headers=not encode_headers,
     ).visit(
-        _Visitor(data_converter._encode_payload_sequence),
+        PayloadTransformVisitor(data_converter._encode_payload_sequence),
         completion,
     )
 
@@ -366,14 +349,16 @@ async def encode_completion(
                 skip_search_attributes=True,
                 concurrency_limit=storage_concurrency_limit,
             ).visit(
-                _Visitor(data_converter._external_store_payload_sequence),
+                PayloadTransformVisitor(
+                    data_converter._external_store_payload_sequence
+                ),
                 completion,
             )
 
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
     ).visit(
-        _Visitor(data_converter._encode_reference_payload_sequence),
+        PayloadTransformVisitor(data_converter._encode_reference_payload_sequence),
         completion,
     )
 
