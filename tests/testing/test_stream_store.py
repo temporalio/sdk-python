@@ -18,6 +18,7 @@ import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
 import temporalio.streams
 import temporalio.testing
+from temporalio.testing._stream_store import _RESEND_TIME
 from tests.helpers.streams import failure_note, run_with_virtual_clock
 
 _NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
@@ -110,6 +111,7 @@ class _ModelBatch:
     writer: _Writer
     request_id: str
     response: temporalio.api.streamservice.v1.AppendRecordsResponse
+    written: float
 
 
 @dataclass
@@ -157,12 +159,20 @@ class _Model:
         request: temporalio.api.streamservice.v1.AppendRecordsRequest,
         writer: _Writer,
         request_id: str,
+        now: float,
     ) -> Any:
         stream = self.streams.get(request.stream_id)
         if stream is None:
             return _NOT_FOUND
         own = [batch for batch in stream.batches if batch.writer.ids == writer.ids]
-        for batch in own[len(own) - min(len(own), self.resend_window) :]:
+        remembered = own[len(own) - min(len(own), self.resend_window) :]
+        if writer.ids[0] == "workflow" and own:
+            # A Workflow writer keeps every batch since its newest attempt first wrote.
+            ranks = [batch.writer.rank for batch in own]
+            remembered += own[ranks.index(max(ranks)) :]
+        elif writer.ids[0] != "workflow":
+            remembered += [b for b in own if now - b.written < _RESEND_TIME]
+        for batch in remembered:
             if request_id and (batch.writer.rank, batch.request_id) == (
                 writer.rank,
                 request_id,
@@ -180,7 +190,7 @@ class _Model:
                     producer=request.producer, body=record.body, offset=offset
                 )
             )
-        stream.batches.append(_ModelBatch(writer, request_id, response))
+        stream.batches.append(_ModelBatch(writer, request_id, response, now))
         return response
 
     def read(self, request: temporalio.api.streamservice.v1.ReadRecordsRequest) -> Any:
@@ -240,10 +250,10 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
     assert await _answer(append(0, 3, 1)) == _FENCED
 
 
-async def test_the_memory_store_keeps_the_rules_of_the_redis_store() -> None:
+def test_the_memory_store_keeps_the_rules_of_the_redis_store() -> None:
     for seed in range(150):
         with failure_note(f"seed {seed}"):
-            await _store_script(random.Random(seed))
+            run_with_virtual_clock(_store_script(random.Random(seed)))
 
 
 async def _store_script(rng: random.Random) -> None:
@@ -256,6 +266,8 @@ async def _store_script(rng: random.Random) -> None:
     ] = []
     writers: list[_Writer] = []
     for step in range(50):
+        # Time passes, so the Store forgets a batch of the resend time.
+        await asyncio.sleep(rng.choice([0, 0, 0, 5]))
         stream_id = rng.choice("xy")
         # Most writes come from another attempt of a Producer that the script already has.
         writer = _writer(
@@ -296,7 +308,8 @@ async def _store_script(rng: random.Random) -> None:
                         temporalio.api.stream.v1.AppendRecord(body=body)
                     )
                 appends.append((request, writer, request_id))
-                expected = model.append(request, writer, request_id)
+                now = asyncio.get_running_loop().time()
+                expected = model.append(request, writer, request_id, now)
                 answer = await _answer(
                     store.append_records(request, request_id=request_id, context=_CALL)
                 )
@@ -341,9 +354,11 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
             context=_CALL,
         )
         expires_at = loop.time() + retention
-        # The window of the client Producer has its last batch, so an append with the
-        # request id of that batch is a resend, which writes nothing.
+        # The window of the client Producer has its last batch, and the Store remembers
+        # each request id of the resend time. An append with one of those is a resend,
+        # which writes nothing.
         last_batch: str | None = None
+        written: dict[str, float] = {}
         for step in range(12):
             await asyncio.sleep(rng.randrange(40))
             expired = loop.time() >= expires_at
@@ -357,9 +372,14 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
                     expected: Any = (
                         temporalio.api.streamservice.v1.AppendRecordsResponse
                     )
-                    resend = bool(request_id) and request_id == last_batch
+                    resend = bool(request_id) and (
+                        request_id == last_batch
+                        or request_id in written
+                        and loop.time() - written[request_id] < _RESEND_TIME
+                    )
                     if not expired and not resend:
                         expires_at, last_batch = loop.time() + retention, request_id
+                        written[request_id] = loop.time()
                 case "read":
                     read = temporalio.api.streamservice.v1.ReadRecordsRequest(
                         stream_id=_S
