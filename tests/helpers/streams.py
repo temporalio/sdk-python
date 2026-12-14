@@ -3,18 +3,26 @@
 import asyncio
 import collections
 import selectors
-from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
+import uuid
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, TypeVar
 
 from google.protobuf.message import Message
 
 import temporalio.api.common.v1
+import temporalio.api.enums.v1
+import temporalio.api.failure.v1
+import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
 import temporalio.client
 import temporalio.converter
 import temporalio.streams
 import temporalio.testing
+import temporalio.worker
+from tests.helpers import new_worker
 
 _T = TypeVar("_T")
 
@@ -94,6 +102,15 @@ def failure_note(note: str) -> Iterator[None]:
         raise
 
 
+def raises(error: BaseException) -> Fault:
+    """Return a fault that fails a call, and doesn't call the memory Store."""
+
+    async def fault(_call: Callable[[], Awaitable[Any]]) -> Any:
+        raise error
+
+    return fault
+
+
 def answers(response: Message) -> Fault:
     """Return a fault that answers a call with ``response``, with no Store call."""
 
@@ -109,6 +126,17 @@ def loses_answer() -> Fault:
     async def fault(call: Callable[[], Awaitable[Any]]) -> Any:
         await call()
         raise ConnectionError("The answer of the Store was lost")
+
+    return fault
+
+
+def sets(event: asyncio.Event) -> Fault:
+    """Return a fault that calls the memory Store, and then sets ``event``."""
+
+    async def fault(call: Callable[[], Awaitable[Any]]) -> Any:
+        response = await call()
+        event.set()
+        return response
 
     return fault
 
@@ -214,14 +242,125 @@ class FaultStore(temporalio.streams.StreamStore):
         return await call()
 
 
+def core_failure(
+    reason: int, message: str = "The Store refused the call"
+) -> temporalio.api.failure.v1.Failure:
+    """Return the failure of a Stream job as SDK Core builds it, also for a reason
+    number that this SDK doesn't know.
+    """
+    unavailable = (
+        temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
+    )
+    details = temporalio.api.stream.v1.StreamErrorDetails(reason=reason)  # type: ignore[arg-type]
+    return temporalio.api.failure.v1.Failure(
+        message=message,
+        application_failure_info=temporalio.api.failure.v1.ApplicationFailureInfo(
+            type="stream_token",
+            non_retryable=reason != unavailable,
+            details=temporalio.api.common.v1.Payloads(
+                payloads=[
+                    temporalio.api.common.v1.Payload(
+                        metadata={
+                            "encoding": b"binary/protobuf",
+                            "messageType": details.DESCRIPTOR.full_name.encode(),
+                        },
+                        data=details.SerializeToString(),
+                    )
+                ]
+            ),
+        ),
+    )
+
+
 def stream_client(
     client: temporalio.client.Client,
     *stores: temporalio.streams.StreamStore,
+    store_selector: Callable[
+        [temporalio.streams.StreamSelectContext], temporalio.streams.StreamStore
+    ]
+    | None = None,
+    **limits: Any,
 ) -> temporalio.client.Client:
-    """Return a client on the connection of ``client`` with the given Stream Stores."""
+    """Return a client on the connection of ``client`` with the given Stream Stores
+    and limits.
+    """
     config = client.config()
-    config["stream_config"] = temporalio.streams.StreamConfig(stores)
+    config["stream_config"] = temporalio.streams.StreamConfig(
+        stores, store_selector=store_selector, **limits
+    )
     return temporalio.client.Client(**config)
+
+
+@dataclass
+class RunOptions:
+    """What :py:func:`run` runs, and on which Worker."""
+
+    workflow: Any
+    """The Workflow class."""
+
+    args: Sequence[Any] = ()
+    activities: Sequence[Callable[..., Any]] = ()
+    cached: bool = True
+    """If false, the Worker caches no run, so each Workflow Task replays its run."""
+
+    replay: bool = False
+    """Whether a ``Replayer`` with the Stream config of the client replays the History."""
+
+    task_timeout: timedelta | None = None
+    worker: Mapping[str, Any] = field(default_factory=dict)
+    """More options of the Worker."""
+
+    during: (
+        Callable[
+            [temporalio.client.WorkflowHandle[Any, Any], temporalio.worker.Worker],
+            Awaitable[None],
+        ]
+        | None
+    ) = None
+    """Called once the Workflow has started, while its Worker runs."""
+
+
+@dataclass
+class Run:
+    """What a Workflow of :py:func:`run` did."""
+
+    result: Any
+    """The result of the Workflow, or the error that it failed with."""
+
+    history: temporalio.client.WorkflowHistory
+
+
+async def run(client: temporalio.client.Client, options: RunOptions) -> Run:
+    """Run a Workflow to its end on a new Worker."""
+    async with new_worker(
+        client,
+        options.workflow,
+        activities=options.activities,
+        max_cached_workflows=1000 if options.cached else 0,
+        **options.worker,
+    ) as worker:
+        handle = await client.start_workflow(
+            options.workflow.run,
+            args=options.args,
+            id=f"wf-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            task_timeout=options.task_timeout,
+        )
+        if options.during:
+            await options.during(handle, worker)
+        result: Any
+        try:
+            result = await handle.result()
+        except temporalio.client.WorkflowFailureError as err:
+            result = err
+    history = await handle.fetch_history()
+    if options.replay:
+        await temporalio.worker.Replayer(
+            workflows=[options.workflow],
+            data_converter=client.data_converter,
+            stream_config=client._config["stream_config"],
+        ).replay_workflow(history)
+    return Run(result, history)
 
 
 class _JumpingSelector(selectors.DefaultSelector):
