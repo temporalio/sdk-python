@@ -851,6 +851,21 @@ def test_schedule_policy_proto() -> None:
     assert zero_policy._to_proto().catchup_window.ToTimedelta() == timedelta()
 
 
+async def test_schedule_action_keeps_versioning_override() -> None:
+    raw_info = temporalio.api.workflow.v1.NewWorkflowExecutionInfo(
+        workflow_id="my-id",
+        versioning_override=temporalio.common.PinnedVersioningOverride(
+            temporalio.common.WorkerDeploymentVersion("my-deployment", "1.0")
+        )._to_proto(),
+    )
+    action = ScheduleActionStartWorkflow("my-workflow", raw_info=raw_info)
+    client = mock.Mock(namespace="default", data_converter=DataConverter.default)
+
+    proto = await action._to_proto(client)
+
+    assert proto.start_workflow.versioning_override == raw_info.versioning_override
+
+
 @pytest.mark.requires_local_server
 async def test_schedule_basics(
     client: Client, worker: ExternalWorker, env: WorkflowEnvironment
