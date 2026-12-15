@@ -1,11 +1,14 @@
 """Visitor that sets command context during payload traversal."""
 
 import contextvars
+import dataclasses
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import Literal
 
 from temporalio.api.enums.v1.command_type_pb2 import CommandType
+from temporalio.api.sdk.v1 import EventGroupMarker, UserMetadata
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
 from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import (
@@ -38,6 +41,9 @@ class CommandInfo:
     command_type: CommandType.ValueType
     command_seq: int
     update_protocol_instance_id: str | None = None
+    command_field: Literal["user_metadata", "event_group_markers"] | None = None
+    """The field of the workflow command itself that holds the payloads, or None
+    when they are in the command's attributes."""
 
 
 current_command_info: contextvars.ContextVar[CommandInfo | None] = (
@@ -153,13 +159,28 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
         self, fs: VisitorFunctions, o: WorkflowCommand
     ) -> None:
         if o.HasField("schedule_nexus_operation"):
-            with current_command(
-                CommandType.COMMAND_TYPE_SCHEDULE_NEXUS_OPERATION,
-                o.schedule_nexus_operation.seq,
-            ):
-                await super()._visit_coresdk_workflow_commands_WorkflowCommand(fs, o)
+            command_type = CommandType.COMMAND_TYPE_SCHEDULE_NEXUS_OPERATION
+            command_seq = o.schedule_nexus_operation.seq
+        elif o.HasField("start_child_workflow_execution"):
+            command_type = CommandType.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION
+            command_seq = o.start_child_workflow_execution.seq
         else:
             await super()._visit_coresdk_workflow_commands_WorkflowCommand(fs, o)
+            return
+        with current_command(command_type, command_seq):
+            await super()._visit_coresdk_workflow_commands_WorkflowCommand(fs, o)
+
+    async def _visit_temporal_api_sdk_v1_UserMetadata(
+        self, fs: VisitorFunctions, o: UserMetadata
+    ) -> None:
+        with _command_field("user_metadata"):
+            await super()._visit_temporal_api_sdk_v1_UserMetadata(fs, o)
+
+    async def _visit_temporal_api_sdk_v1_EventGroupMarker(
+        self, fs: VisitorFunctions, o: EventGroupMarker
+    ) -> None:
+        with _command_field("event_group_markers"):
+            await super()._visit_temporal_api_sdk_v1_EventGroupMarker(fs, o)
 
     # Workflow activation jobs with payloads
     async def _visit_coresdk_workflow_activation_ResolveActivity(
@@ -245,3 +266,18 @@ def current_command(
     finally:
         if token:
             current_command_info.reset(token)
+
+
+@contextmanager
+def _command_field(
+    field: Literal["user_metadata", "event_group_markers"],
+) -> Iterator[None]:
+    info = current_command_info.get()
+    if info is None:
+        yield
+        return
+    token = current_command_info.set(dataclasses.replace(info, command_field=field))
+    try:
+        yield
+    finally:
+        current_command_info.reset(token)

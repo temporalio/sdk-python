@@ -27,6 +27,7 @@ import temporalio.api.enums.v1
 import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.converter
+import temporalio.converter._extstore
 import temporalio.converter._search_attributes
 import temporalio.converter._serialization_context
 from temporalio.converter import (
@@ -966,6 +967,16 @@ class AsyncActivityHandle(WithSerializationContext):
         activity, pass :py:attr:`temporalio.activity.Info.nexus_serialization_context`.
         """
         data_converter = self._client.data_converter.with_context(context)
+        if isinstance(context, temporalio.converter.NexusSerializationContext):
+            # The outcome is stored for the Nexus caller it goes back to
+            data_converter = data_converter._with_store_context(
+                temporalio.converter.StorageDriverStoreContext(
+                    namespace=self._client.namespace,
+                    target=temporalio.converter._extstore._nexus_storage_target(
+                        context
+                    ),
+                )
+            )
         if data_converter is self._client.data_converter:
             return self
         cls = type(self)

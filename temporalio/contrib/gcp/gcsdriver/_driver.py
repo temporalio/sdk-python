@@ -17,6 +17,7 @@ from temporalio.converter import (
     StorageDriver,
     StorageDriverActivityInfo,
     StorageDriverClaim,
+    StorageDriverNexusInfo,
     StorageDriverRetrieveContext,
     StorageDriverStoreContext,
     StorageDriverWorkflowInfo,
@@ -83,7 +84,8 @@ class GCSStorageDriver(StorageDriver):
 
     Requires an :class:`GCSStorageDriverClient` and a ``bucket``. Payloads are keyed by
     a SHA-256 hash of their serialized bytes, segmented by namespace and
-    workflow/activity identifiers derived from the serialization context.
+    workflow/activity identifiers, or by Nexus endpoint, service and operation,
+    derived from the store context.
 
     .. warning::
            This API is experimental.
@@ -149,13 +151,28 @@ class GCSStorageDriver(StorageDriver):
         (e.g. proto binary). The returned list is the same length as
         ``payloads``.
 
-        Without a target, object names are scoped to the context's namespace. An
-        empty or missing namespace uses ``"null"``.
+        Without a workflow or activity target, or a Nexus target with an
+        endpoint, object names are scoped to the context's namespace. An empty
+        or missing namespace uses ``"null"``.
         """
         context_segments = ""
         target = context.target
-        namespace = target.namespace if target is not None else context.namespace
-        namespace_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
+        if isinstance(target, StorageDriverNexusInfo) and target.endpoint:
+            # The caller and the handler of an operation can be in different
+            # namespaces, but both know its endpoint
+            scope_segment = f"/ep/{_percent_encode(target.endpoint)}"
+            service = _percent_encode(target.service) or "null"
+            operation = _percent_encode(target.operation) or "null"
+            context_segments = f"/sv/{service}/op/{operation}"
+        else:
+            namespace = (
+                target.namespace
+                if isinstance(
+                    target, (StorageDriverWorkflowInfo, StorageDriverActivityInfo)
+                )
+                else context.namespace
+            )
+            scope_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
         if isinstance(target, StorageDriverWorkflowInfo):
             wf_type = _percent_encode(target.type) or "null"
             wf_id = _percent_encode(target.id) or "null"
@@ -181,10 +198,10 @@ class GCSStorageDriver(StorageDriver):
 
             digest_segments = f"/d/sha256/{hash_digest}"
 
-            object_name = f"v0{namespace_segment}{context_segments}{digest_segments}"
+            object_name = f"v0{scope_segment}{context_segments}{digest_segments}"
             if len(object_name.encode("utf-8")) > 1024:
-                # Retain namespace scope for authorization policies on object prefixes.
-                object_name = f"v0{namespace_segment}{digest_segments}"
+                # Keep the namespace or endpoint scope for prefix-based access policies.
+                object_name = f"v0{scope_segment}{digest_segments}"
 
             try:
                 if not await self._client.object_exists(

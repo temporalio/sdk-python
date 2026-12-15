@@ -1626,6 +1626,18 @@ class ChildWorkflowStoreMetadataTestWorkflow:
         )
 
 
+@workflow.defn
+class ChildWorkflowSummaryTestWorkflow:
+    @workflow.run
+    async def run(self, data: str) -> str:
+        return await workflow.execute_child_workflow(
+            EchoWorkflow.run,
+            data,
+            id=f"{workflow.info().workflow_id}-child",
+            static_summary="child-summary",
+        )
+
+
 async def _make_tracking_client(
     env: WorkflowEnvironment,
 ) -> tuple[Client, ContextTrackingStorageDriver]:
@@ -1842,6 +1854,30 @@ async def test_store_metadata_child_workflow(env: WorkflowEnvironment) -> None:
     assert parent_result_ctx.target.id == workflow_id
     assert parent_result_ctx.target.type == "ChildWorkflowStoreMetadataTestWorkflow"
     assert parent_result_ctx.target.run_id is not None
+
+
+async def test_store_metadata_child_workflow_summary(
+    env: WorkflowEnvironment,
+) -> None:
+    """A child start's summary is stored with the child, which keeps it as its own."""
+    client, driver = await _make_tracking_client(env)
+    workflow_id = f"workflow-{uuid.uuid4()}"
+
+    async with new_worker(
+        client, ChildWorkflowSummaryTestWorkflow, EchoWorkflow
+    ) as worker:
+        await client.execute_workflow(
+            ChildWorkflowSummaryTestWorkflow.run,
+            "hello",
+            id=workflow_id,
+            task_queue=worker.task_queue,
+        )
+
+    assert driver.stored_targets[b'"child-summary"'] == [
+        StorageDriverWorkflowInfo(
+            namespace=client.namespace, id=f"{workflow_id}-child", type="EchoWorkflow"
+        )
+    ]
 
 
 # Workflow definitions for gap tests

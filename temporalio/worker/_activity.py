@@ -398,7 +398,10 @@ class _ActivityWorker:
             self._data_converter._with_contexts(
                 nexus_context,
                 StorageDriverStoreContext(
-                    namespace=self._client.namespace, target=store_target
+                    namespace=self._client.namespace,
+                    target=temporalio.converter._extstore._nexus_storage_target(
+                        nexus_context
+                    ),
                 ),
             )
             if nexus_context
