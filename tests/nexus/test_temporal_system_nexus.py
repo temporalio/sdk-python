@@ -192,7 +192,6 @@ def test_signal_with_start_storage_target() -> None:
         signal="test-signal",
         id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
         namespace="target-namespace",
-        id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
     )
     operation_info = workflow_service.__nexus_operation_registry__[
         (
