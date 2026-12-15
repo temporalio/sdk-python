@@ -1,0 +1,1 @@
+With `header_codec_behavior=HeaderCodecBehavior.CODEC`, clients now encode header values with the serialization context of the request that carries them, as workers decode them, instead of none. A payload codec whose encoding depends on the serialization context can now decode headers sent by a client.

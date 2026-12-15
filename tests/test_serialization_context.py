@@ -12,10 +12,11 @@ import dataclasses
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
+from unittest.mock import AsyncMock, Mock
 
 import nexusrpc
 import pytest
@@ -33,20 +34,29 @@ import temporalio.api.workflowservice.v1
 from temporalio import activity, nexus, workflow
 from temporalio.client import (
     ActivityFailureError,
+    ActivityHandle,
     AsyncActivityHandle,
     Client,
     GetNexusOperationResultInput,
     Interceptor,
     NexusOperationFailureError,
     OutboundInterceptor,
+    QueryWorkflowInput,
+    Schedule,
+    ScheduleActionStartWorkflow,
+    ScheduleSpec,
+    SignalWorkflowInput,
+    StartActivityInput,
+    StartWorkflowInput,
     StartWorkflowUpdateInput,
     WorkflowFailureError,
+    WorkflowHandle,
     WorkflowHistory,
     WorkflowUpdateFailedError,
     WorkflowUpdateHandle,
     WorkflowUpdateStage,
 )
-from temporalio.common import RetryPolicy
+from temporalio.common import HeaderCodecBehavior, RetryPolicy
 from temporalio.contrib.pydantic import PydanticJSONPlainPayloadConverter
 from temporalio.converter import (
     ActivitySerializationContext,
@@ -65,6 +75,7 @@ from temporalio.converter import (
     WorkflowSerializationContext,
 )
 from temporalio.exceptions import ApplicationError, NexusOperationError
+from temporalio.service import ServiceClient
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from temporalio.worker._workflow_instance import (
@@ -1740,12 +1751,57 @@ class PayloadEncryptionWorkflow:
         assert data == "inbound"
 
 
+class _HeaderInterceptor(Interceptor):
+    """Adds a header to each client call that can carry one."""
+
+    def intercept_client(self, next: OutboundInterceptor) -> OutboundInterceptor:
+        return _HeaderOutboundInterceptor(next)
+
+
+def _with_header(
+    headers: Mapping[str, temporalio.api.common.v1.Payload],
+) -> dict[str, temporalio.api.common.v1.Payload]:
+    [header] = DataConverter.default.payload_converter.to_payloads(["header"])
+    return {**headers, "header": header}
+
+
+class _HeaderOutboundInterceptor(OutboundInterceptor):
+    async def start_workflow(
+        self, input: StartWorkflowInput
+    ) -> WorkflowHandle[Any, Any]:
+        input.headers = _with_header(input.headers)
+        return await super().start_workflow(input)
+
+    async def signal_workflow(self, input: SignalWorkflowInput) -> None:
+        input.headers = _with_header(input.headers)
+        await super().signal_workflow(input)
+
+    async def query_workflow(self, input: QueryWorkflowInput) -> Any:
+        input.headers = _with_header(input.headers)
+        return await super().query_workflow(input)
+
+    async def start_workflow_update(
+        self, input: StartWorkflowUpdateInput
+    ) -> WorkflowUpdateHandle[Any]:
+        input.headers = _with_header(input.headers)
+        return await super().start_workflow_update(input)
+
+    async def start_activity(self, input: StartActivityInput) -> ActivityHandle[Any]:
+        input.headers = _with_header(input.headers)
+        return await super().start_activity(input)
+
+
+@pytest.mark.parametrize(
+    "header_codec_behavior", [HeaderCodecBehavior.NO_CODEC, HeaderCodecBehavior.CODEC]
+)
 async def test_decode_context_matches_encode_context(
     client: Client,
+    header_codec_behavior: HeaderCodecBehavior,
 ):
     """
     Encode outbound payloads with a key using all available context fields, in order to demonstrate
-    that the same context is available to decode inbound payloads.
+    that the same context is available to decode inbound payloads. Each client call carries a
+    header, which goes through the codec too when headers use it.
     """
     workflow_id = str(uuid.uuid4())
     task_queue = str(uuid.uuid4())
@@ -1755,6 +1811,8 @@ async def test_decode_context_matches_encode_context(
         DataConverter.default,
         payload_codec=PayloadEncryptionCodec(),
     )
+    config["interceptors"] = [*config["interceptors"], _HeaderInterceptor()]
+    config["header_codec_behavior"] = header_codec_behavior
     client = Client(**config)
 
     async with Worker(
@@ -1778,6 +1836,156 @@ async def test_decode_context_matches_encode_context(
             PayloadEncryptionWorkflow.update, "outbound"
         )
         assert "inbound" == await wf_handle.result()
+
+
+class _EncodeContextRecordingCodec(PayloadCodec, WithSerializationContext):
+    """Records, by payload data, the serialization context each payload is encoded with."""
+
+    def __init__(
+        self,
+        contexts: dict[bytes, SerializationContext | None],
+        context: SerializationContext | None = None,
+    ):
+        self.contexts = contexts
+        self.context = context
+
+    def with_context(
+        self, context: SerializationContext
+    ) -> _EncodeContextRecordingCodec:
+        return _EncodeContextRecordingCodec(self.contexts, context)
+
+    async def encode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        for payload in payloads:
+            self.contexts[payload.data] = self.context
+        return list(payloads)
+
+    async def decode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        return list(payloads)
+
+
+class _FakeWorkflowService:
+    """Answers each configured RPC with its canned response."""
+
+    def __init__(self, responses: Mapping[str, Any]) -> None:
+        for rpc, response in responses.items():
+            setattr(self, rpc, AsyncMock(return_value=response))
+
+
+async def _create_schedule_with_header(client: Client) -> None:
+    action = ScheduleActionStartWorkflow("Workflow", "input", id="wf", task_queue="tq")
+    action.headers = _with_header({})
+    await client.create_schedule(
+        "schedule", Schedule(action=action, spec=ScheduleSpec())
+    )
+
+
+_WORKFLOW_CONTEXT = WorkflowSerializationContext(
+    namespace="test-namespace", workflow_id="wf"
+)
+
+
+@pytest.mark.parametrize(
+    ("rpc", "response", "call", "context"),
+    [
+        pytest.param(
+            "start_workflow_execution",
+            temporalio.api.workflowservice.v1.StartWorkflowExecutionResponse(
+                run_id="run"
+            ),
+            lambda client: client.start_workflow(
+                "Workflow", "input", id="wf", task_queue="tq"
+            ),
+            _WORKFLOW_CONTEXT,
+            id="start_workflow",
+        ),
+        pytest.param(
+            "signal_workflow_execution",
+            temporalio.api.workflowservice.v1.SignalWorkflowExecutionResponse(),
+            lambda client: client.get_workflow_handle("wf").signal("signal", "input"),
+            _WORKFLOW_CONTEXT,
+            id="signal",
+        ),
+        pytest.param(
+            "query_workflow",
+            temporalio.api.workflowservice.v1.QueryWorkflowResponse(),
+            lambda client: client.get_workflow_handle("wf").query("query", "input"),
+            _WORKFLOW_CONTEXT,
+            id="query",
+        ),
+        pytest.param(
+            "update_workflow_execution",
+            temporalio.api.workflowservice.v1.UpdateWorkflowExecutionResponse(
+                stage=temporalio.api.enums.v1.UpdateWorkflowExecutionLifecycleStage.UPDATE_WORKFLOW_EXECUTION_LIFECYCLE_STAGE_COMPLETED,
+                outcome=temporalio.api.update.v1.Outcome(
+                    success=temporalio.api.common.v1.Payloads()
+                ),
+            ),
+            lambda client: client.get_workflow_handle("wf").execute_update(
+                "update", "input"
+            ),
+            _WORKFLOW_CONTEXT,
+            id="update",
+        ),
+        pytest.param(
+            "start_activity_execution",
+            temporalio.api.workflowservice.v1.StartActivityExecutionResponse(
+                run_id="run"
+            ),
+            lambda client: client.start_activity(
+                "Activity",
+                "input",
+                id="act",
+                task_queue="tq",
+                start_to_close_timeout=timedelta(seconds=10),
+            ),
+            ActivitySerializationContext(
+                namespace="test-namespace",
+                activity_id="act",
+                activity_type="Activity",
+                activity_task_queue="tq",
+                is_local=False,
+                workflow_id=None,
+                workflow_type=None,
+            ),
+            id="start_activity",
+        ),
+        pytest.param(
+            "create_schedule",
+            temporalio.api.workflowservice.v1.CreateScheduleResponse(),
+            _create_schedule_with_header,
+            _WORKFLOW_CONTEXT,
+            id="create_schedule",
+        ),
+    ],
+)
+async def test_client_encodes_header_with_the_context_of_its_request(
+    rpc: str,
+    response: Any,
+    call: Callable[[Client], Awaitable[Any]],
+    context: SerializationContext,
+) -> None:
+    contexts: dict[bytes, SerializationContext | None] = {}
+    service_client = Mock(spec=ServiceClient)
+    service_client.workflow_service = _FakeWorkflowService({rpc: response})
+    service_client.config = Mock(identity="test-identity")
+    client = Client(
+        service_client=service_client,
+        namespace="test-namespace",
+        data_converter=dataclasses.replace(
+            DataConverter.default,
+            payload_codec=_EncodeContextRecordingCodec(contexts),
+        ),
+        interceptors=[_HeaderInterceptor()],
+        header_codec_behavior=HeaderCodecBehavior.CODEC,
+    )
+
+    await call(client)
+
+    assert contexts == {b'"input"': context, b'"header"': context}
 
 
 # Test nexus payload codec
