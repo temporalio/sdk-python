@@ -105,6 +105,7 @@ class Worker:
         task_queue: str,
         activities: Sequence[Callable] = [],
         nexus_service_handlers: Sequence[Any] = [],
+        nexus_completion_source_operations: Sequence[tuple[str, str]] = (),
         workflows: Sequence[type] = [],
         activity_executor: concurrent.futures.Executor | None = None,
         workflow_task_executor: concurrent.futures.ThreadPoolExecutor | None = None,
@@ -160,6 +161,9 @@ class Worker:
             activities: Activity callables decorated with
                 :py:func:`@activity.defn<temporalio.activity.defn>`. Activities
                 may be async functions or non-async functions.
+            nexus_completion_source_operations: Receiving Nexus (service, operation) pairs
+                that require the original Nexus context when decoding completion notifications.
+                Enable only after the Server upgrade. This setting is experimental.
             nexus_service_handlers: Instances of Nexus service handler classes
                 decorated with :py:func:`@nexusrpc.handler.service_handler<nexusrpc.handler.service_handler>`.
             workflows: Workflow classes decorated with
@@ -353,6 +357,7 @@ class Worker:
             task_queue=task_queue,
             activities=activities,
             nexus_service_handlers=nexus_service_handlers,
+            nexus_completion_source_operations=nexus_completion_source_operations,
             workflows=workflows,
             activity_executor=activity_executor,
             workflow_task_executor=workflow_task_executor,
@@ -525,6 +530,9 @@ class Worker:
                 namespace=client_config["namespace"],
                 task_queue=config["task_queue"],  # type: ignore[reportTypedDictNotRequiredAccess]
                 service_handlers=nexus_service_handlers,
+                completion_source_operations=config.get(
+                    "nexus_completion_source_operations", ()
+                ),
                 data_converter=client_config["data_converter"],
                 interceptors=interceptors,
                 metric_meter=self._runtime.metric_meter,
@@ -1025,6 +1033,7 @@ class WorkerConfig(TypedDict, total=False):
     task_queue: str
     activities: Sequence[Callable]
     nexus_service_handlers: Sequence[Any]
+    nexus_completion_source_operations: Sequence[tuple[str, str]]
     workflows: Sequence[type]
     activity_executor: concurrent.futures.Executor | None
     workflow_task_executor: concurrent.futures.ThreadPoolExecutor | None

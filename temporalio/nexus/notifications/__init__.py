@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 from .models import (
+    CompletionSource,
+    CompletionSourceKind,
+    CompletionSourceKindNexus,
+    NexusCompletionSource,
     OnCompleteRequest,
     OnCompleteRequestResult,
     OnCompleteRequestResultFailure,
@@ -11,6 +15,10 @@ from .models import (
 )
 
 __all__ = [
+    "CompletionSource",
+    "CompletionSourceKind",
+    "CompletionSourceKindNexus",
+    "NexusCompletionSource",
     "OnCompleteRequest",
     "OnCompleteRequestResult",
     "OnCompleteRequestResultSuccess",

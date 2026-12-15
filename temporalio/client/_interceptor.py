@@ -23,7 +23,7 @@ import temporalio.api.common.v1
 import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.nexus
-from temporalio.converter import DataConverter
+from temporalio.converter import DataConverter, NexusSerializationContext
 from temporalio.nexus.system.stream_service.client._system_nexus_interceptor import (
     _SystemNexusClientOutboundInterceptorBase,
 )
@@ -426,6 +426,7 @@ class HeartbeatAsyncActivityInput:
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
     data_converter_override: DataConverter | None = None
+    nexus_serialization_context: NexusSerializationContext | None = None
 
 
 @dataclass
@@ -437,6 +438,7 @@ class CompleteAsyncActivityInput:
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
     data_converter_override: DataConverter | None = None
+    nexus_serialization_context: NexusSerializationContext | None = None
 
 
 @dataclass
@@ -449,6 +451,7 @@ class FailAsyncActivityInput:
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
     data_converter_override: DataConverter | None = None
+    nexus_serialization_context: NexusSerializationContext | None = None
 
 
 @dataclass
@@ -460,6 +463,7 @@ class ReportCancellationAsyncActivityInput:
     rpc_metadata: Mapping[str, str | bytes]
     rpc_timeout: timedelta | None
     data_converter_override: DataConverter | None = None
+    nexus_serialization_context: NexusSerializationContext | None = None
 
 
 @dataclass

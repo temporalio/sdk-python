@@ -5,16 +5,14 @@ isort:skip_file
 
 import builtins
 import collections.abc
-import typing
-
 import google.protobuf.descriptor
 import google.protobuf.internal.containers
 import google.protobuf.message
-
 import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.update_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.nexus.v1.message_pb2
+import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -355,21 +353,46 @@ class Response(google.protobuf.message.Message):
 
     META_FIELD_NUMBER: builtins.int
     OUTCOME_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     @property
     def meta(self) -> global___Meta: ...
     @property
     def outcome(self) -> global___Outcome: ...
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the outcome of this update, when applicable."""
+
     def __init__(
         self,
         *,
         meta: global___Meta | None = ...,
         outcome: global___Outcome | None = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["meta", b"meta", "outcome", b"outcome"]
+        self,
+        field_name: typing.Literal[
+            "meta",
+            b"meta",
+            "outcome",
+            b"outcome",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> builtins.bool: ...
     def ClearField(
-        self, field_name: typing.Literal["meta", b"meta", "outcome", b"outcome"]
+        self,
+        field_name: typing.Literal[
+            "meta",
+            b"meta",
+            "outcome",
+            b"outcome",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> None: ...
 
 global___Response = Response

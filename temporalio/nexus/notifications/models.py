@@ -16,6 +16,137 @@ SourceContextT = typing.TypeVar("SourceContextT")
 
 
 @dataclasses.dataclass(slots=True)
+class CompletionSource:
+    """Describes the operation that produced the outcome."""
+
+    kind: CompletionSourceKind
+
+
+class _CompletionSourceTransferTypeConverter(
+    temporalio.converter.TransferTypeConverter[
+        CompletionSource,
+        temporalio.api.notificationservice.v1.request_response_pb2.CompletionSource,
+    ]
+):
+    transfer_type: (
+        type[
+            temporalio.api.notificationservice.v1.request_response_pb2.CompletionSource
+        ]
+        | None
+    ) = temporalio.api.notificationservice.v1.request_response_pb2.CompletionSource
+
+    @typing_extensions.override
+    def from_transfer_type(
+        self,
+        value: temporalio.api.notificationservice.v1.request_response_pb2.CompletionSource,
+        type_hint: type[CompletionSource],
+    ) -> CompletionSource:
+        _oneof_kind: CompletionSourceKindNexus
+        match value.WhichOneof("kind"):
+            case "nexus":
+                _oneof_kind = CompletionSourceKindNexus(
+                    _NexusCompletionSourceTransferTypeConverter().from_transfer_type(
+                        value.nexus, NexusCompletionSource
+                    )
+                )
+            case None:
+                raise ValueError("missing required field CompletionSource.kind")
+        return CompletionSource(
+            kind=_oneof_kind,
+        )
+
+    @typing_extensions.override
+    def to_transfer_type(
+        self,
+        value: CompletionSource,
+    ) -> temporalio.api.notificationservice.v1.request_response_pb2.CompletionSource:
+        message = temporalio.api.notificationservice.v1.request_response_pb2.CompletionSource()
+        match value.kind:
+            case CompletionSourceKindNexus():
+                message.nexus.CopyFrom(
+                    _NexusCompletionSourceTransferTypeConverter().to_transfer_type(
+                        value.kind.value
+                    )
+                )
+        return message
+
+
+temporalio.converter.transfer_type_convertible(_CompletionSourceTransferTypeConverter)(
+    CompletionSource
+)  # pyright: ignore[reportUnusedCallResult]
+
+
+@dataclasses.dataclass(slots=True)
+class NexusCompletionSource:
+    """Identifies the Nexus operation whose outcome is being delivered."""
+
+    endpoint: str
+    service: str
+    operation: str
+    operation_id: str
+
+
+class _NexusCompletionSourceTransferTypeConverter(
+    temporalio.converter.TransferTypeConverter[
+        NexusCompletionSource,
+        temporalio.api.notificationservice.v1.request_response_pb2.NexusCompletionSource,
+    ]
+):
+    transfer_type: (
+        type[
+            temporalio.api.notificationservice.v1.request_response_pb2.NexusCompletionSource
+        ]
+        | None
+    ) = temporalio.api.notificationservice.v1.request_response_pb2.NexusCompletionSource
+
+    @typing_extensions.override
+    def from_transfer_type(
+        self,
+        value: temporalio.api.notificationservice.v1.request_response_pb2.NexusCompletionSource,
+        type_hint: type[NexusCompletionSource],
+    ) -> NexusCompletionSource:
+        if not value.endpoint:
+            raise ValueError("missing required field NexusCompletionSource.endpoint")
+        endpoint = value.endpoint
+        if not value.service:
+            raise ValueError("missing required field NexusCompletionSource.service")
+        service = value.service
+        if not value.operation:
+            raise ValueError("missing required field NexusCompletionSource.operation")
+        operation = value.operation
+        if not value.operation_id:
+            raise ValueError(
+                "missing required field NexusCompletionSource.operation_id"
+            )
+        operation_id = value.operation_id
+        return NexusCompletionSource(
+            endpoint=endpoint,
+            service=service,
+            operation=operation,
+            operation_id=operation_id,
+        )
+
+    @typing_extensions.override
+    def to_transfer_type(
+        self,
+        value: NexusCompletionSource,
+    ) -> (
+        temporalio.api.notificationservice.v1.request_response_pb2.NexusCompletionSource
+    ):
+        message = temporalio.api.notificationservice.v1.request_response_pb2.NexusCompletionSource()
+        message.endpoint = value.endpoint
+        message.service = value.service
+        message.operation = value.operation
+        message.operation_id = value.operation_id
+        return message
+
+
+temporalio.converter.transfer_type_convertible(
+    _NexusCompletionSourceTransferTypeConverter
+)(NexusCompletionSource)  # pyright: ignore[reportUnusedCallResult]
+
+
+@dataclasses.dataclass(slots=True)
 class OnCompleteRequest(typing.Generic[OutputT, SourceContextT]):
     """A notification that reports that a source operation completed.
 
@@ -25,6 +156,7 @@ class OnCompleteRequest(typing.Generic[OutputT, SourceContextT]):
 
     result: OnCompleteRequestResult[OutputT]
     source_context: SourceContextT | None = None
+    source: CompletionSource | None = None
 
 
 class _OnCompleteRequestTransferTypeConverter(
@@ -74,6 +206,11 @@ class _OnCompleteRequestTransferTypeConverter(
             )
             if value.HasField("source_context")
             else None,
+            source=_CompletionSourceTransferTypeConverter().from_transfer_type(
+                value.source, CompletionSource
+            )
+            if value.HasField("source")
+            else None,
         )
 
     @typing_extensions.override
@@ -90,6 +227,10 @@ class _OnCompleteRequestTransferTypeConverter(
         if value.source_context is not None:
             message.source_context.CopyFrom(
                 _support.payload_to_proto(value.source_context)
+            )
+        if value.source is not None:
+            message.source.CopyFrom(
+                _CompletionSourceTransferTypeConverter().to_transfer_type(value.source)
             )
         return message
 
@@ -143,6 +284,17 @@ class _OnCompleteResponseTransferTypeConverter(
 temporalio.converter.transfer_type_convertible(
     _OnCompleteResponseTransferTypeConverter
 )(OnCompleteResponse)  # pyright: ignore[reportUnusedCallResult]
+
+
+@dataclasses.dataclass(slots=True)
+class CompletionSourceKindNexus:
+    """The outcome belongs to a Nexus operation."""
+
+    value: NexusCompletionSource
+
+
+CompletionSourceKind = CompletionSourceKindNexus
+"""The type of operation that produced a completion outcome."""
 
 
 @dataclasses.dataclass(slots=True)

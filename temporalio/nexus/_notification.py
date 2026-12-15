@@ -3,7 +3,7 @@ from __future__ import annotations
 import typing
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Generic, TypeVar, overload
 
 import nexusrpc
@@ -35,6 +35,10 @@ class CompletionCallback(ABC, Generic[OutputT]):
        This API is experimental and unstable.
     """
 
+    def with_receiving_context(self) -> CompletionCallback[OutputT]:
+        """Encode tracking data for a worker that opts in to completion-source decoding."""
+        raise NotImplementedError
+
     @abstractmethod
     async def _to_proto(
         self, data_converter: temporalio.converter.DataConverter
@@ -59,13 +63,26 @@ class _OnCompleteCallback(CompletionCallback[OutputT]):
     source_context: Any
     """Value that the operation receives with the outcome.
 
-    The client encodes it with the serialization context of the source operation.
+    By default the client encodes it with the context of the source operation.
     """
+
+    receiving_context: temporalio.converter.NexusSerializationContext | None = None
+
+    def with_receiving_context(self) -> _OnCompleteCallback[OutputT]:
+        """Encode tracking data for a worker that opts in to completion-source decoding."""
+        return replace(
+            self,
+            receiving_context=temporalio.converter.NexusSerializationContext(
+                endpoint="", service=self.service, operation=self.operation
+            ),
+        )
 
     async def _to_proto(
         self, data_converter: temporalio.converter.DataConverter
     ) -> temporalio.api.common.v1.Callback:
         """Convert to proto representation."""
+        if self.receiving_context is not None:
+            data_converter = data_converter.with_context(self.receiving_context)
         [payload] = await data_converter.encode([self.source_context])
         return temporalio.api.common.v1.Callback(
             nexus_handler=temporalio.api.common.v1.Callback.NexusHandler(

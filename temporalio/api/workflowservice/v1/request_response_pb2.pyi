@@ -5,15 +5,12 @@ isort:skip_file
 
 import builtins
 import collections.abc
-import typing
-
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
 import google.protobuf.field_mask_pb2
 import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
-
 import temporalio.api.activity.v1.message_pb2
 import temporalio.api.batch.v1.message_pb2
 import temporalio.api.command.v1.message_pb2
@@ -53,6 +50,7 @@ import temporalio.api.update.v1.message_pb2
 import temporalio.api.version.v1.message_pb2
 import temporalio.api.worker.v1.message_pb2
 import temporalio.api.workflow.v1.message_pb2
+import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -2636,6 +2634,7 @@ class RecordActivityTaskHeartbeatRequest(google.protobuf.message.Message):
     IDENTITY_FIELD_NUMBER: builtins.int
     NAMESPACE_FIELD_NUMBER: builtins.int
     RESOURCE_ID_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """The task token as received in `PollActivityTaskQueueResponse`"""
     identity: builtins.str
@@ -2647,6 +2646,12 @@ class RecordActivityTaskHeartbeatRequest(google.protobuf.message.Message):
     def details(self) -> temporalio.api.common.v1.message_pb2.Payloads:
         """Arbitrary data, of which the most recent call is kept, to store for this activity"""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -2655,9 +2660,17 @@ class RecordActivityTaskHeartbeatRequest(google.protobuf.message.Message):
         identity: builtins.str = ...,
         namespace: builtins.str = ...,
         resource_id: builtins.str = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["details", b"details"]
+        self,
+        field_name: typing.Literal[
+            "details",
+            b"details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -2668,6 +2681,8 @@ class RecordActivityTaskHeartbeatRequest(google.protobuf.message.Message):
             b"identity",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "task_token",
@@ -2726,6 +2741,7 @@ class RecordActivityTaskHeartbeatByIdRequest(google.protobuf.message.Message):
     DETAILS_FIELD_NUMBER: builtins.int
     IDENTITY_FIELD_NUMBER: builtins.int
     RESOURCE_ID_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Namespace of the workflow which scheduled this activity"""
     workflow_id: builtins.str
@@ -2744,6 +2760,12 @@ class RecordActivityTaskHeartbeatByIdRequest(google.protobuf.message.Message):
     def details(self) -> temporalio.api.common.v1.message_pb2.Payloads:
         """Arbitrary data, of which the most recent call is kept, to store for this activity"""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -2754,9 +2776,17 @@ class RecordActivityTaskHeartbeatByIdRequest(google.protobuf.message.Message):
         details: temporalio.api.common.v1.message_pb2.Payloads | None = ...,
         identity: builtins.str = ...,
         resource_id: builtins.str = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["details", b"details"]
+        self,
+        field_name: typing.Literal[
+            "details",
+            b"details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -2769,6 +2799,8 @@ class RecordActivityTaskHeartbeatByIdRequest(google.protobuf.message.Message):
             b"identity",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "run_id",
@@ -2832,6 +2864,7 @@ class RespondActivityTaskCompletedRequest(google.protobuf.message.Message):
     WORKER_VERSION_FIELD_NUMBER: builtins.int
     DEPLOYMENT_FIELD_NUMBER: builtins.int
     DEPLOYMENT_OPTIONS_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """The task token as received in `PollActivityTaskQueueResponse`"""
     identity: builtins.str
@@ -2864,6 +2897,12 @@ class RespondActivityTaskCompletedRequest(google.protobuf.message.Message):
     ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
         """Worker deployment options that user has set in the worker."""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -2877,6 +2916,8 @@ class RespondActivityTaskCompletedRequest(google.protobuf.message.Message):
         deployment: temporalio.api.deployment.v1.message_pb2.Deployment | None = ...,
         deployment_options: temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions
         | None = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -2885,6 +2926,8 @@ class RespondActivityTaskCompletedRequest(google.protobuf.message.Message):
             b"deployment",
             "deployment_options",
             b"deployment_options",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "result",
             b"result",
             "worker_version",
@@ -2902,6 +2945,8 @@ class RespondActivityTaskCompletedRequest(google.protobuf.message.Message):
             b"identity",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "result",
@@ -2936,6 +2981,7 @@ class RespondActivityTaskCompletedByIdRequest(google.protobuf.message.Message):
     RESULT_FIELD_NUMBER: builtins.int
     IDENTITY_FIELD_NUMBER: builtins.int
     RESOURCE_ID_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Namespace of the workflow which scheduled this activity"""
     workflow_id: builtins.str
@@ -2954,6 +3000,12 @@ class RespondActivityTaskCompletedByIdRequest(google.protobuf.message.Message):
     def result(self) -> temporalio.api.common.v1.message_pb2.Payloads:
         """The serialized result of activity execution"""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -2964,9 +3016,17 @@ class RespondActivityTaskCompletedByIdRequest(google.protobuf.message.Message):
         result: temporalio.api.common.v1.message_pb2.Payloads | None = ...,
         identity: builtins.str = ...,
         resource_id: builtins.str = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["result", b"result"]
+        self,
+        field_name: typing.Literal[
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+            "result",
+            b"result",
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -2977,6 +3037,8 @@ class RespondActivityTaskCompletedByIdRequest(google.protobuf.message.Message):
             b"identity",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "result",
@@ -3018,6 +3080,7 @@ class RespondActivityTaskFailedRequest(google.protobuf.message.Message):
     DEPLOYMENT_FIELD_NUMBER: builtins.int
     DEPLOYMENT_OPTIONS_FIELD_NUMBER: builtins.int
     CAUSE_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """The task token as received in `PollActivityTaskQueueResponse`"""
     identity: builtins.str
@@ -3056,6 +3119,12 @@ class RespondActivityTaskFailedRequest(google.protobuf.message.Message):
     ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
         """Worker deployment options that user has set in the worker."""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -3072,6 +3141,8 @@ class RespondActivityTaskFailedRequest(google.protobuf.message.Message):
         deployment_options: temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions
         | None = ...,
         cause: temporalio.api.enums.v1.failed_cause_pb2.ActivityTaskFailedCause.ValueType = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -3084,6 +3155,8 @@ class RespondActivityTaskFailedRequest(google.protobuf.message.Message):
             b"failure",
             "last_heartbeat_details",
             b"last_heartbeat_details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "worker_version",
             b"worker_version",
         ],
@@ -3105,6 +3178,8 @@ class RespondActivityTaskFailedRequest(google.protobuf.message.Message):
             b"last_heartbeat_details",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "task_token",
@@ -3158,6 +3233,7 @@ class RespondActivityTaskFailedByIdRequest(google.protobuf.message.Message):
     LAST_HEARTBEAT_DETAILS_FIELD_NUMBER: builtins.int
     RESOURCE_ID_FIELD_NUMBER: builtins.int
     CAUSE_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Namespace of the workflow which scheduled this activity"""
     workflow_id: builtins.str
@@ -3184,6 +3260,12 @@ class RespondActivityTaskFailedByIdRequest(google.protobuf.message.Message):
     def last_heartbeat_details(self) -> temporalio.api.common.v1.message_pb2.Payloads:
         """Additional details to be stored as last activity heartbeat"""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -3197,11 +3279,18 @@ class RespondActivityTaskFailedByIdRequest(google.protobuf.message.Message):
         | None = ...,
         resource_id: builtins.str = ...,
         cause: temporalio.api.enums.v1.failed_cause_pb2.ActivityTaskFailedCause.ValueType = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "failure", b"failure", "last_heartbeat_details", b"last_heartbeat_details"
+            "failure",
+            b"failure",
+            "last_heartbeat_details",
+            b"last_heartbeat_details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
         ],
     ) -> builtins.bool: ...
     def ClearField(
@@ -3219,6 +3308,8 @@ class RespondActivityTaskFailedByIdRequest(google.protobuf.message.Message):
             b"last_heartbeat_details",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "run_id",
@@ -3271,6 +3362,7 @@ class RespondActivityTaskCanceledRequest(google.protobuf.message.Message):
     WORKER_VERSION_FIELD_NUMBER: builtins.int
     DEPLOYMENT_FIELD_NUMBER: builtins.int
     DEPLOYMENT_OPTIONS_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """The task token as received in `PollActivityTaskQueueResponse`"""
     identity: builtins.str
@@ -3303,6 +3395,12 @@ class RespondActivityTaskCanceledRequest(google.protobuf.message.Message):
     ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
         """Worker deployment options that user has set in the worker."""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -3316,6 +3414,8 @@ class RespondActivityTaskCanceledRequest(google.protobuf.message.Message):
         deployment: temporalio.api.deployment.v1.message_pb2.Deployment | None = ...,
         deployment_options: temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions
         | None = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -3326,6 +3426,8 @@ class RespondActivityTaskCanceledRequest(google.protobuf.message.Message):
             b"deployment_options",
             "details",
             b"details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "worker_version",
             b"worker_version",
         ],
@@ -3343,6 +3445,8 @@ class RespondActivityTaskCanceledRequest(google.protobuf.message.Message):
             b"identity",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "task_token",
@@ -3376,6 +3480,7 @@ class RespondActivityTaskCanceledByIdRequest(google.protobuf.message.Message):
     IDENTITY_FIELD_NUMBER: builtins.int
     DEPLOYMENT_OPTIONS_FIELD_NUMBER: builtins.int
     RESOURCE_ID_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Namespace of the workflow which scheduled this activity"""
     workflow_id: builtins.str
@@ -3400,6 +3505,12 @@ class RespondActivityTaskCanceledByIdRequest(google.protobuf.message.Message):
     ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
         """Worker deployment options that user has set in the worker."""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the reported standalone activity payloads, when applicable."""
+
     def __init__(
         self,
         *,
@@ -3412,11 +3523,18 @@ class RespondActivityTaskCanceledByIdRequest(google.protobuf.message.Message):
         deployment_options: temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions
         | None = ...,
         resource_id: builtins.str = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "deployment_options", b"deployment_options", "details", b"details"
+            "deployment_options",
+            b"deployment_options",
+            "details",
+            b"details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
         ],
     ) -> builtins.bool: ...
     def ClearField(
@@ -3432,6 +3550,8 @@ class RespondActivityTaskCanceledByIdRequest(google.protobuf.message.Message):
             b"identity",
             "namespace",
             b"namespace",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "resource_id",
             b"resource_id",
             "run_id",
@@ -8521,6 +8641,7 @@ class RespondNexusTaskCompletedRequest(google.protobuf.message.Message):
     TASK_TOKEN_FIELD_NUMBER: builtins.int
     RESPONSE_FIELD_NUMBER: builtins.int
     POLLER_GROUP_ID_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     identity: builtins.str
     """The identity of the client who initiated this request."""
@@ -8534,6 +8655,15 @@ class RespondNexusTaskCompletedRequest(google.protobuf.message.Message):
     def response(self) -> temporalio.api.nexus.v1.message_pb2.Response:
         """Embedded response to be translated into a frontend response."""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Serialization context of the Nexus operation this task belongs to, taken from the
+        PollNexusTaskQueueResponse request. The payloads in this request were encoded with it.
+        Unset when the poll response carried no endpoint.
+        """
+
     def __init__(
         self,
         *,
@@ -8542,9 +8672,17 @@ class RespondNexusTaskCompletedRequest(google.protobuf.message.Message):
         task_token: builtins.bytes = ...,
         response: temporalio.api.nexus.v1.message_pb2.Response | None = ...,
         poller_group_id: builtins.str = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["response", b"response"]
+        self,
+        field_name: typing.Literal[
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+            "response",
+            b"response",
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -8555,6 +8693,8 @@ class RespondNexusTaskCompletedRequest(google.protobuf.message.Message):
             b"namespace",
             "poller_group_id",
             b"poller_group_id",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "response",
             b"response",
             "task_token",
@@ -8584,6 +8724,7 @@ class RespondNexusTaskFailedRequest(google.protobuf.message.Message):
     ERROR_FIELD_NUMBER: builtins.int
     FAILURE_FIELD_NUMBER: builtins.int
     POLLER_GROUP_ID_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     identity: builtins.str
     """The identity of the client who initiated this request."""
@@ -8601,6 +8742,15 @@ class RespondNexusTaskFailedRequest(google.protobuf.message.Message):
     def failure(self) -> temporalio.api.failure.v1.message_pb2.Failure:
         """The error the handler failed with. Must contain a NexusHandlerFailureInfo object."""
 
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Serialization context of the Nexus operation this task belongs to, taken from the
+        PollNexusTaskQueueResponse request. The payloads in this request were encoded with it.
+        Unset when the poll response carried no endpoint.
+        """
+
     def __init__(
         self,
         *,
@@ -8610,9 +8760,19 @@ class RespondNexusTaskFailedRequest(google.protobuf.message.Message):
         error: temporalio.api.nexus.v1.message_pb2.HandlerError | None = ...,
         failure: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
         poller_group_id: builtins.str = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["error", b"error", "failure", b"failure"]
+        self,
+        field_name: typing.Literal[
+            "error",
+            b"error",
+            "failure",
+            b"failure",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -8627,6 +8787,8 @@ class RespondNexusTaskFailedRequest(google.protobuf.message.Message):
             b"namespace",
             "poller_group_id",
             b"poller_group_id",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
             "task_token",
             b"task_token",
         ],

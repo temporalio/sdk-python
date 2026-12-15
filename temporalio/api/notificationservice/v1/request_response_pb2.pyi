@@ -4,15 +4,83 @@ isort:skip_file
 """
 
 import builtins
-import typing
-
 import google.protobuf.descriptor
 import google.protobuf.message
-
 import temporalio.api.common.v1.message_pb2
 import temporalio.api.failure.v1.message_pb2
+import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
+
+@typing.final
+class NexusCompletionSource(google.protobuf.message.Message):
+    """NexusCompletionSource identifies the Nexus operation that completed."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ENDPOINT_FIELD_NUMBER: builtins.int
+    SERVICE_FIELD_NUMBER: builtins.int
+    OPERATION_FIELD_NUMBER: builtins.int
+    OPERATION_ID_FIELD_NUMBER: builtins.int
+    endpoint: builtins.str
+    """The endpoint targeted by the completing operation."""
+    service: builtins.str
+    """The service targeted by the completing operation."""
+    operation: builtins.str
+    """The operation name within the service."""
+    operation_id: builtins.str
+    """The execution ID of the completing standalone Nexus operation."""
+    def __init__(
+        self,
+        *,
+        endpoint: builtins.str = ...,
+        service: builtins.str = ...,
+        operation: builtins.str = ...,
+        operation_id: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "endpoint",
+            b"endpoint",
+            "operation",
+            b"operation",
+            "operation_id",
+            b"operation_id",
+            "service",
+            b"service",
+        ],
+    ) -> None: ...
+
+global___NexusCompletionSource = NexusCompletionSource
+
+@typing.final
+class CompletionSource(google.protobuf.message.Message):
+    """CompletionSource identifies the execution that produced the result."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    NEXUS_FIELD_NUMBER: builtins.int
+    @property
+    def nexus(self) -> global___NexusCompletionSource:
+        """A completed standalone Nexus operation."""
+
+    def __init__(
+        self,
+        *,
+        nexus: global___NexusCompletionSource | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["kind", b"kind", "nexus", b"nexus"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["kind", b"kind", "nexus", b"nexus"]
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["kind", b"kind"]
+    ) -> typing.Literal["nexus"] | None: ...
+
+global___CompletionSource = CompletionSource
 
 @typing.final
 class OnCompleteRequest(google.protobuf.message.Message):
@@ -30,6 +98,7 @@ class OnCompleteRequest(google.protobuf.message.Message):
     SUCCESS_FIELD_NUMBER: builtins.int
     FAILURE_FIELD_NUMBER: builtins.int
     SOURCE_CONTEXT_FIELD_NUMBER: builtins.int
+    SOURCE_FIELD_NUMBER: builtins.int
     @property
     def success(self) -> temporalio.api.common.v1.message_pb2.Payload:
         """The operation was successful, and resulted in the given payload."""
@@ -42,12 +111,17 @@ class OnCompleteRequest(google.protobuf.message.Message):
     def source_context(self) -> temporalio.api.common.v1.message_pb2.Payload:
         """User-supplied data which was added to the source invocation. (As applicable.)"""
 
+    @property
+    def source(self) -> global___CompletionSource:
+        """The completing execution. Absent on legacy notifications."""
+
     def __init__(
         self,
         *,
         success: temporalio.api.common.v1.message_pb2.Payload | None = ...,
         failure: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
         source_context: temporalio.api.common.v1.message_pb2.Payload | None = ...,
+        source: global___CompletionSource | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -56,6 +130,8 @@ class OnCompleteRequest(google.protobuf.message.Message):
             b"failure",
             "result",
             b"result",
+            "source",
+            b"source",
             "source_context",
             b"source_context",
             "success",
@@ -69,6 +145,8 @@ class OnCompleteRequest(google.protobuf.message.Message):
             b"failure",
             "result",
             b"result",
+            "source",
+            b"source",
             "source_context",
             b"source_context",
             "success",

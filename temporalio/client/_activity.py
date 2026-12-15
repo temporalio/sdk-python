@@ -845,11 +845,14 @@ class AsyncActivityHandle(WithSerializationContext):
         client: Client,
         id_or_token: AsyncActivityIDReference | bytes,
         data_converter_override: DataConverter | None = None,
+        nexus_serialization_context: temporalio.converter.NexusSerializationContext
+        | None = None,
     ) -> None:
         """Create an async activity handle."""
         self._client = client
         self._id_or_token = id_or_token
         self._data_converter_override = data_converter_override
+        self._nexus_serialization_context = nexus_serialization_context
 
     async def heartbeat(
         self,
@@ -872,6 +875,7 @@ class AsyncActivityHandle(WithSerializationContext):
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
                 data_converter_override=self._data_converter_override,
+                nexus_serialization_context=self._nexus_serialization_context,
             ),
         )
 
@@ -897,6 +901,7 @@ class AsyncActivityHandle(WithSerializationContext):
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
                 data_converter_override=self._data_converter_override,
+                nexus_serialization_context=self._nexus_serialization_context,
             ),
         )
 
@@ -925,6 +930,7 @@ class AsyncActivityHandle(WithSerializationContext):
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
                 data_converter_override=self._data_converter_override,
+                nexus_serialization_context=self._nexus_serialization_context,
             ),
         )
 
@@ -949,6 +955,7 @@ class AsyncActivityHandle(WithSerializationContext):
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
                 data_converter_override=self._data_converter_override,
+                nexus_serialization_context=self._nexus_serialization_context,
             ),
         )
 
@@ -966,7 +973,15 @@ class AsyncActivityHandle(WithSerializationContext):
         activity, pass :py:attr:`temporalio.activity.Info.nexus_serialization_context`.
         """
         data_converter = self._client.data_converter.with_context(context)
-        if data_converter is self._client.data_converter:
+        nexus_context = (
+            context
+            if isinstance(context, temporalio.converter.NexusSerializationContext)
+            else None
+        )
+        if (
+            data_converter is self._client.data_converter
+            and self._nexus_serialization_context == nexus_context
+        ):
             return self
         cls = type(self)
         if cls.__init__ is not AsyncActivityHandle.__init__:
@@ -978,6 +993,7 @@ class AsyncActivityHandle(WithSerializationContext):
             self._client,
             self._id_or_token,
             data_converter,
+            nexus_context,
         )
 
 

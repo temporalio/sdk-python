@@ -5,22 +5,21 @@ isort:skip_file
 
 import builtins
 import collections.abc
-import typing
-
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
 import google.protobuf.internal.containers
 import google.protobuf.message
-
 import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.command_type_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
+import temporalio.api.nexus.v1.message_pb2
 import temporalio.api.sdk.v1.event_group_marker_pb2
 import temporalio.api.sdk.v1.user_metadata_pb2
 import temporalio.api.session.v1.message_pb2
 import temporalio.api.taskqueue.v1.message_pb2
 import temporalio.api.workflow.v1.message_pb2
+import typing
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -258,17 +257,40 @@ class CompleteWorkflowExecutionCommandAttributes(google.protobuf.message.Message
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     RESULT_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     @property
     def result(self) -> temporalio.api.common.v1.message_pb2.Payloads: ...
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the result, when applicable."""
+
     def __init__(
         self,
         *,
         result: temporalio.api.common.v1.message_pb2.Payloads | None = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["result", b"result"]
+        self,
+        field_name: typing.Literal[
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+            "result",
+            b"result",
+        ],
     ) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["result", b"result"]) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+            "result",
+            b"result",
+        ],
+    ) -> None: ...
 
 global___CompleteWorkflowExecutionCommandAttributes = (
     CompleteWorkflowExecutionCommandAttributes
@@ -279,17 +301,40 @@ class FailWorkflowExecutionCommandAttributes(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     FAILURE_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     @property
     def failure(self) -> temporalio.api.failure.v1.message_pb2.Failure: ...
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext:
+        """Nexus serialization context used for the failure, when applicable."""
+
     def __init__(
         self,
         *,
         failure: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["failure", b"failure"]
+        self,
+        field_name: typing.Literal[
+            "failure",
+            b"failure",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["failure", b"failure"]) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "failure",
+            b"failure",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
+    ) -> None: ...
 
 global___FailWorkflowExecutionCommandAttributes = FailWorkflowExecutionCommandAttributes
 
@@ -316,17 +361,38 @@ class CancelWorkflowExecutionCommandAttributes(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     DETAILS_FIELD_NUMBER: builtins.int
+    PROPAGATED_NEXUS_SERIALIZATION_CONTEXT_FIELD_NUMBER: builtins.int
     @property
     def details(self) -> temporalio.api.common.v1.message_pb2.Payloads: ...
+    @property
+    def propagated_nexus_serialization_context(
+        self,
+    ) -> temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext: ...
     def __init__(
         self,
         *,
         details: temporalio.api.common.v1.message_pb2.Payloads | None = ...,
+        propagated_nexus_serialization_context: temporalio.api.nexus.v1.message_pb2.PropagatedSerializationContext
+        | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["details", b"details"]
+        self,
+        field_name: typing.Literal[
+            "details",
+            b"details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
     ) -> builtins.bool: ...
-    def ClearField(self, field_name: typing.Literal["details", b"details"]) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "details",
+            b"details",
+            "propagated_nexus_serialization_context",
+            b"propagated_nexus_serialization_context",
+        ],
+    ) -> None: ...
 
 global___CancelWorkflowExecutionCommandAttributes = (
     CancelWorkflowExecutionCommandAttributes

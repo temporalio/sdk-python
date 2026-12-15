@@ -17,6 +17,7 @@ from typing import (
     TypeGuard,
     TypeVar,
     cast,
+    get_origin,
 )
 
 import nexusrpc.handler
@@ -25,6 +26,7 @@ from nexusrpc.handler import CancelOperationContext, Handler, StartOperationCont
 
 import temporalio.api.common.v1
 import temporalio.api.nexus.v1
+import temporalio.api.notificationservice.v1
 import temporalio.bridge.proto.nexus
 import temporalio.bridge.worker
 import temporalio.client
@@ -35,6 +37,7 @@ import temporalio.nexus.system
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import PayloadTransformVisitor
 from temporalio.bridge.worker import PollShutdownError
+from temporalio.converter._payload_converter import _get_transfer_type_converter
 from temporalio.exceptions import (
     ApplicationError,
     CancelledError,
@@ -50,6 +53,8 @@ from ._interceptor import (
     Interceptor,
     NexusOperationInboundInterceptor,
 )
+
+_NOTIFICATION_TYPE = temporalio.api.notificationservice.v1.OnCompleteRequest.DESCRIPTOR.full_name.encode()
 
 _TEMPORAL_FAILURE_PROTO_TYPE = "temporal.api.failure.v1.Failure"
 
@@ -86,6 +91,7 @@ class _NexusWorker:  # type:ignore[reportUnusedClass]
         interceptors: Sequence[Interceptor],
         metric_meter: temporalio.common.MetricMeter,
         executor: concurrent.futures.ThreadPoolExecutor | None,
+        completion_source_operations: Sequence[tuple[str, str]] = (),
     ) -> None:
         self._bridge_worker = bridge_worker
         self._client = client
@@ -103,6 +109,7 @@ class _NexusWorker:  # type:ignore[reportUnusedClass]
         )
 
         self._data_converter = data_converter
+        self._completion_source_operations = frozenset(completion_source_operations)
 
         self._running_tasks: dict[bytes, _RunningNexusTask] = {}
         self._fail_worker_exception_queue: asyncio.Queue[Exception] = asyncio.Queue()
@@ -484,6 +491,11 @@ class _NexusWorker:  # type:ignore[reportUnusedClass]
             serializer=_NexusPayloadSerializer(
                 data_converter=data_converter,
                 payload=start_request.payload,
+                source_aware=(
+                    not endpoint
+                    and (start_request.service, start_request.operation)
+                    in self._completion_source_operations
+                ),
             ),
             headers={},
             stream=None,
@@ -555,6 +567,7 @@ class _NexusPayloadSerializer:
     data_converter: temporalio.converter.DataConverter
     payload: temporalio.api.common.v1.Payload
     decoded: bool = False
+    source_aware: bool = False
 
     async def serialize(self, value: Any) -> nexusrpc.Content:  # type:ignore[reportUnusedParameter]
         raise NotImplementedError(
@@ -568,15 +581,28 @@ class _NexusPayloadSerializer:
     ) -> Any:
         if self.decoded:
             return self._convert_payload(self.payload, as_type)
-        dc = self.data_converter
+        if (
+            self.source_aware
+            and temporalio.nexus.system._is_system_payload(self.payload)
+            and self.payload.metadata.get("messageType") == _NOTIFICATION_TYPE
+        ):
+            return await self._decode_callback(as_type)
         # The visitor mutates in place, so work on a copy to leave the request
         # payload untouched.
         payload = temporalio.api.common.v1.Payload()
         payload.CopyFrom(self.payload)
+        await self._decode_payloads(payload, self.data_converter)
+        return self._convert_payload(payload, as_type)
+
+    async def _decode_payloads(
+        self,
+        message: Any,
+        dc: temporalio.converter.DataConverter,
+    ) -> None:
         try:
             await PayloadVisitor(skip_search_attributes=True, skip_headers=True).visit(
                 PayloadTransformVisitor(dc._decode_reference_payload_sequence),
-                payload,
+                message,
             )
         except Exception as err:
             raise nexusrpc.HandlerError(
@@ -587,7 +613,7 @@ class _NexusPayloadSerializer:
         try:
             await PayloadVisitor(skip_search_attributes=True).visit(
                 PayloadTransformVisitor(dc._external_retrieve_payload_sequence),
-                payload,
+                message,
             )
         except Exception as err:
             raise nexusrpc.HandlerError(
@@ -598,7 +624,7 @@ class _NexusPayloadSerializer:
 
         try:
             await PayloadVisitor(skip_search_attributes=True, skip_headers=True).visit(
-                PayloadTransformVisitor(dc._decode_payload_sequence), payload
+                PayloadTransformVisitor(dc._decode_payload_sequence), message
             )
         except Exception as err:
             if _is_payload_validation_error(err):
@@ -614,6 +640,69 @@ class _NexusPayloadSerializer:
                 type=nexusrpc.HandlerErrorType.INTERNAL,
             ) from err
 
+    async def _decode_callback(self, as_type: type[Any] | None) -> Any:
+        notification_type = temporalio.api.notificationservice.v1.OnCompleteRequest
+        try:
+            notification = notification_type.FromString(self.payload.data)
+        except Exception as err:
+            raise nexusrpc.HandlerError(
+                "Invalid Nexus completion notification",
+                type=nexusrpc.HandlerErrorType.BAD_REQUEST,
+                retryable_override=False,
+            ) from err
+        source = notification.source.nexus
+        if not source.endpoint or not source.service or not source.operation:
+            raise nexusrpc.HandlerError(
+                "Worker callback requires the original Nexus endpoint, service and operation",
+                type=nexusrpc.HandlerErrorType.BAD_REQUEST,
+                retryable_override=False,
+            )
+        outcome = notification.WhichOneof("result")
+        if outcome is None:
+            raise nexusrpc.HandlerError(
+                "Nexus completion notification requires an outcome",
+                type=nexusrpc.HandlerErrorType.BAD_REQUEST,
+                retryable_override=False,
+            )
+        original = self.data_converter.with_context(
+            temporalio.converter.NexusSerializationContext(
+                endpoint=source.endpoint,
+                service=source.service,
+                operation=source.operation,
+            )
+        )
+        await self._decode_payloads(getattr(notification, outcome), original)
+        tracking = (
+            notification.source_context
+            if notification.HasField("source_context")
+            else None
+        )
+        if tracking is not None:
+            await self._decode_payloads(tracking, self.data_converter)
+
+        transfer_converter = _get_transfer_type_converter(
+            get_origin(as_type) or as_type
+        )
+        if (
+            as_type is not None
+            and transfer_converter is not None
+            and transfer_converter.transfer_type is notification_type
+        ):
+            payload_converter = _CallbackPayloadConverter(
+                original.payload_converter,
+                self.data_converter.payload_converter,
+                tracking,
+            )
+            with temporalio.nexus.system._user_converter_context(
+                temporalio.nexus.system._SystemNexusUserConverters(
+                    payload_converter, original.failure_converter
+                )
+            ):
+                return transfer_converter.from_transfer_type(notification, as_type)
+
+        payload = temporalio.api.common.v1.Payload()
+        payload.CopyFrom(self.payload)
+        payload.data = notification.SerializeToString()
         return self._convert_payload(payload, as_type)
 
     def _convert_payload(
@@ -647,6 +736,27 @@ class _NexusPayloadSerializer:
                 type=nexusrpc.HandlerErrorType.BAD_REQUEST,
                 retryable_override=False,
             ) from err
+
+
+@dataclass(frozen=True)
+class _CallbackPayloadConverter(temporalio.converter.PayloadConverter):
+    outcome: temporalio.converter.PayloadConverter
+    callback: temporalio.converter.PayloadConverter
+    tracking: temporalio.api.common.v1.Payload | None
+
+    def to_payloads(
+        self, values: Sequence[Any]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        return self.outcome.to_payloads(values)
+
+    def from_payloads(
+        self,
+        payloads: Sequence[temporalio.api.common.v1.Payload],
+        type_hints: list[type] | None = None,
+    ) -> list[Any]:
+        if len(payloads) == 1 and payloads[0] is self.tracking:
+            return self.callback.from_payloads(payloads, type_hints)
+        return self.outcome.from_payloads(payloads, type_hints)
 
 
 def _failure_building_completion(

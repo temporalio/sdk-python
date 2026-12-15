@@ -24,6 +24,7 @@ import temporalio.api.common.v1
 import temporalio.api.enums.v1
 import temporalio.api.errordetails.v1
 import temporalio.api.failure.v1
+import temporalio.api.nexus.v1
 import temporalio.api.schedule.v1
 import temporalio.api.taskqueue.v1
 import temporalio.api.update.v1
@@ -1156,9 +1157,24 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         else:
             return StorageDriverStoreContext(namespace=self._client.namespace)
 
+    @staticmethod
+    def _async_activity_wire_context(
+        context: temporalio.converter.NexusSerializationContext | None,
+    ) -> temporalio.api.nexus.v1.PropagatedSerializationContext | None:
+        if context is None:
+            return None
+        return temporalio.api.nexus.v1.PropagatedSerializationContext(
+            endpoint=context.endpoint,
+            service=context.service,
+            operation=context.operation,
+        )
+
     async def heartbeat_async_activity(
         self, input: HeartbeatAsyncActivityInput
     ) -> None:
+        outcome_context = self._async_activity_wire_context(
+            input.nexus_serialization_context
+        )
         data_converter = (
             input.data_converter_override or self._client.data_converter
         )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
@@ -1170,6 +1186,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         if isinstance(input.id_or_token, AsyncActivityIDReference):
             resp_by_id = await self._client.workflow_service.record_activity_task_heartbeat_by_id(
                 temporalio.api.workflowservice.v1.RecordActivityTaskHeartbeatByIdRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     workflow_id=input.id_or_token.workflow_id or "",
                     run_id=input.id_or_token.run_id or "",
                     activity_id=input.id_or_token.activity_id,
@@ -1197,6 +1214,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         else:
             resp = await self._client.workflow_service.record_activity_task_heartbeat(
                 temporalio.api.workflowservice.v1.RecordActivityTaskHeartbeatRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     task_token=input.id_or_token,
                     namespace=self._client.namespace,
                     identity=self._client.identity,
@@ -1216,6 +1234,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
                 )
 
     async def complete_async_activity(self, input: CompleteAsyncActivityInput) -> None:
+        outcome_context = self._async_activity_wire_context(
+            input.nexus_serialization_context
+        )
         data_converter = (
             input.data_converter_override or self._client.data_converter
         )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
@@ -1227,6 +1248,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         if isinstance(input.id_or_token, AsyncActivityIDReference):
             await self._client.workflow_service.respond_activity_task_completed_by_id(
                 temporalio.api.workflowservice.v1.RespondActivityTaskCompletedByIdRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     workflow_id=input.id_or_token.workflow_id or "",
                     run_id=input.id_or_token.run_id or "",
                     activity_id=input.id_or_token.activity_id,
@@ -1241,6 +1263,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         else:
             await self._client.workflow_service.respond_activity_task_completed(
                 temporalio.api.workflowservice.v1.RespondActivityTaskCompletedRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     task_token=input.id_or_token,
                     namespace=self._client.namespace,
                     identity=self._client.identity,
@@ -1252,6 +1275,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
             )
 
     async def fail_async_activity(self, input: FailAsyncActivityInput) -> None:
+        outcome_context = self._async_activity_wire_context(
+            input.nexus_serialization_context
+        )
         data_converter = (
             input.data_converter_override or self._client.data_converter
         )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
@@ -1266,6 +1292,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         if isinstance(input.id_or_token, AsyncActivityIDReference):
             await self._client.workflow_service.respond_activity_task_failed_by_id(
                 temporalio.api.workflowservice.v1.RespondActivityTaskFailedByIdRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     workflow_id=input.id_or_token.workflow_id or "",
                     run_id=input.id_or_token.run_id or "",
                     activity_id=input.id_or_token.activity_id,
@@ -1281,6 +1308,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         else:
             await self._client.workflow_service.respond_activity_task_failed(
                 temporalio.api.workflowservice.v1.RespondActivityTaskFailedRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     task_token=input.id_or_token,
                     namespace=self._client.namespace,
                     identity=self._client.identity,
@@ -1295,6 +1323,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
     async def report_cancellation_async_activity(
         self, input: ReportCancellationAsyncActivityInput
     ) -> None:
+        outcome_context = self._async_activity_wire_context(
+            input.nexus_serialization_context
+        )
         data_converter = (
             input.data_converter_override or self._client.data_converter
         )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
@@ -1306,6 +1337,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         if isinstance(input.id_or_token, AsyncActivityIDReference):
             await self._client.workflow_service.respond_activity_task_canceled_by_id(
                 temporalio.api.workflowservice.v1.RespondActivityTaskCanceledByIdRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     workflow_id=input.id_or_token.workflow_id or "",
                     run_id=input.id_or_token.run_id or "",
                     activity_id=input.id_or_token.activity_id,
@@ -1320,6 +1352,7 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         else:
             await self._client.workflow_service.respond_activity_task_canceled(
                 temporalio.api.workflowservice.v1.RespondActivityTaskCanceledRequest(
+                    propagated_nexus_serialization_context=outcome_context,
                     task_token=input.id_or_token,
                     namespace=self._client.namespace,
                     identity=self._client.identity,
@@ -1631,8 +1664,6 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
                 "temporalio.api.enums.v1.NexusOperationIdConflictPolicy.ValueType",
                 int(input.id_conflict_policy),
             ),
-            # Callback source contexts use the started operation's serialization
-            # context, like the rest of the request.
             completion_callbacks=[
                 await cb._to_proto(data_converter) for cb in input.completion_callbacks
             ],
