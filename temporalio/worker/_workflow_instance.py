@@ -1894,11 +1894,30 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         *,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
     ) -> None:
+        # Encoding before creating a command or updating info so that we don't
+        # leave a partial command or partially updated info in case of encoding
+        # failure.
+        if isinstance(attributes, Mapping):
+            encoded = {
+                k: temporalio.converter.encode_search_attribute_values(vals)
+                for k, vals in attributes.items()
+            }
+        else:
+            # Deletes encode as a proper null
+            encoded = {
+                update.key.name: temporalio.converter.encode_typed_search_attribute_value(
+                    update.key, update.value
+                )
+                for update in attributes
+            }
+
         markers = _capture_event_group_markers(event_groups)
 
         command = self._add_command()
         command.event_group_markers.extend(markers)
         v = command.upsert_workflow_search_attributes
+        for k, payload in encoded.items():
+            v.search_attributes.indexed_fields[k].CopyFrom(payload)
 
         # Update the attrs on info, casting to their mutable forms first
         mut_attrs = cast(
@@ -1917,11 +1936,6 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             # lists remain as empty lists which matches what the server does.
             mut_attrs.update(attributes)
             for k, vals in attributes.items():
-                # Add to command
-                v.search_attributes.indexed_fields[k].CopyFrom(
-                    temporalio.converter.encode_search_attribute_values(vals)
-                )
-
                 # To apply to typed search attributes we remove, replace, or add. We
                 # don't know any of the key types, so we do our best.
                 index = next(
@@ -1958,13 +1972,6 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         else:
             # Update typed and untyped keys, replacing typed as needed
             for update in attributes:
-                # Set on command (delete is a proper null)
-                v.search_attributes.indexed_fields[update.key.name].CopyFrom(
-                    temporalio.converter.encode_typed_search_attribute_value(
-                        update.key, update.value
-                    )
-                )
-
                 # Update typed and untyped in info
                 index = next(
                     (

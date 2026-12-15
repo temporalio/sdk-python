@@ -1,0 +1,1 @@
+`workflow.upsert_search_attributes` no longer leaves a partial upsert command or a partially updated `workflow.info()` when encoding a value raises, such as for a naive `datetime`, so a workflow that catches the error no longer fails its workflow task on every attempt.
