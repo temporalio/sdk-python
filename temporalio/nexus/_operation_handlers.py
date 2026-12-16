@@ -172,7 +172,7 @@ class TemporalOperationHandler(OperationHandler[InputT, OutputT], ABC):
 
     Signals sent during the start reuse the Nexus request ID, so retried Nexus tasks don't
     deliver them twice. Only one signal (including signal-with-start) may be sent per start;
-    another raises an error unless the first failed.
+    another raises an ``INTERNAL`` :py:class:`nexusrpc.HandlerError` unless the first failed.
 
     .. warning::
        This API is experimental and unstable.
