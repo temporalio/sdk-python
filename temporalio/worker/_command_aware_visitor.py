@@ -18,6 +18,7 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     ResolveSignalExternalWorkflow,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
+    CancelWorkflowExecution,
     CompleteWorkflowExecution,
     FailWorkflowExecution,
     ScheduleActivity,
@@ -86,6 +87,14 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
     ) -> None:
         with current_command(CommandType.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION, 0):
             await super()._visit_coresdk_workflow_commands_FailWorkflowExecution(fs, o)
+
+    async def _visit_coresdk_workflow_commands_CancelWorkflowExecution(
+        self, fs: VisitorFunctions, o: CancelWorkflowExecution
+    ) -> None:
+        with current_command(CommandType.COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION, 0):
+            await super()._visit_coresdk_workflow_commands_CancelWorkflowExecution(
+                fs, o
+            )
 
     async def _visit_coresdk_workflow_commands_ScheduleActivity(
         self, fs: VisitorFunctions, o: ScheduleActivity

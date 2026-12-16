@@ -2542,8 +2542,9 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         if self._nexus_serialization_context and command_info.command_type in (
             temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION,
             temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION,
+            temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION,
         ):
-            # The result and closing failure go back to the Nexus caller
+            # The result, closing failure and cancellation details go back to the Nexus caller
             return self._nexus_serialization_context
 
         if (
@@ -2983,7 +2984,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 self._cancel_reason is not None
                 and temporalio.exceptions.is_cancelled_exception(err)
             ):
-                self._add_command().cancel_workflow_execution.SetInParent()
+                # An activity or child cancellation's details belong to what was
+                # cancelled, not to the workflow.
+                details = (
+                    self._result_payload_converter.to_payloads(err.details)
+                    if isinstance(err, temporalio.exceptions.CancelledError)
+                    and err.details
+                    else []
+                )
+                command = self._add_command().cancel_workflow_execution
+                command.SetInParent()
+                if details:
+                    command.details.payloads.extend(details)
             elif self.workflow_is_failure_exception(err):
                 # All other failure errors fail the workflow
                 self._set_workflow_failure(err)
