@@ -220,7 +220,7 @@ jobs:
       - run: uv tool install poethepoet
       - run: uv sync --all-extras
       # TODO: install a nexgen release with `@nexus.impl` in place of this commit.
-      - run: cargo install nexgen --git https://github.com/temporalio/nexgen.git --rev 9a19c504f549e93970439aad20a1aeb95147edbf --locked --features advanced --force
+      - run: cargo install nexgen --git https://github.com/temporalio/nexgen.git --rev c68ac17ee0417c69860d8395a35f4d279374dd65 --locked --features advanced --force
       - run: poe build-develop
       - run: poe gen-protos
       - name: Check generation unchanged
