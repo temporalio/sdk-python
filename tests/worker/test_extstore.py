@@ -1560,6 +1560,7 @@ class ContextTrackingStorageDriver(StorageDriver):
     def __init__(self) -> None:
         self._storage: dict[str, bytes] = {}
         self.store_contexts: list[StorageDriverStoreContext] = []
+        self.stored_targets: dict[bytes, list[Any]] = {}
 
     def name(self) -> str:
         return "context-tracking"
@@ -1570,6 +1571,8 @@ class ContextTrackingStorageDriver(StorageDriver):
         payloads: Sequence[Payload],
     ) -> list[StorageDriverClaim]:
         self.store_contexts.append(context)
+        for payload in payloads:
+            self.stored_targets.setdefault(payload.data, []).append(context.target)
         claims: list[StorageDriverClaim] = []
         for payload in payloads:
             key = f"payload-{len(self._storage)}"
@@ -1875,6 +1878,19 @@ class SignalExternalMetadataWorkflow:
         )
 
 
+@workflow.defn
+class ContinueAsNewStoreMetadataWorkflow:
+    @workflow.run
+    async def run(self, data: str) -> str:
+        if data == "first":
+            workflow.continue_as_new(
+                "second",
+                memo={"key": "memo"},
+                event_groups=[workflow.create_event_group("group", label="marker")],
+            )
+        workflow.continue_as_new("third", workflow=EchoWorkflow.run)
+
+
 async def test_store_metadata_activity_scheduling(env: WorkflowEnvironment) -> None:
     """When a workflow schedules an activity, context.activity should be populated."""
     client, driver = await _make_tracking_client(env)
@@ -1998,6 +2014,47 @@ async def test_store_metadata_signal_external_workflow(
     assert target_result_ctx.target.run_id is not None
 
 
+async def test_store_metadata_continue_as_new(env: WorkflowEnvironment) -> None:
+    """Continue-as-new payloads should target the next run, and its Event Group
+    markers the run that continued."""
+    client, driver = await _make_tracking_client(env)
+    workflow_id = f"workflow-{uuid.uuid4()}"
+
+    async with new_worker(
+        client, ContinueAsNewStoreMetadataWorkflow, EchoWorkflow
+    ) as worker:
+        handle = await client.start_workflow(
+            ContinueAsNewStoreMetadataWorkflow.run,
+            "first",
+            id=workflow_id,
+            task_queue=worker.task_queue,
+        )
+        assert await handle.result() == "third"
+        last_run_id = (await handle.describe()).run_id
+
+    def target(workflow_type: str, run_id: str | None) -> StorageDriverWorkflowInfo:
+        return StorageDriverWorkflowInfo(
+            namespace=client.namespace,
+            id=workflow_id,
+            type=workflow_type,
+            run_id=run_id,
+        )
+
+    assert driver.stored_targets == {
+        b'"first"': [target("ContinueAsNewStoreMetadataWorkflow", None)],
+        b'"marker"': [
+            target("ContinueAsNewStoreMetadataWorkflow", handle.first_execution_run_id)
+        ],
+        b'"second"': [target("ContinueAsNewStoreMetadataWorkflow", None)],
+        b'"memo"': [target("ContinueAsNewStoreMetadataWorkflow", None)],
+        # The last run returns its input
+        b'"third"': [
+            target("EchoWorkflow", None),
+            target("EchoWorkflow", last_run_id),
+        ],
+    }
+
+
 async def test_store_metadata_standalone_activity(env: WorkflowEnvironment) -> None:
     """Standalone activity worker should use StorageDriverActivityInfo as target."""
     if env.supports_time_skipping_v1:
@@ -2105,68 +2162,6 @@ async def test_store_and_select_contexts_carry_ambient_namespace(
     assert isinstance(worker_schedule.target, StorageDriverWorkflowInfo)
     assert token_completion.target is None
     assert isinstance(worker_complete.target, StorageDriverWorkflowInfo)
-
-
-@workflow.defn
-class ContinueAsNewExtStoreWorkflow:
-    """Workflow that continues-as-new once with a large payload.
-
-    Run 1: called with large_payload, waits for signal, calls continue_as_new with same payload.
-    Run 2: called with large_payload again (from CaN), returns immediately.
-    """
-
-    def __init__(self) -> None:
-        self._proceed = False
-
-    @workflow.run
-    async def run(self, large_payload: str) -> str:
-        if workflow.info().continued_run_id is None:
-            await workflow.wait_condition(lambda: self._proceed)
-            workflow.continue_as_new(large_payload)
-        return "done"
-
-    @workflow.signal
-    def proceed(self) -> None:
-        self._proceed = True
-
-
-async def test_extstore_continue_as_new_result_stored_under_current_run(
-    env: WorkflowEnvironment,
-) -> None:
-    """A CaN continuation's result payloads are stored under the continuation's
-    own run_id, not under the originating run's run_id.
-    """
-    client, driver = await _make_tracking_client(env)
-
-    async with new_worker(client, ContinueAsNewExtStoreWorkflow) as worker:
-        handle = await client.start_workflow(
-            ContinueAsNewExtStoreWorkflow.run,
-            "x" * 1024,
-            id=f"workflow-{uuid.uuid4()}",
-            task_queue=worker.task_queue,
-        )
-        # Capture the first run_id before signalling the workflow to proceed.
-        first_run_id = (await handle.describe()).run_id
-        await handle.signal(ContinueAsNewExtStoreWorkflow.proceed)
-        await handle.result()
-        last_run_id = (await handle.describe()).run_id
-    assert len(driver.store_contexts) == 3
-
-    # [0] Client starts workflow
-    client_ctx = driver.store_contexts[0]
-    assert isinstance(client_ctx.target, StorageDriverWorkflowInfo)
-    assert client_ctx.target.run_id is None
-
-    # [1] Workflow 1 encodes CaN args
-    can_args_ctx = driver.store_contexts[1]
-    assert isinstance(can_args_ctx.target, StorageDriverWorkflowInfo)
-    assert can_args_ctx.target.run_id == first_run_id
-
-    # [2] Workflow 2 encodes result in its own context
-    result_ctx = driver.store_contexts[2]
-    assert isinstance(result_ctx.target, StorageDriverWorkflowInfo)
-    assert result_ctx.target.run_id is not None
-    assert result_ctx.target.run_id == last_run_id
 
 
 LARGE_HEADER = "h" * 1024
