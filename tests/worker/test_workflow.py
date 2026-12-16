@@ -3108,6 +3108,111 @@ async def test_workflow_upsert_search_attributes_encode_failure(
         } == {p.key.name: p.value for p in attrs if p.key.name.startswith(sa_prefix)}
 
 
+@activity.defn
+async def start_failure_activity() -> None:
+    pass
+
+
+@workflow.defn
+class StartFailureChildWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        pass
+
+
+@workflow.defn
+class StartFailureWorkflow:
+    @workflow.run
+    async def run(self, kind: str) -> str:
+        invalid_retry_policy = RetryPolicy(backoff_coefficient=0.5)
+        child_id = f"{workflow.info().workflow_id}_child"
+        try:
+            if kind == "activity-retry-policy":
+                await workflow.execute_activity(
+                    start_failure_activity,
+                    start_to_close_timeout=timedelta(seconds=5),
+                    retry_policy=invalid_retry_policy,
+                )
+            elif kind == "local-activity-retry-policy":
+                await workflow.execute_local_activity(
+                    start_failure_activity,
+                    start_to_close_timeout=timedelta(seconds=5),
+                    retry_policy=invalid_retry_policy,
+                )
+            elif kind == "child-retry-policy":
+                await workflow.execute_child_workflow(
+                    StartFailureChildWorkflow.run,
+                    id=child_id,
+                    retry_policy=invalid_retry_policy,
+                )
+            elif kind == "child-memo":
+                await workflow.execute_child_workflow(
+                    StartFailureChildWorkflow.run,
+                    id=child_id,
+                    memo={"key": object()},
+                )
+            elif kind == "child-search-attributes":
+                await workflow.execute_child_workflow(
+                    StartFailureChildWorkflow.run,
+                    id=child_id,
+                    search_attributes=TypedSearchAttributes(
+                        [
+                            SearchAttributePair(
+                                SearchAttributeWorkflow.datetime_attribute,
+                                datetime(2001, 2, 3, 4, 5, 6),
+                            )
+                        ]
+                    ),
+                )
+            return "no error"
+        except (TypeError, ValueError) as err:
+            error = str(err)
+        # Commands from the failed start would be sent with this timer
+        await workflow.sleep(0.01)
+        return error
+
+
+@pytest.mark.parametrize(
+    "kind,expected_error",
+    [
+        ("activity-retry-policy", "Backoff coefficient cannot be less than 1"),
+        ("local-activity-retry-policy", "Backoff coefficient cannot be less than 1"),
+        ("child-retry-policy", "Backoff coefficient cannot be less than 1"),
+        ("child-memo", "Object of type object is not JSON serializable"),
+        (
+            "child-search-attributes",
+            "Timezone must be present on all search attribute dates",
+        ),
+    ],
+)
+async def test_workflow_start_failure_sends_no_command(
+    client: Client, kind: str, expected_error: str
+):
+    async with new_worker(
+        client,
+        StartFailureWorkflow,
+        StartFailureChildWorkflow,
+        activities=[start_failure_activity],
+    ) as worker:
+        handle = await client.start_workflow(
+            StartFailureWorkflow.run,
+            kind,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            execution_timeout=timedelta(seconds=10),
+        )
+        assert expected_error in await handle.result()
+        history = await handle.fetch_history()
+        assert not any(
+            event.HasField("activity_task_scheduled_event_attributes")
+            or event.HasField("marker_recorded_event_attributes")
+            or event.HasField(
+                "start_child_workflow_execution_initiated_event_attributes"
+            )
+            for event in history.events
+        )
+
+
 @workflow.defn
 class LoggingWorkflow:
     def __init__(self) -> None:
