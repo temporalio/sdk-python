@@ -78,10 +78,10 @@ async def _answers(
                 streams[stream_id] = stream
                 answers.append([stream.stream_ref.store, stream.created])
             elif operation == "append":
-                appended = await stream.append(*args[0])
-                answers.append(
-                    [appended.first_offset.hex(), appended.last_offset.hex()]
-                )
+                stream.append(*args[0])
+            elif operation == "flush":
+                flushed = await stream.flush()
+                answers.append([(flushed.last_offset or b"").hex()])
             elif operation == "read":
                 page = await stream.read_page()
                 bodies = [record.body for record in page.records]
@@ -113,7 +113,9 @@ class _CallsWorkflow:
 
 @activity.defn
 async def _append_one(stream_id: str) -> None:
-    await activity.client().get_stream(StreamRef[int](id=stream_id)).append(1)
+    stream = activity.client().get_stream(StreamRef[int](id=stream_id))
+    stream.append(1)
+    await stream.flush()
 
 
 @workflow.defn
@@ -153,7 +155,8 @@ async def test_two_activities_with_one_id_write_as_two_producers(
 async def _write_local_attempt(stream_id: str, retry: bool) -> str:
     info = activity.info()
     stream = activity.client().get_stream(StreamRef[str](id=stream_id))
-    await stream.append(info.activity_id)
+    stream.append(info.activity_id)
+    await stream.flush()
     if retry and info.attempt == 1:
         await activity.wait_for_worker_shutdown()
         raise ApplicationError("retry after a timer")
@@ -201,7 +204,11 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
         default_workflow_store_config=slow,
         workflow_store_configs={store.name(): quick},
     )
-    calls: list[list[Any]] = [["create", "configs", 0], ["append", "configs", [1]]]
+    calls: list[list[Any]] = [
+        ["create", "configs", 0],
+        ["append", "configs", [1]],
+        ["flush", "configs"],
+    ]
     store.faults["append_records"].append(writing)
     # Under the default's try deadline of 1 minute, Core would resend the held append
     # only after this timeout. So the entry of the Store must win.
@@ -215,7 +222,7 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     ]
     # The resend keeps the request id of the try that the deadline cut off.
     assert len(appends) == 2 and appends[0] == appends[1]
-    assert ran.result == [["memory", True], ["0000000000000001", "0000000000000001"]]
+    assert ran.result == [["memory", True], ["0000000000000001"]]
 
 
 async def test_local_activity_producers_survive_timer_retries_and_worker_restart(
@@ -296,9 +303,9 @@ class _WorkflowTaskProducerWorkflow:
     @workflow.run
     async def run(self, stream_id: str) -> None:
         stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
-        await stream.append(1)
+        stream.append(1)
         await workflow.wait_condition(lambda: self._go_on)
-        await stream.append(2)
+        stream.append(2)
         await temporalio.streams.workflow.create_stream(
             id="after append", body_type=int
         )
@@ -447,7 +454,8 @@ async def test_workflow_code_gets_a_store_answer_that_breaks_the_contract_as_cor
 @activity.defn
 async def _append_to(stream_id: str) -> None:
     stream = activity.client().get_stream(StreamRef[int](id=stream_id))
-    await stream.append(3)
+    stream.append(3)
+    await stream.flush()
 
 
 @workflow.defn
@@ -463,10 +471,12 @@ class _SwapWorkflow:
     async def run(self, own: str, shared: str) -> str | None:
         created = await temporalio.streams.workflow.create_stream(id=own, body_type=int)
         await workflow.wait_condition(lambda: self._swapped)
-        await created.append(1)
+        created.append(1)
+        # The flush orders the append before the describe in the calls of the Store.
+        await created.flush()
         await created.describe()
         stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=shared))
-        await stream.append(2)
+        stream.append(2)
         await workflow.execute_activity(
             _append_to, shared, start_to_close_timeout=timedelta(seconds=10)
         )
@@ -526,9 +536,41 @@ async def test_workflow_code_keeps_the_stream_config_of_the_workers_first_client
 class _AppendOnceWorkflow:
     @workflow.run
     async def run(self, stream_id: str) -> None:
-        await temporalio.streams.workflow.get_stream(
-            StreamRef[int](id=stream_id)
-        ).append(1)
+        stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+        stream.append(1)
+        await stream.flush()
+
+
+@workflow.defn
+class _AppendFlushWorkflow:
+    @workflow.run
+    async def run(self, stream_id: str) -> str:
+        stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+        stream.append(1)
+        stream.append(2, 3)
+        flushed = await stream.flush()
+        stream.append(4)
+        return (flushed.last_offset or b"").hex()
+
+
+async def test_workflow_appends_and_a_flush_keep_call_order_and_replay(
+    client: Client,
+) -> None:
+    store = FaultStore()
+    client = stream_client(client, store)
+    await client.create_stream(id="ordered", body_type=int)
+    ran = await run(client, RunOptions(_AppendFlushWorkflow, ["ordered"]))
+    calls = len(store.calls)
+    replayer = Replayer(
+        workflows=[_AppendFlushWorkflow], stream_config=client._config["stream_config"]
+    )
+    await replayer.replay_workflow(ran.history)
+    # The replay takes the flush answer from History and calls no Store.
+    assert len(store.calls) == calls
+    page = await client.get_stream(StreamRef[int](id="ordered")).read_page()
+    assert [record.body for record in page.records] == [1, 2, 3, 4]
+    # The flush answers for the appends before it, not for the later one.
+    assert ran.result == page.records[2].offset.hex()
 
 
 async def test_a_replay_fails_when_the_selector_picks_another_store(
@@ -555,7 +597,7 @@ async def test_a_replay_fails_when_the_selector_picks_another_store(
             if picked is first:
                 await replay.replay_workflow(ran.history)
                 continue
-            # SDK Core compares the Store of a replayed append with History.
+            # SDK Core compares the Store of a replayed flush with History.
             with pytest.raises(workflow.NondeterminismError, match="Store `first`"):
                 await replay.replay_workflow(ran.history)
 

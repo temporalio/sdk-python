@@ -59,11 +59,8 @@ import temporalio.exceptions
 import temporalio.nexus.system
 import temporalio.streams
 import temporalio.workflow
-from temporalio.client._stream_store import _STREAM_SERVICE
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
-from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
-    _start_system_nexus_operation as _start_stream_nexus_operation,
-)
+from temporalio.nexus.system.stream_service import models as stream_models
 from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
     _SystemNexusWorkflowOutboundInterceptorTerminal as _StreamOutboundInterceptorTerminal,
 )
@@ -606,6 +603,23 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                     )
                 activation_err = None
 
+        def is_completion(
+            command: temporalio.bridge.proto.workflow_commands.workflow_commands_pb2.WorkflowCommand,
+        ):
+            return (
+                command.HasField("complete_workflow_execution")
+                or command.HasField("continue_as_new_workflow_execution")
+                or command.HasField("fail_workflow_execution")
+                or command.HasField("cancel_workflow_execution")
+            )
+
+        if (
+            activation_err is None
+            and not self._deleting
+            and any(map(is_completion, self._current_completion.successful.commands))
+        ):
+            activation_err = self._streams.unread_refusal()
+
         # Apply versioning behavior if one was established
         if self._versioning_behavior:
             self._current_completion.successful.versioning_behavior = (
@@ -655,16 +669,6 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 )
                 self._current_completion.failed.failure.application_failure_info.SetInParent()
 
-        def is_completion(
-            command: temporalio.bridge.proto.workflow_commands.workflow_commands_pb2.WorkflowCommand,
-        ):
-            return (
-                command.HasField("complete_workflow_execution")
-                or command.HasField("continue_as_new_workflow_execution")
-                or command.HasField("fail_workflow_execution")
-                or command.HasField("cancel_workflow_execution")
-            )
-
         if any(map(is_completion, self._current_completion.successful.commands)):
             self._warn_if_unfinished_handlers()
 
@@ -707,8 +711,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             self._apply_resolve_signal_external_workflow(
                 job.resolve_signal_external_workflow
             )
-        elif job.HasField("resolve_stream_append"):
-            self._streams.resolve_append(job.resolve_stream_append)
+        elif job.HasField("resolve_stream_flush"):
+            self._streams.resolve_flush(job.resolve_stream_flush)
         elif job.HasField("signal_workflow"):
             self._apply_signal_workflow(job.signal_workflow)
         elif job.HasField("initialize_workflow"):
@@ -1444,6 +1448,9 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
     def workflow_is_continue_as_new_suggested(self) -> bool:
         return self._continue_as_new_suggested
 
+    def workflow_outbound_interceptor(self) -> WorkflowOutboundInterceptor:
+        return self._outbound
+
     def workflow_is_target_worker_deployment_version_changed(self) -> bool:
         return self._target_worker_deployment_version_changed
 
@@ -1862,12 +1869,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
         if temporalio.nexus.system.is_system_endpoint(endpoint):
-            start = (
-                _start_stream_nexus_operation
-                if service == _STREAM_SERVICE.name
-                else _start_system_nexus_operation
-            )
-            return await start(
+            return await _start_system_nexus_operation(
                 self._outbound,
                 StartNexusOperationInput(
                     endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT,
@@ -3445,9 +3447,37 @@ class _WorkflowOutboundImpl(
     async def _schedule_system_nexus_operation(
         self, input: StartNexusOperationInput[Any, OutputT]
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
-        if input.service == _STREAM_SERVICE.name:
-            return await self._instance._streams.start(input)
         return await self._instance._outbound_start_nexus_operation(input)
+
+    async def start_create_stream(
+        self,
+        request: stream_models.CreateStreamRequest[Any],
+        output_type: type[stream_models.CreateStreamResult[Any]] | None = None,
+    ) -> stream_models.CreateStreamResult[Any]:
+        return await self._instance._streams.create(request, output_type)
+
+    def start_append_records(
+        self, request: stream_models.AppendRecordsRequest[Any]
+    ) -> None:
+        self._instance._streams.append(request)
+
+    async def start_flush_stream(
+        self, request: stream_models.FlushStreamRequest[Any]
+    ) -> stream_models.FlushStreamResponse:
+        return await self._instance._streams.flush(request)
+
+    async def start_read_records(
+        self,
+        request: stream_models.ReadRecordsRequest[Any],
+        output_type: type[stream_models.ReadRecordsResponse[Any]] | None = None,
+    ) -> stream_models.ReadRecordsResponse[Any]:
+        self._instance._assert_not_read_only("start a Stream call")
+        raise TypeError("ReadRecordsRequest is not a Stream request of Workflow code")
+
+    async def start_describe_stream(
+        self, request: stream_models.DescribeStreamRequest[Any]
+    ) -> stream_models.DescribeStreamResponse:
+        return await self._instance._streams.describe(request)
 
     def start_local_activity(
         self, input: StartLocalActivityInput

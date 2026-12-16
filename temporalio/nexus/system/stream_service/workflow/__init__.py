@@ -65,6 +65,12 @@ __nexus_operation_registry__: dict[
     ),
     (
         "temporal.api.streamservice.v1.StreamService",
+        "FlushStream",
+    ): _NexusOperationInfo(
+        operation=_services.StreamService.flush_stream,
+    ),
+    (
+        "temporal.api.streamservice.v1.StreamService",
         "ReadRecords",
     ): _NexusOperationInfo(
         operation=_services.StreamService.read_records,

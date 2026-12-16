@@ -680,6 +680,16 @@ class PayloadVisitor:
     ) -> None:
         pass
 
+    async def _visit_temporal_api_sdk_v1_FlushStreamRequest(
+        self, fs: VisitorFunctions, o: Any
+    ) -> None:
+        pass
+
+    async def _visit_temporal_api_sdk_v1_FlushStreamResponse(
+        self, fs: VisitorFunctions, o: Any
+    ) -> None:
+        pass
+
     async def _visit_temporal_api_sdk_v1_ReadRecordsRequest(
         self, fs: VisitorFunctions, o: Any
     ) -> None:

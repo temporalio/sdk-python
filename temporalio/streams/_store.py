@@ -98,7 +98,7 @@ class StreamStore(ABC):
 
         A resend has the same Producer, attempt and nonempty ``request_id``.
         Keep the recent request ids of each Producer, at least the one of its last
-        batch. For a resend that the Store remembers, return the offsets of the
+        batch. For a resend that the Store remembers, return the last offset of the
         first write (don't write again). An empty or forgotten request id makes a new
         write.
 
@@ -106,7 +106,7 @@ class StreamStore(ABC):
         attempt that the Producer wrote with in this Stream, except for a remembered
         resend. A missing Stream raises ``NOT_FOUND``.
 
-        Return the offsets of the first and last Records in the batch.
+        Return the offset of the last Record in the batch, or leave it empty.
         """
         raise NotImplementedError
 

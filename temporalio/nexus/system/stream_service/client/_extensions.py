@@ -6,12 +6,13 @@ import abc
 import collections.abc
 import datetime
 import typing
-import uuid as _uuid
 
 import temporalio.nexus.system
 
 if typing.TYPE_CHECKING:
     import temporalio.client
+
+import temporalio.nexus.system._support as _support
 
 from ..models import (
     CreateStreamRequest,
@@ -98,15 +99,13 @@ class StreamServiceClientExtension(abc.ABC):
             service=StreamService,
             endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT,
         )
-        handle = await nexus_client.start_operation(
-            operation="CreateStream",
-            arg=request,
-            id=f"{_uuid.uuid4()}",
-            result_type=CreateStreamResult[body_type],
-            rpc_metadata=rpc_metadata or {},
+        result = await _support.client_create_stream(
+            nexus_client,
+            request,
+            CreateStreamResult[body_type],
+            rpc_metadata=rpc_metadata,
             rpc_timeout=rpc_timeout,
         )
-        result = await handle.result()
         if result.stream_ref is None:
             raise RuntimeError("CreateStream answered without `stream_ref`")
         resource = Stream[body_type](

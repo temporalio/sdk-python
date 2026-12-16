@@ -1,0 +1,1 @@
+Add an experimental Stream `flush`, and Stream appends from client and Activity code. Appends and flushes run after the outbound interceptors, and a flush reports the first refusal of its Producer that no flush reported.
