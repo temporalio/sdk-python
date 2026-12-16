@@ -105,20 +105,26 @@ def _count_type_adapter_constructions(
     return constructions
 
 
-def _load_reimported_module() -> types.ModuleType:
-    # The module is not in sys.modules, as with a module that a workflow
-    # sandbox imports again.
-    module = types.ModuleType("test_reimported_hint_models")
-    source = (
-        "import enum\n"
-        "from pydantic import BaseModel\n\n"
-        "class Model(BaseModel):\n"
-        "    value: int\n\n"
-        "class Color(enum.IntEnum):\n"
-        "    RED = 1\n"
-    )
-    exec(compile(source, "test_reimported_hint_models.py", "exec"), module.__dict__)
-    return module
+class _HostModel(BaseModel):
+    value: int
+
+
+# The sandbox runs a workflow module again for each run. The new classes have
+# the same module and name as the host classes, but are different objects.
+def _reimported_model() -> type[BaseModel]:
+    class _HostModel(BaseModel):
+        value: int
+
+    _HostModel.__qualname__ = "_HostModel"
+    return _HostModel
+
+
+def _reimported_color_red() -> enum.IntEnum:
+    class _Color(enum.IntEnum):
+        RED = 1
+
+    _Color.__qualname__ = "_Color"
+    return _Color.RED
 
 
 def _function_local_model() -> type[BaseModel]:
@@ -433,16 +439,15 @@ def test_type_adapter_cache_rejects_negative_size(converter_type: type):
             False,
             id="partial-validator",
         ),
+        pytest.param(lambda: _HostModel, True, id="host-model"),
+        pytest.param(_reimported_model, False, id="reimported-model"),
         pytest.param(
-            lambda: _load_reimported_module().Model, False, id="reimported-model"
-        ),
-        pytest.param(
-            lambda: types.GenericAlias(list, _load_reimported_module().Model),
+            lambda: types.GenericAlias(list, _reimported_model()),
             False,
             id="list-of-reimported-model",
         ),
         pytest.param(
-            lambda: typing.Literal[_load_reimported_module().Color.RED],
+            lambda: typing.Literal[_reimported_color_red()],
             False,
             id="literal-reimported-enum",
         ),
@@ -474,7 +479,7 @@ def test_shared_type_adapter_cache_across_converters(
     expected_shared: int,
 ):
     constructions = _count_type_adapter_constructions(monkeypatch)
-    reimported_model = _load_reimported_module().Model
+    reimported_model = _reimported_model()
     converters = [
         PydanticJSONPlainPayloadConverter(
             max_cached_type_adapters=max_cached_type_adapters
@@ -501,15 +506,15 @@ def test_shared_type_adapter_cache_across_converters(
 
 
 def test_shared_type_adapter_cache_releases_reimported_classes():
-    module = _load_reimported_module()
-    model_ref = weakref.ref(module.Model)
+    model = _reimported_model()
+    model_ref = weakref.ref(model)
     converter = PydanticJSONPlainPayloadConverter()
-    payload = converter.to_payload(module.Model(value=1))
+    payload = converter.to_payload(model(value=1))
     assert payload is not None
-    assert converter.from_payload(payload, module.Model) == module.Model(value=1)
+    assert converter.from_payload(payload, model) == model(value=1)
     assert temporalio.contrib.pydantic._shared_type_adapter.cache_info().currsize == 0
 
-    del module, converter, payload
+    del model, converter, payload
     gc.collect()
     assert model_ref() is None
 

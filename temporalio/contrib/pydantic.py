@@ -42,9 +42,9 @@ _UNION_ORIGINS = frozenset({typing.Union, types.UnionType})  # type: ignore[repo
 def _is_host_type_hint(type_hint: Any) -> bool:
     """Whether all classes and metadata in ``type_hint`` come from outside the sandbox.
 
-    A wrong True keeps the objects of a sandbox in the shared cache after the
-    workflow ends. Thus this check returns False for all forms that it does
-    not know.
+    Returns False for any form that this check does not recognize. Only type
+    hints that return True go into the shared cache, which keeps its entries
+    after a workflow ends.
     """
     if (
         type_hint is Any
@@ -86,10 +86,9 @@ def _is_host_type_hint(type_hint: Any) -> bool:
 def _is_plain_metadata(metadata: Any) -> bool:
     """Whether one ``Annotated`` metadata object is safe to keep after a workflow.
 
-    The shared cache keeps each type hint as a key, and each adapter keeps a
-    reference to the metadata. If the metadata refers to a sandbox object, the
-    cache keeps that sandbox in memory. Thus this check accepts only metadata
-    whose full state it can read and confirm.
+    Accepts only metadata whose state this check can read in full.
+    The shared cache keeps the type hint and its adapter after a workflow
+    ends, and both refer to the metadata.
     """
     # Use the exact type, because a subclass of str or int can come from a
     # sandbox.
@@ -116,8 +115,7 @@ def _is_plain_metadata(metadata: Any) -> bool:
 
 
 @functools.lru_cache(maxsize=4096)
-def _shared_type_adapter(type_hint: Any, type_hint_repr: str) -> TypeAdapter[Any]:
-    del type_hint_repr
+def _shared_type_adapter(type_hint: Any, _type_hint_repr: str) -> TypeAdapter[Any]:
     return TypeAdapter(type_hint)
 
 
