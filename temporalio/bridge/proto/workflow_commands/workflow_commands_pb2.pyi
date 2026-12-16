@@ -107,6 +107,7 @@ class WorkflowCommand(google.protobuf.message.Message):
     SCHEDULE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     REQUEST_CANCEL_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     APPEND_TO_STREAM_FIELD_NUMBER: builtins.int
+    FLUSH_STREAM_FIELD_NUMBER: builtins.int
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
         """User metadata that may or may not be persisted into history depending on the command type.
@@ -185,6 +186,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     ) -> global___RequestCancelNexusOperation: ...
     @property
     def append_to_stream(self) -> global___AppendToStream: ...
+    @property
+    def flush_stream(self) -> global___FlushStream: ...
     def __init__(
         self,
         *,
@@ -224,6 +227,7 @@ class WorkflowCommand(google.protobuf.message.Message):
         request_cancel_nexus_operation: global___RequestCancelNexusOperation
         | None = ...,
         append_to_stream: global___AppendToStream | None = ...,
+        flush_stream: global___FlushStream | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -244,6 +248,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"continue_as_new_workflow_execution",
             "fail_workflow_execution",
             b"fail_workflow_execution",
+            "flush_stream",
+            b"flush_stream",
             "modify_workflow_properties",
             b"modify_workflow_properties",
             "request_cancel_activity",
@@ -301,6 +307,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"event_group_markers",
             "fail_workflow_execution",
             b"fail_workflow_execution",
+            "flush_stream",
+            b"flush_stream",
             "modify_workflow_properties",
             b"modify_workflow_properties",
             "request_cancel_activity",
@@ -364,6 +372,7 @@ class WorkflowCommand(google.protobuf.message.Message):
             "schedule_nexus_operation",
             "request_cancel_nexus_operation",
             "append_to_stream",
+            "flush_stream",
         ]
         | None
     ): ...
@@ -1959,43 +1968,44 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 
 @typing.final
 class AppendToStream(google.protobuf.message.Message):
-    """Appends Records to a Stream. Like a Local Activity, the append calls the Store while the
-    Workflow Task is open. Its result is delivered in a `ResolveStreamAppend` job and recorded in a
-    `core_stream_append` marker, so replay never writes the Records again.
+    """Appends Records to a Stream. The command adds nothing to History, and lang receives no job for
+    it. Core pushes the append into the queue of its Stream, in command order with the
+    `FlushStream` commands of that Stream, and the Store writes the queue in that order. Only a
+    `FlushStream` tells Workflow code whether the appends before it were written.
 
-    * Order: Appends to the same Stream reach the Store one at a time, in command order.
     * Store: A `stream` with an empty Store name uses the Stream runtime the Worker registered under
       the empty name. If there is none, the Workflow Task fails.
+    * Workflow Task: Core reports a normal completion only once the Store has answered every
+      append. At the Workflow Task heartbeat, as for a running Local Activity, Core completes the
+      Workflow Task with a forced new one, which waits for the appends that are still unanswered,
+      also through a Store outage. Core's consumer refuses an append that is still in an outage
+      after the outage deadline of the Worker's Stream settings, and the later appends to its Stream
+      with the same refusal, until a Workflow Task completes with every append to that Stream
+      answered. History never records such a refusal. The Workflow Task fails instead in three
+      cases, and the server retries it.
+      * At the heartbeat or at a query answer, the completion would record the refusal of an
+        append for an outage.
+      * At the heartbeat, the command that ends the Workflow still waits for an append.
+      * At a normal completion, the Store refused an append, and no `FlushStream` result has
+        reported the refusal.
     * Producer: The Records are written by the run's Workflow Producer, identified by the Workflow
-      Task in which the append started. All attempts of that task share one Producer, and a later
-      attempt sorts after an earlier one. Once a later attempt writes to the Stream, a fencing Store
-      rejects the earlier attempts with FENCED, and Workflow code receives a `stream_fenced`
-      failure. This keeps a Worker that lost its task to a retry from writing after the retry does.
-    * Resends: An append is sent again in three cases:
-      * Store down or not answering: The first try may have written even if its answer was lost,
-        so the resend reuses the request id. A Store remembers the last few batches of each
-        Producer on each Stream, and answers a resend of one of them with the original offsets
-        instead of writing the Records twice. A resend of an older batch may write again.
-      * Workflow Task failure or timeout: The retry resends every append whose result isn't in
-        History. An append that started in the failed attempt writes as the retry's attempt, which
-        sorts after the failed one. Records written by the failed attempt stay in the Stream, and
-        their Producer attempt tells readers which attempt wrote them.
-      * Append outlives its Workflow Task: If the run replays before History has the result, as on
-        another Worker, the resend writes as the attempt of the Workflow Task that issued the
-        command, read from History, with the same request id.
-    * Failures: An append the Store rejects resolves with a failure. These fail the Workflow Task
-      instead:
-      * An invalid `seq` or `stream`.
-      * No runtime on the Worker for the Store.
-      * A Store that is still unavailable at the Workflow Task heartbeat. Completing the task then
-        would force a new task, which only adds events to History while the Store stays down, so
-        the task fails and the server retries it.
-    * Replay: The result History has for the `seq` is delivered in the same activation as in the
-      original run, with no Store call. A command for a different Stream than the one in History is
-      a nondeterminism error.
-    * End of Workflow: The command that ends the Workflow drops every unfinished append, as it does
-      a running Local Activity. Lang receives no result for a dropped append, and no marker records
-      it in History. An append that already reached the Store may still write.
+      Task that issued the append. All attempts of that Workflow Task share one Producer, and a
+      later attempt sorts after an earlier one. A retry writes the appends again as its own attempt,
+      so readers can tell which attempt wrote a Record. A fencing Store refuses an earlier attempt
+      once a later one has written.
+    * Resends: A try that the Store doesn't answer is resent with the same request id, so the Store
+      can answer the resend without a second copy. A Store remembers the request ids of an attempt,
+      so an append that a later Worker sends again is written once.
+    * Replay: Core never calls the Store. History records, per Stream, the `seq` up to which every
+      append is settled, and a replayed append up to that `seq` is dropped. A replayed append above
+      it is pushed once replay ends, as the attempt of the Workflow Task that issued it and with
+      the same request id, so the Store can drop what an earlier Worker wrote. History also records
+      the refusals that the next `FlushStream` results report, so no Worker sends a refused append
+      again. An added or removed append is detected at the next `FlushStream` of its Stream. A live
+      append with a `seq` that History already settles is a nondeterminism error.
+    * End of Workflow: The command that ends the Workflow waits for the appends before it, as the
+      completion of any other Workflow Task does. If the heartbeat comes first, the Workflow Task
+      fails, and the retry runs it again.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -2037,3 +2047,47 @@ class AppendToStream(google.protobuf.message.Message):
     ) -> None: ...
 
 global___AppendToStream = AppendToStream
+
+@typing.final
+class FlushStream(google.protobuf.message.Message):
+    """Waits until the Store has written or refused every `AppendToStream` of the Stream before this
+    command. The result comes in a `ResolveStreamFlush` job, in a later activation, and a
+    `core_stream_flush` marker records it, so replay delivers it with no Store call. After a
+    completion at the Workflow Task heartbeat, the result comes in a later Workflow Task.
+
+    * Result: It fails with the first refusal among the appends to the Stream between the previous
+      `FlushStream` of that Stream and this one. Otherwise it succeeds, also when it covers no
+      append, with the last offset that the Store returned for an append of the run to the Stream,
+      empty if it returned none. A `StoreUnavailable` refusal doesn't say that the Records are
+      absent, since the Store can still write a try that it didn't answer in time.
+    * Replay: The result is delivered in the same activation, at the same position, as in the
+      original run. A `FlushStream` for another Stream or Store than History records, or with
+      another last append to its Stream before it, is a nondeterminism error.
+    * End of Workflow: A result that isn't delivered when the Workflow ends is dropped. A refusal
+      that it would have reported then fails the completion.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for flushes, starting at 1. The Workflow Task fails if a
+    `seq` isn't greater than the previous one.
+    """
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["seq", b"seq", "stream", b"stream"]
+    ) -> None: ...
+
+global___FlushStream = FlushStream

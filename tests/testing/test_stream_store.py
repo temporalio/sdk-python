@@ -174,7 +174,6 @@ class _Model:
         response = temporalio.api.streamservice.v1.AppendRecordsResponse()
         for record in request.records:
             offset = (len(stream.records) + 1).to_bytes(8, "big")
-            response.first_offset = response.first_offset or offset
             response.last_offset = offset
             stream.records.append(
                 temporalio.api.stream.v1.StreamRecord(

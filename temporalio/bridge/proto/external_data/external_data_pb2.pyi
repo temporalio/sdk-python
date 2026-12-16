@@ -180,40 +180,22 @@ class PatchedMarkerData(google.protobuf.message.Message):
 global___PatchedMarkerData = PatchedMarkerData
 
 @typing.final
-class StreamAppendMarkerData(google.protobuf.message.Message):
-    """The data of a `core_stream_append` marker. Core stores it as a JSON payload in the marker's
-    `data` detail, as it does for `LocalActivityMarkerData`, so the Temporal UI can show it. Core
-    records one marker per activation that delivers append results, holding all of that
-    activation's results. Replay delivers the results from the marker in the same activation.
+class StreamFlushMarkerData(google.protobuf.message.Message):
+    """The data of a `core_stream_flush` marker. Core stores it as a JSON payload in the marker's
+    `data` detail, as it does for `LocalActivityMarkerData`, so the Temporal UI can show it. A marker
+    has one of two uses.
 
-    A marker with no results is recorded when a Workflow Task completes while a live append is still
-    waiting for its result, unless the task already has a Stream marker. It gives the completion an
-    event, so a replay keeps the task apart from the next one.
+    * The result of one `FlushStream` command. Replay delivers the result from the marker in the
+      same activation.
+    * The flushes that Core made itself, with `seq` 0. A Workflow Task completion, also one at the
+      Workflow Task heartbeat, records one such marker for each Stream with an append above the mark
+      that History records. Its `appended_through` is the mark of the Stream. The Store answered
+      every append to it up to that `seq`, written or refused. Its result is `flushed`, with the
+      last offset that the Store returned for an append of the run to the Stream, and `refusals`
+      has the refusals that the next `FlushStream` results report. Its `activation_index` and
+      `activation_sub_index` are 0, and lang receives no job for it. Replay drops the appends up to
+      the mark, also when it merges the Workflow Task into the next one.
     """
-
-    DESCRIPTOR: google.protobuf.descriptor.Descriptor
-
-    APPENDS_FIELD_NUMBER: builtins.int
-    @property
-    def appends(
-        self,
-    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
-        global___StreamAppendResult
-    ]:
-        """The results this activation delivers to Workflow code."""
-
-    def __init__(
-        self,
-        *,
-        appends: collections.abc.Iterable[global___StreamAppendResult] | None = ...,
-    ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["appends", b"appends"]) -> None: ...
-
-global___StreamAppendMarkerData = StreamAppendMarkerData
-
-@typing.final
-class StreamAppendResult(google.protobuf.message.Message):
-    """The result of one append, as given to Workflow code."""
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
@@ -221,14 +203,17 @@ class StreamAppendResult(google.protobuf.message.Message):
     STREAM_ID_FIELD_NUMBER: builtins.int
     STORE_FIELD_NUMBER: builtins.int
     ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
-    APPENDED_FIELD_NUMBER: builtins.int
-    FAILURE_FIELD_NUMBER: builtins.int
     ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
+    FLUSHED_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    APPENDED_THROUGH_FIELD_NUMBER: builtins.int
+    REFUSALS_FIELD_NUMBER: builtins.int
+    COUNTS_EARLIER_TASKS_FIELD_NUMBER: builtins.int
     seq: builtins.int
-    """The `seq` of the `AppendToStream` command."""
+    """The `seq` of the `FlushStream` command, or 0 for the flushes that Core made."""
     stream_id: builtins.str
     store: builtins.str
-    """The Store name in the command's `stream`, empty if it named none. Replay checks it and
+    """The Store name in the command's `stream`, empty if it has none. Replay checks it and
     `stream_id` against the command.
     """
     activation_index: builtins.int
@@ -236,14 +221,39 @@ class StreamAppendResult(google.protobuf.message.Message):
     Task. Replay delivers the result in the activation with this index.
     """
     activation_sub_index: builtins.int
-    """The position of this result among the Stream results and Local Activity resolutions of its
-    activation, counted from 0. Workflow code must receive the result at this position, live and
-    on replay, so code that races a Stream result and a Local Activity sees a consistent order.
+    """The position of this result among the Stream flush results and Local Activity resolutions of
+    its activation, counted from 0. Workflow code must receive the result at this position, live
+    and on replay, so code that races a flush and a Local Activity sees a consistent order.
+    """
+    appended_through: builtins.int
+    """The `seq` of the last `AppendToStream` to this Stream issued before the flush, 0 if none.
+    The result is delivered only once the Store has answered every append to the Stream before
+    the flush, so every append to the Stream up to this `seq` is settled. Replay drops those
+    appends, and fails as nondeterministic if the commands have another last append.
+    """
+    counts_earlier_tasks: builtins.bool
+    """True if the Worker applied this Workflow Task in one batch with earlier Workflow Tasks that
+    have no command, as a Worker with no cached run does when chunking is on. The activation
+    indexes in the markers of this Workflow Task then count from 0 at the start of that batch.
     """
     @property
-    def appended(self) -> global___StreamAppendOffsets: ...
+    def flushed(self) -> global___StreamFlushOffset:
+        """The offset that the flush returned, empty if it returned none."""
+
     @property
     def failure(self) -> global___StreamFailure: ...
+    @property
+    def refusals(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___StreamRefusal
+    ]:
+        """In a marker with `seq` 0, the first refusal among the appends of each `FlushStream` with no
+        delivered result, and among the appends after the last `FlushStream`, in the order of their
+        appends. Replay restores them, so a later `FlushStream` reports each one and no Worker sends
+        a refused append again.
+        """
+
     def __init__(
         self,
         *,
@@ -251,14 +261,17 @@ class StreamAppendResult(google.protobuf.message.Message):
         stream_id: builtins.str = ...,
         store: builtins.str = ...,
         activation_index: builtins.int = ...,
-        appended: global___StreamAppendOffsets | None = ...,
-        failure: global___StreamFailure | None = ...,
         activation_sub_index: builtins.int = ...,
+        flushed: global___StreamFlushOffset | None = ...,
+        failure: global___StreamFailure | None = ...,
+        appended_through: builtins.int = ...,
+        refusals: collections.abc.Iterable[global___StreamRefusal] | None = ...,
+        counts_earlier_tasks: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "appended", b"appended", "failure", b"failure", "result", b"result"
+            "failure", b"failure", "flushed", b"flushed", "result", b"result"
         ],
     ) -> builtins.bool: ...
     def ClearField(
@@ -268,10 +281,16 @@ class StreamAppendResult(google.protobuf.message.Message):
             b"activation_index",
             "activation_sub_index",
             b"activation_sub_index",
-            "appended",
-            b"appended",
+            "appended_through",
+            b"appended_through",
+            "counts_earlier_tasks",
+            b"counts_earlier_tasks",
             "failure",
             b"failure",
+            "flushed",
+            b"flushed",
+            "refusals",
+            b"refusals",
             "result",
             b"result",
             "seq",
@@ -284,34 +303,53 @@ class StreamAppendResult(google.protobuf.message.Message):
     ) -> None: ...
     def WhichOneof(
         self, oneof_group: typing.Literal["result", b"result"]
-    ) -> typing.Literal["appended", "failure"] | None: ...
+    ) -> typing.Literal["flushed", "failure"] | None: ...
 
-global___StreamAppendResult = StreamAppendResult
+global___StreamFlushMarkerData = StreamFlushMarkerData
 
 @typing.final
-class StreamAppendOffsets(google.protobuf.message.Message):
-    """Offsets of the first and last Records written by an append."""
+class StreamRefusal(google.protobuf.message.Message):
+    """One refused append."""
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    FIRST_OFFSET_FIELD_NUMBER: builtins.int
+    SEQ_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the refused `AppendToStream`."""
+    @property
+    def failure(self) -> global___StreamFailure: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        failure: global___StreamFailure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["failure", b"failure"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["failure", b"failure", "seq", b"seq"]
+    ) -> None: ...
+
+global___StreamRefusal = StreamRefusal
+
+@typing.final
+class StreamFlushOffset(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
     LAST_OFFSET_FIELD_NUMBER: builtins.int
-    first_offset: builtins.bytes
     last_offset: builtins.bytes
     def __init__(
         self,
         *,
-        first_offset: builtins.bytes = ...,
         last_offset: builtins.bytes = ...,
     ) -> None: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "first_offset", b"first_offset", "last_offset", b"last_offset"
-        ],
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
     ) -> None: ...
 
-global___StreamAppendOffsets = StreamAppendOffsets
+global___StreamFlushOffset = StreamFlushOffset
 
 @typing.final
 class StreamFailure(google.protobuf.message.Message):

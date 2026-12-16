@@ -30,7 +30,7 @@ SKIP_OPTIONS: dict[tuple[str, str], str] = {
 
 # Core builds these failures itself, so their payloads never went through a codec.
 CORE_BUILT_FAILURES: set[tuple[str, str]] = {
-    ("coresdk.workflow_activation.ResolveStreamAppend", "failed"),
+    ("coresdk.workflow_activation.ResolveStreamFlush", "failed"),
 }
 
 

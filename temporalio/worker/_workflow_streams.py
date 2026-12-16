@@ -3,10 +3,13 @@
 Workflow code must do the same thing each time it replays, but a Store call is I/O
 whose answer can change. So Workflow code never calls a Store itself:
 
-* An append is a command. Core makes the Store call while the Workflow Task is
-  open, gives Workflow code the result in an activation, and records the result in
-  a ``core_stream_append`` marker in History. A replay takes the result from the
-  marker and doesn't call the Store, so it writes nothing.
+* An append is a command with no result. Core writes it to the Store while the
+  Workflow Task is open. History only gets how far the appends of each Stream are
+  settled, in a ``core_stream_flush`` marker with ``seq`` 0.
+* A flush is a command too. Core answers it once the Store answered the appends
+  before it, and records the answer in a ``core_stream_flush`` marker in History.
+  A replay takes the answer from the marker and doesn't call the Store, so it
+  writes nothing.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
@@ -20,12 +23,10 @@ keep that Store.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Generator
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import google.protobuf.json_format
-import google.protobuf.message
-from nexusrpc import OutputT
 
 import temporalio.activity
 import temporalio.api.failure.v1
@@ -39,7 +40,7 @@ import temporalio.exceptions
 import temporalio.streams
 import temporalio.workflow
 from temporalio.api.enums.v1 import StreamErrorReason
-from temporalio.bridge.proto.workflow_activation import StreamAppended
+from temporalio.bridge.proto.workflow_activation import StreamFlushed
 from temporalio.client._stream_store import (
     _check_stream_id,
     _create_stream,
@@ -51,7 +52,7 @@ from temporalio.client._stream_store import (
 from temporalio.nexus.system.stream_service import models
 from temporalio.streams import StreamError
 
-from ._interceptor import StartLocalActivityInput, StartNexusOperationInput
+from ._interceptor import StartLocalActivityInput
 
 if TYPE_CHECKING:
     from ._workflow_instance import _WorkflowInstanceImpl
@@ -60,11 +61,14 @@ _STORE_CALL_ACTIVITY = "__temporal_stream_store_call"
 
 _T = TypeVar("_T")
 
+_Stream = tuple[str, str]
+"""The Store name and the id of a Stream."""
+
 
 class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
-    """The Stream calls of one Workflow run. Appends become Core commands, and
-    create and describe become Local Activities, because Core has no commands for
-    them.
+    """The Stream calls of one Workflow run. Appends and flushes become Core
+    commands, and create and describe become Local Activities, because Core has no
+    commands for them.
     """
 
     def __init__(
@@ -74,44 +78,17 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     ) -> None:
         self._instance = instance
         self._stream_config = stream_config
-        self._appends: dict[int, asyncio.Future[StreamAppended]] = {}
+        self._flushes: dict[int, tuple[_Stream, asyncio.Future[StreamFlushed]]] = {}
+        # The first refusal of each Stream that no caller got yet, with the seq of its
+        # flush.
+        self._refusals: dict[_Stream, tuple[int, BaseException]] = {}
 
-    async def start(
-        self, input: StartNexusOperationInput[Any, OutputT]
-    ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
-        """Make a Stream call, and return its handle when the call is done.
-
-        Each call adds its command before its first wait, so that the commands keep
-        the order of the calls.
+    def append(self, request: models.AppendRecordsRequest[Any]) -> None:
+        """Add the command of an append. Core writes it in command order with the
+        other appends and flushes of its Stream.
         """
         instance = self._instance
-        instance._assert_not_read_only("start a Stream call")
-        request = input.input
-        response: google.protobuf.message.Message
-        if isinstance(request, models.AppendRecordsRequest):
-            response = await self._append(request)
-        elif isinstance(request, models.CreateStreamRequest):
-            response = await self._create(request)
-        elif isinstance(request, models.DescribeStreamRequest):
-            response = await self._describe(request)
-        else:
-            raise TypeError(
-                f"{type(request).__name__} is not a Stream request of Workflow code"
-            )
-        output_type: Any = input.output_type
-        return _StreamCall(
-            _model_from_proto(
-                response,
-                output_type,
-                instance._context_free_payload_converter,
-                instance._context_free_failure_converter,
-            )
-        )
-
-    async def _append(
-        self, request: models.AppendRecordsRequest[Any]
-    ) -> proto.AppendRecordsResponse:
-        instance = self._instance
+        instance._assert_not_read_only("append to a Stream")
         store = self._store(request.stream_ref)
         # The generated converter encodes each Record body with the Workflow's payload
         # converter. Core adds the Producer, so the command has no Producer.
@@ -121,16 +98,70 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             instance._context_free_failure_converter,
         )
         assert isinstance(message, sdk.AppendRecordsRequest)
-        seq = instance._next_seq("stream_append")
         append = instance._add_command().append_to_stream
-        append.seq = seq
+        append.seq = instance._next_seq("stream_append")
         # Core checks the Store of a command on replay.
         append.stream.id, append.stream.store = request.stream_ref.id, store.name()
         append.bodies.extend(record.body for record in message.records)
-        result = self._appends[seq] = instance.create_future()
-        appended = await _wait(result)
-        return proto.AppendRecordsResponse(
-            first_offset=appended.first_offset, last_offset=appended.last_offset
+
+    async def flush(
+        self, request: models.FlushStreamRequest[Any]
+    ) -> models.FlushStreamResponse:
+        """Add the command of a flush, and wait for its answer."""
+        instance = self._instance
+        instance._assert_not_read_only("flush a Stream")
+        store = self._store(request.stream_ref)
+        seq = instance._next_seq("stream_flush")
+        flush = instance._add_command().flush_stream
+        flush.seq = seq
+        flush.stream.id, flush.stream.store = request.stream_ref.id, store.name()
+        stream = (store.name(), request.stream_ref.id)
+        result = instance.create_future()
+        self._flushes[seq] = (stream, result)
+        try:
+            flushed = await _wait(result)
+        except asyncio.CancelledError:
+            # A cancel in the activation of the answer reaches the caller after it.
+            if (
+                result.done()
+                and not result.cancelled()
+                and (refusal := result.exception()) is not None
+            ):
+                self._keep(stream, seq, refusal)
+            raise
+        return _model_from_proto(
+            sdk.FlushStreamResponse(last_offset=flushed.last_offset),
+            models.FlushStreamResponse,
+            instance._context_free_payload_converter,
+            instance._context_free_failure_converter,
+        )
+
+    # Each call adds its command before its first wait, so that the commands keep the
+    # order of the calls.
+    async def create(
+        self,
+        request: models.CreateStreamRequest[Any],
+        output_type: type[models.CreateStreamResult[Any]] | None,
+    ) -> models.CreateStreamResult[Any]:
+        instance = self._instance
+        instance._assert_not_read_only("start a Stream call")
+        return _model_from_proto(
+            await self._create(request),
+            output_type or models.CreateStreamResult,
+            instance._context_free_payload_converter,
+            instance._context_free_failure_converter,
+        )
+
+    async def describe(
+        self, request: models.DescribeStreamRequest[Any]
+    ) -> models.DescribeStreamResponse:
+        instance = self._instance
+        instance._assert_not_read_only("start a Stream call")
+        return _model_from_proto(
+            await self._describe(request),
+            models.DescribeStreamResponse,
+            instance._context_free_payload_converter,
+            instance._context_free_failure_converter,
         )
 
     async def _create(
@@ -169,19 +200,49 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             )
         return self._stream_config._store_for(ref, self._instance._info.namespace)
 
-    def resolve_append(
-        self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamAppend
+    def resolve_flush(
+        self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamFlush
     ) -> None:
-        future = self._appends.pop(job.seq, None)
-        if future is None:
-            raise RuntimeError(f"Failed finding Stream append for sequence {job.seq}")
-        # Core completes writes even after their caller is cancelled.
+        flush = self._flushes.pop(job.seq, None)
+        if flush is None:
+            raise RuntimeError(f"Failed finding Stream flush for sequence {job.seq}")
+        stream, future = flush
+        error = self._error(job.failed) if job.HasField("failed") else None
+        # Core counts a refusal as reported once the SDK gets it, even with no caller.
+        # So the refusal waits for a flush that a caller still awaits.
         if future.done():
+            if error is not None:
+                self._keep(stream, job.seq, error)
             return
-        if job.HasField("failed"):
-            future.set_exception(self._error(job.failed))
+        # As in Core, a flush reports the first refusal that no flush reported, and the
+        # later ones count as reported with it.
+        kept = self._refusals.pop(stream, None)
+        if kept is not None:
+            future.set_exception(kept[1])
+        elif error is not None:
+            future.set_exception(error)
         else:
-            future.set_result(job.appended)
+            future.set_result(job.flushed)
+
+    def unread_refusal(self) -> Exception | None:
+        """Return the failure of the Workflow Task for a run that ends while a refusal
+        waits. Core counted it as reported, so only the retry gets it from Core again.
+        """
+        kept = next(iter(self._refusals.items()), None)
+        if kept is None:
+            return None
+        (store, stream_id), (_, refusal) = kept
+        error = RuntimeError(
+            f'StreamAppendRefused: The Store "{store}" refused an append to Stream '
+            f'"{stream_id}", and no FlushStream result reported it: {refusal}'
+        )
+        error.__cause__ = refusal
+        return error
+
+    def _keep(self, stream: _Stream, seq: int, refusal: BaseException) -> None:
+        kept = self._refusals.get(stream)
+        if kept is None or seq < kept[0]:
+            self._refusals[stream] = (seq, refusal)
 
     def _error(self, failure: temporalio.api.failure.v1.Failure) -> BaseException:
         instance = self._instance
@@ -250,7 +311,7 @@ async def _wait(result: asyncio.Future[_T]) -> _T:
     """Wait for the result of a call. A cancel of the caller ends the wait
     immediately and cancels ``result``.
 
-    Core still finishes an append that it has started, and the SDK drops its result
+    Core still answers a flush that it has started, and the SDK drops its answer
     when it comes.
     """
     try:
@@ -261,26 +322,6 @@ async def _wait(result: asyncio.Future[_T]) -> _T:
         result.cancel()
         raise
     return result.result()
-
-
-class _StreamCall(temporalio.workflow.NexusOperationHandle[OutputT]):
-    """The handle of a Workflow Stream call, which is done when Workflow code gets
-    the handle.
-    """
-
-    def __init__(self, result: OutputT) -> None:
-        self._result = result
-
-    @property
-    def operation_token(self) -> str | None:
-        return None
-
-    def __await__(self) -> Generator[Any, Any, OutputT]:
-        yield from ()
-        return self._result
-
-    def cancel(self) -> bool:
-        return False
 
 
 def _store_call_activity(  # pyright: ignore[reportUnusedFunction]

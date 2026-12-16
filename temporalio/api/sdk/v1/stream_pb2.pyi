@@ -20,8 +20,8 @@ DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 @typing.final
 class StreamRef(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Callers treat `id` as opaque. A Store can reuse an expired id only after it forgets the Stream.
-    SDKs encode references with this message so that other SDKs can decode them.
+    A reference to one Stream. The `id` is opaque. A Store reuses an id only after it forgets the
+    expired Stream. SDKs pass references in this shape, so one SDK can read another's.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -30,8 +30,8 @@ class StreamRef(google.protobuf.message.Message):
     STORE_FIELD_NUMBER: builtins.int
     id: builtins.str
     store: builtins.str
-    """When empty, the SDK uses its Store selector or the only registered Store.
-    This field is local to the SDK. Store and server requests omit it.
+    """The Store that holds the Stream. Empty means the SDK chooses it, from its Store selector or
+    the one registered Store. This field is local to the SDK; Store and server requests omit it.
     """
     def __init__(
         self,
@@ -62,9 +62,9 @@ class CreateStreamRequest(google.protobuf.message.Message):
     )
     @property
     def new_stream_ref(self) -> global___StreamRef:
-        """Required. The Stream to create. Its `id` must not be empty. Its name differs from the
-        `stream_ref` of the response, so that generated code takes the created Stream from the
-        response, with the Store that the SDK selected.
+        """Required. The Stream to create; its `id` must not be empty. This field is `new_stream_ref`,
+        not `stream_ref`, so generated code reads the created Stream from the response, which carries
+        the Store the SDK selected.
         """
 
     def __init__(
@@ -91,7 +91,7 @@ global___CreateStreamRequest = CreateStreamRequest
 @typing.final
 class CreateStreamResponse(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The reference includes the Store selected by the SDK.
+    The reference carries the Store the SDK selected.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -102,7 +102,7 @@ class CreateStreamResponse(google.protobuf.message.Message):
     """False when `USE_EXISTING` returned a Stream that already existed."""
     @property
     def stream_ref(self) -> global___StreamRef:
-        """The SDK fills the Store name so that another caller can route the reference."""
+        """The SDK fills in the Store name, so another caller can route the reference."""
 
     def __init__(
         self,
@@ -136,13 +136,17 @@ class AppendRecordsRequest(google.protobuf.message.Message):
         """Required."""
 
     @property
-    def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer: ...
+    def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
+        """Required. The Producer that writes the batch."""
+
     @property
     def records(
         self,
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.stream.v1.message_pb2.AppendRecord
-    ]: ...
+    ]:
+        """Required. A batch has at least one Record."""
+
     def __init__(
         self,
         *,
@@ -169,6 +173,69 @@ class AppendRecordsRequest(google.protobuf.message.Message):
 global___AppendRecordsRequest = AppendRecordsRequest
 
 @typing.final
+class FlushStreamRequest(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    Waits for the Store to answer every earlier append to the Stream from this client or this
+    Workflow run. Fails with the first refusal that no earlier flush has reported. The SDK answers a
+    flush, not the Store.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    STREAM_REF_FIELD_NUMBER: builtins.int
+    PRODUCER_FIELD_NUMBER: builtins.int
+    @property
+    def stream_ref(self) -> global___StreamRef:
+        """Required."""
+
+    @property
+    def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
+        """Required. Each Workflow Task is its own Producer, but a flush covers every append from the run."""
+
+    def __init__(
+        self,
+        *,
+        stream_ref: global___StreamRef | None = ...,
+        producer: temporalio.api.stream.v1.message_pb2.Producer | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "producer", b"producer", "stream_ref", b"stream_ref"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "producer", b"producer", "stream_ref", b"stream_ref"
+        ],
+    ) -> None: ...
+
+global___FlushStreamRequest = FlushStreamRequest
+
+@typing.final
+class FlushStreamResponse(google.protobuf.message.Message):
+    """Experimental. Might change in the future."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    last_offset: builtins.bytes
+    """Optional. The last offset the Store returned for this Producer's appends before the flush.
+    Empty if the Store returned none. A reader can start after this offset.
+    """
+    def __init__(
+        self,
+        *,
+        last_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
+    ) -> None: ...
+
+global___FlushStreamResponse = FlushStreamResponse
+
+@typing.final
 class ReadRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     Uses the Store request contract, with a `StreamRef` for SDK routing.
@@ -188,7 +255,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     max_records: builtins.int
     """Zero uses the configured default."""
     max_bytes: builtins.int
-    """One Record can exceed this target unless an SDK hard limit rejects it."""
+    """Target page size in bytes. A larger Record is returned on its own, within the SDK hard limit."""
     @property
     def stream_ref(self) -> global___StreamRef:
         """Required."""

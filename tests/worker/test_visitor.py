@@ -23,7 +23,7 @@ from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
 from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import (
     InitializeWorkflow,
-    ResolveStreamAppend,
+    ResolveStreamFlush,
     WorkflowActivation,
     WorkflowActivationJob,
 )
@@ -185,7 +185,7 @@ async def test_core_built_stream_failure_not_visited():
     act = WorkflowActivation(
         jobs=[
             WorkflowActivationJob(
-                resolve_stream_append=ResolveStreamAppend(
+                resolve_stream_flush=ResolveStreamFlush(
                     seq=1,
                     failed=Failure(
                         message="fenced",
@@ -200,7 +200,7 @@ async def test_core_built_stream_failure_not_visited():
     )
 
     await PayloadVisitor().visit(Visitor(), act)
-    failure = act.jobs[0].resolve_stream_append.failed
+    failure = act.jobs[0].resolve_stream_flush.failed
     [details] = failure.application_failure_info.details.payloads
     assert "visited" not in details.metadata
 
