@@ -19,6 +19,7 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
     CompleteWorkflowExecution,
+    ContinueAsNewWorkflowExecution,
     FailWorkflowExecution,
     ScheduleActivity,
     ScheduleLocalActivity,
@@ -86,6 +87,18 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
     ) -> None:
         with current_command(CommandType.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION, 0):
             await super()._visit_coresdk_workflow_commands_FailWorkflowExecution(fs, o)
+
+    async def _visit_coresdk_workflow_commands_ContinueAsNewWorkflowExecution(
+        self, fs: VisitorFunctions, o: ContinueAsNewWorkflowExecution
+    ) -> None:
+        with current_command(
+            CommandType.COMMAND_TYPE_CONTINUE_AS_NEW_WORKFLOW_EXECUTION, 0
+        ):
+            await (
+                super()._visit_coresdk_workflow_commands_ContinueAsNewWorkflowExecution(
+                    fs, o
+                )
+            )
 
     async def _visit_coresdk_workflow_commands_ScheduleActivity(
         self, fs: VisitorFunctions, o: ScheduleActivity
