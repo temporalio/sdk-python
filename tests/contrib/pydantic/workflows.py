@@ -8,7 +8,10 @@ from temporalio import workflow
 
 with workflow.unsafe.imports_passed_through():
     from tests.contrib.pydantic.activities import (
+        PassedThroughModel,
         misc_objects_activity,
+        passed_through_models_activity,
+        plain_objects_activity,
         pydantic_objects_activity,
     )
 
@@ -78,6 +81,28 @@ class RoundTripMiscObjectsWorkflow:
         return await workflow.execute_activity(
             misc_objects_activity,
             objects,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+
+
+@workflow.defn
+class RoundTripPlainObjectsWorkflow:
+    @workflow.run
+    async def run(self, objects: list[dict[str, float]]) -> list[dict[str, float]]:
+        return await workflow.execute_activity(
+            plain_objects_activity,
+            objects,
+            start_to_close_timeout=timedelta(minutes=1),
+        )
+
+
+@workflow.defn
+class RoundTripPassedThroughModelsWorkflow:
+    @workflow.run
+    async def run(self, models: list[PassedThroughModel]) -> list[PassedThroughModel]:
+        return await workflow.execute_activity(
+            passed_through_models_activity,
+            models,
             start_to_close_timeout=timedelta(minutes=1),
         )
 
