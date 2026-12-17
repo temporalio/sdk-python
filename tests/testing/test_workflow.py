@@ -31,6 +31,7 @@ from temporalio.exceptions import (
 from temporalio.service import RPCError
 from temporalio.streams import StreamConfig
 from temporalio.testing import WorkflowEnvironment
+from temporalio.testing._workflow import _V2WorkflowEnvironment
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import new_worker
 from tests.helpers.streams import FaultStore
@@ -365,6 +366,49 @@ async def test_get_time_skipping_info_raises_on_non_ts_v2_env(client: Client):
         handle = client.get_workflow_handle(f"wf-{uuid.uuid4()}")
         with pytest.raises(RuntimeError, match=r"V2 time-skipping"):
             await env.get_time_skipping_info(handle)
+
+
+async def test_start_time_skipping_v2_enables_time_skipping_dynamic_config(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from unittest.mock import AsyncMock, MagicMock
+
+    captured_kwargs: list[dict[str, Any]] = []
+
+    async def fake_bootstrap_dev_server(**kwargs: Any):
+        captured_kwargs.append(kwargs)
+        fake_client = MagicMock(spec=Client)
+        fake_client.config.return_value = {
+            "service_client": MagicMock(),
+            "interceptors": [],
+        }
+        fake_server = MagicMock()
+        fake_server.shutdown = AsyncMock()
+        return fake_server, fake_client
+
+    monkeypatch.setattr(
+        _V2WorkflowEnvironment, "_bootstrap_dev_server", fake_bootstrap_dev_server
+    )
+
+    await WorkflowEnvironment.start_time_skipping_v2()
+    assert captured_kwargs[-1]["dev_server_extra_args"] == [
+        "--dynamic-config-value",
+        "frontend.WorkflowTimeSkippingEnabled=true",
+        "--dynamic-config-value",
+        "system.workflowTimeSkippingEnabled=true",
+    ]
+
+    await WorkflowEnvironment.start_time_skipping_v2(
+        dev_server_extra_args=["--dynamic-config-value", "custom.flag=1"]
+    )
+    assert captured_kwargs[-1]["dev_server_extra_args"] == [
+        "--dynamic-config-value",
+        "frontend.WorkflowTimeSkippingEnabled=true",
+        "--dynamic-config-value",
+        "system.workflowTimeSkippingEnabled=true",
+        "--dynamic-config-value",
+        "custom.flag=1",
+    ]
 
 
 def assert_timestamp_from_now(

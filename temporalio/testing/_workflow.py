@@ -1019,9 +1019,20 @@ class _V2WorkflowEnvironment(_HasAServer):
         cls,
         *,
         ts_config: TimeSkippingConfig,
+        dev_server_extra_args: Sequence[str] = (),
         **kwargs: Any,
     ) -> _V2WorkflowEnvironment:
-        server, client = await cls._bootstrap_dev_server(**kwargs)
+        extra_args = [
+            "--dynamic-config-value",
+            "frontend.WorkflowTimeSkippingEnabled=true",
+            "--dynamic-config-value",
+            "system.workflowTimeSkippingEnabled=true",
+            *dev_server_extra_args,
+        ]
+        server, client = await cls._bootstrap_dev_server(
+            dev_server_extra_args=extra_args,
+            **kwargs,
+        )
         return cls(client, server, ts_config)
 
     async def sleep(self, duration: timedelta | float) -> None:
