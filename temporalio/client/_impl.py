@@ -1276,11 +1276,17 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
 
         failure = temporalio.api.failure.v1.Failure()
         await data_converter.encode_failure(input.error, failure)
-        last_heartbeat_details = (
-            await data_converter.encode_wrapper(input.last_heartbeat_details)
-            if input.last_heartbeat_details
-            else None
-        )
+        last_heartbeat_details = None
+        if input.last_heartbeat_details:
+            # Heartbeat details keep the activity's own target, since its next attempt reads them
+            heartbeat_data_converter = (
+                input.data_converter_override or self._client.data_converter
+            )._with_store_context(
+                self._get_async_activity_store_context(input.id_or_token)
+            )
+            last_heartbeat_details = await heartbeat_data_converter.encode_wrapper(
+                input.last_heartbeat_details
+            )
         if isinstance(input.id_or_token, AsyncActivityIDReference):
             await self._client.workflow_service.respond_activity_task_failed_by_id(
                 temporalio.api.workflowservice.v1.RespondActivityTaskFailedByIdRequest(
