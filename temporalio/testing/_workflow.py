@@ -330,10 +330,8 @@ class WorkflowEnvironment:
         driving time skipping on running workflows. Each workflow has its own
         virtual clock, unlike time-skipping V1.
 
-        The dev server is started with workflow time skipping enabled, so no
-        extra arguments are needed for it. The schedule methods need the CHASM
-        scheduler, which is not turned on here because it changes how the
-        server runs every schedule; pass ``dev_server_extra_args`` with
+        This environment does not enable schedule time skipping on the server.
+        To do that, pass ``dev_server_extra_args`` with
         ``system.chasmSchedulerTimeSkippingEnabled``,
         ``history.enableCHASMSchedulerCreation``,
         ``history.chasmSchedulerCreationRolloutPercent`` and
