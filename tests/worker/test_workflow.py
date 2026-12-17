@@ -1377,6 +1377,74 @@ async def test_workflow_simple_cancel(client: Client):
 
 
 @workflow.defn
+class CancelDetailsWorkflow:
+    def __init__(self) -> None:
+        self._started = False
+
+    @workflow.run
+    async def run(
+        self,
+        outcome: Literal["details", "propagated", "wrapped", "unconvertible"],
+    ) -> None:
+        self._started = True
+        try:
+            await workflow.wait_condition(lambda: False)
+        except asyncio.CancelledError as err:
+            if outcome == "details":
+                raise CancelledError("cleaned up", "cleaned up", 42) from err
+            if outcome == "unconvertible":
+                raise CancelledError("cleaned up", object()) from err
+            if outcome == "wrapped":
+                raise ActivityError(
+                    "activity cancelled",
+                    scheduled_event_id=0,
+                    started_event_id=0,
+                    identity="",
+                    activity_type="",
+                    activity_id="",
+                    retry_state=None,
+                ) from CancelledError("activity cancelled", "activity details")
+            raise
+
+    @workflow.query
+    def started(self) -> bool:
+        return self._started
+
+
+@pytest.mark.parametrize(
+    "outcome", ["details", "propagated", "wrapped", "unconvertible"]
+)
+async def test_workflow_cancel_details(
+    client: Client,
+    outcome: Literal["details", "propagated", "wrapped", "unconvertible"],
+):
+    async with new_worker(client, CancelDetailsWorkflow) as worker:
+        handle = await client.start_workflow(
+            CancelDetailsWorkflow.run,
+            outcome,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        async def started() -> bool:
+            return await handle.query(CancelDetailsWorkflow.started)
+
+        await assert_eq_eventually(True, started)
+        await handle.cancel()
+        if outcome == "unconvertible":
+            await assert_task_fail_eventually(
+                handle, message_contains="not JSON serializable"
+            )
+            return
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+        assert isinstance(err.value.cause, CancelledError)
+        assert err.value.cause.details == (
+            ("cleaned up", 42) if outcome == "details" else ()
+        )
+
+
+@workflow.defn
 class CancelReasonWorkflow:
     def __init__(self) -> None:
         self._started = False

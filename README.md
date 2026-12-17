@@ -912,7 +912,9 @@ The following tasks, when cancelled, perform a Temporal cancellation:
 * Timers - when the task executing a timer is cancelled (whether started via sleep or timeout), the timer is cancelled
 
 When the workflow itself is requested to cancel, `Task.cancel` is called on the main workflow task. Therefore,
-`asyncio.CancelledError` can be caught in order to handle the cancel gracefully.
+`asyncio.CancelledError` can be caught in order to handle the cancel gracefully. To complete as cancelled with details,
+such as what the workflow cleaned up, raise `temporalio.exceptions.CancelledError` with them. Clients read them from the
+`CancelledError` cause of the `WorkflowFailureError`.
 
 Workflows follow `asyncio` cancellation rules exactly which can cause confusion among Python developers. Cancelling a
 task doesn't always cancel the thing it created. For example, given

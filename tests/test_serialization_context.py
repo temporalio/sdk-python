@@ -74,8 +74,8 @@ from temporalio.converter import (
     WithSerializationContext,
     WorkflowSerializationContext,
 )
-from temporalio.exceptions import ApplicationError, NexusOperationError
-from temporalio.service import ServiceClient
+from temporalio.exceptions import ApplicationError, CancelledError, NexusOperationError
+from temporalio.service import RPCError, ServiceClient
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from temporalio.worker._workflow_instance import (
@@ -2849,7 +2849,9 @@ async def test_nexus_worker_task_without_endpoint_is_scoped_by_an_empty_endpoint
 class NexusStartedInput:
     id: str
     value: str
-    outcome: Literal["result", "failure", "continue_as_new", "async"] = "result"
+    outcome: Literal["result", "failure", "cancel", "continue_as_new", "async"] = (
+        "result"
+    )
 
 
 @workflow.defn
@@ -2862,6 +2864,11 @@ class NexusStartedWorkflow:
             raise ApplicationError(
                 "nexus-started-failure", "failure-detail", non_retryable=True
             )
+        if input.outcome == "cancel":
+            try:
+                await workflow.wait_condition(lambda: False)
+            except asyncio.CancelledError as err:
+                raise CancelledError("nexus-started-cancel", "cancel-detail") from err
         return input.value
 
 
@@ -3071,13 +3078,14 @@ async def test_workflow_result_keeps_nexus_context_across_history_pages():
 
 
 @pytest.mark.requires_local_server
-@pytest.mark.parametrize("outcome", ["result", "failure", "continue_as_new"])
+@pytest.mark.parametrize("outcome", ["result", "failure", "cancel", "continue_as_new"])
 async def test_nexus_started_workflow_uses_nexus_context(
     env: WorkflowEnvironment,
-    outcome: Literal["result", "failure", "continue_as_new"],
+    outcome: Literal["result", "failure", "cancel", "continue_as_new"],
 ):
-    """A workflow started by a Nexus handler encodes its result and closing failure with the
-    handler's context, and clients decode them with the context the server returns."""
+    """A workflow started by a Nexus handler encodes its result, closing failure and cancellation
+    details with the handler's context, and clients decode them with the context the server
+    returns."""
     if env.supports_time_skipping_v1:
         pytest.skip("Nexus tests don't work with the Java test server")
 
@@ -3112,6 +3120,28 @@ async def test_nexus_started_workflow_uses_nexus_context(
                 await handle.result()
             assert isinstance(err.value.cause, ApplicationError)
             assert err.value.cause.details == ("failure-detail",)
+        elif outcome == "cancel":
+            operation = await nexus_client.start_operation(
+                NexusStartedExecutionHandler.start_workflow,
+                input,
+                id=str(uuid.uuid4()),
+            )
+
+            async def workflow_started() -> bool:
+                try:
+                    await handle.describe()
+                    return True
+                except RPCError:
+                    return False
+
+            await assert_eq_eventually(True, workflow_started)
+            await handle.cancel()
+            with pytest.raises(NexusOperationFailureError):
+                await operation.result()
+            with pytest.raises(WorkflowFailureError) as err:
+                await handle.result()
+            assert isinstance(err.value.cause, CancelledError)
+            assert err.value.cause.details == ("cancel-detail",)
         else:
             assert (
                 await nexus_client.execute_operation(
@@ -3139,6 +3169,11 @@ async def test_nexus_started_workflow_uses_nexus_context(
         if outcome == "failure":
             failure = close_event.workflow_execution_failed_event_attributes.failure
             [detail] = failure.application_failure_info.details.payloads
+            assert _marker(detail) == b"nexus"
+        elif outcome == "cancel":
+            [detail] = (
+                close_event.workflow_execution_canceled_event_attributes.details.payloads
+            )
             assert _marker(detail) == b"nexus"
         else:
             [result] = (
