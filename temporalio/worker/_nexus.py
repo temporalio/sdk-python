@@ -30,6 +30,7 @@ import temporalio.bridge.worker
 import temporalio.client
 import temporalio.common
 import temporalio.converter
+import temporalio.converter._extstore
 import temporalio.nexus
 import temporalio.nexus.system
 from temporalio.bridge._visitor import PayloadVisitor
@@ -253,13 +254,17 @@ class _NexusWorker:  # type:ignore[reportUnusedClass]
     def _data_converter_for_nexus_task(
         self, endpoint: str, service: str, operation: str
     ) -> temporalio.converter.DataConverter:
+        context = temporalio.converter.NexusSerializationContext(
+            endpoint=endpoint,
+            service=service,
+            operation=operation,
+        )
         return self._data_converter._with_contexts(
-            temporalio.converter.NexusSerializationContext(
-                endpoint=endpoint,
-                service=service,
-                operation=operation,
+            context,
+            temporalio.converter.StorageDriverStoreContext(
+                namespace=self._namespace,
+                target=temporalio.converter._extstore._nexus_storage_target(context),
             ),
-            temporalio.converter.StorageDriverStoreContext(namespace=self._namespace),
         )
 
     # TODO(nexus-preview): stack trace pruning. See sdk-typescript NexusHandler.execute

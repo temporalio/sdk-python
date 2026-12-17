@@ -20,7 +20,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, ClassVar, TypeVar
+from typing import Any, ClassVar, TypeAlias, TypeVar
 
 from typing_extensions import Self
 
@@ -31,6 +31,7 @@ from temporalio.converter._payload_converter import (
     JSONPlainPayloadConverter,
     JSONProtoPayloadConverter,
 )
+from temporalio.converter._serialization_context import NexusSerializationContext
 
 _T = TypeVar("_T")
 
@@ -186,6 +187,50 @@ class StorageDriverActivityInfo:
     """The activity type name, if available."""
 
 
+@dataclass(frozen=True, kw_only=True)
+class StorageDriverNexusInfo:
+    """Nexus operation identity information for external storage operations.
+
+    It has no namespace: the caller and the handler of an operation can be in
+    different namespaces.
+
+    .. warning::
+        This API is experimental.
+    """
+
+    endpoint: str | None = None
+    """The Nexus endpoint name, if available. A handler is not always told the
+    endpoint, for example on a server before 1.30.0."""
+
+    service: str | None = None
+    """The Nexus service name, if available."""
+
+    operation: str | None = None
+    """The Nexus operation name, if available."""
+
+
+StorageDriverTargetInfo: TypeAlias = (
+    StorageDriverWorkflowInfo | StorageDriverActivityInfo | StorageDriverNexusInfo
+)
+"""Identity of the workflow, activity or Nexus operation that a payload is
+stored for. More target types may be added, so match on a target's type and
+handle types you don't recognize, for example as you would a missing target.
+
+.. warning::
+    This API is experimental.
+"""
+
+
+def _nexus_storage_target(  # pyright: ignore[reportUnusedFunction]
+    context: NexusSerializationContext,
+) -> StorageDriverNexusInfo:
+    return StorageDriverNexusInfo(
+        endpoint=context.endpoint or None,
+        service=context.service or None,
+        operation=context.operation or None,
+    )
+
+
 @dataclass(frozen=True)
 class StorageDriverStoreContext:
     """Context passed to :meth:`StorageDriver.store` calls.
@@ -194,22 +239,25 @@ class StorageDriverStoreContext:
         This API is experimental.
     """
 
-    target: StorageDriverActivityInfo | StorageDriverWorkflowInfo | None = None
-    """The workflow or activity for which this payload is being stored.
+    target: StorageDriverTargetInfo | None = None
+    """The workflow, activity or Nexus operation for which this payload is
+    being stored.
 
     For payloads being stored on behalf of an explicit target (e.g. a child
     workflow being started, an activity being scheduled, an external workflow
-    being signaled), this is that target's identity.  When no explicit target
-    exists the current execution context (workflow or activity) is used as the
-    target instead."""
+    being signaled, a Nexus operation being started or handled), this is that
+    target's identity.  When no explicit target exists the current execution
+    context (workflow or activity) is used as the target instead.
+
+    More target types may be added; see :py:data:`StorageDriverTargetInfo`."""
 
     namespace: str | None = None
     """The namespace of the client or worker performing the operation.
 
     It is set even when :attr:`target` is ``None``, and is ``None`` only when
     external storage is used outside a client or worker. A driver choosing a
-    storage layout should prefer the target's namespace when a target is
-    present."""
+    storage layout should prefer the namespace of a workflow or activity
+    target when one is present."""
 
 
 @dataclass(frozen=True)
@@ -220,22 +268,25 @@ class StorageDriverSelectContext:
         This API is experimental.
     """
 
-    target: StorageDriverActivityInfo | StorageDriverWorkflowInfo | None = None
-    """The workflow or activity for which this payload is being stored.
+    target: StorageDriverTargetInfo | None = None
+    """The workflow, activity or Nexus operation for which this payload is
+    being stored.
 
     For payloads being stored on behalf of an explicit target (e.g. a child
     workflow being started, an activity being scheduled, an external workflow
-    being signaled), this is that target's identity.  When no explicit target
-    exists the current execution context (workflow or activity) is used as the
-    target instead."""
+    being signaled, a Nexus operation being started or handled), this is that
+    target's identity.  When no explicit target exists the current execution
+    context (workflow or activity) is used as the target instead.
+
+    More target types may be added; see :py:data:`StorageDriverTargetInfo`."""
 
     namespace: str | None = None
     """The namespace of the client or worker performing the operation.
 
     It is set even when :attr:`target` is ``None``, and is ``None`` only when
     external storage is used outside a client or worker. A driver choosing a
-    storage layout should prefer the target's namespace when a target is
-    present."""
+    storage layout should prefer the namespace of a workflow or activity
+    target when one is present."""
 
 
 @dataclass(frozen=True)
