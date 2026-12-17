@@ -160,6 +160,7 @@ class Client(StreamServiceClientExtension):
         payload_limits: PayloadLimitsConfig = PayloadLimitsConfig(),
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
         stream_config: temporalio.streams.StreamConfig | None = None,
+        payload_cache: temporalio.converter.PayloadCache | None = None,
     ) -> Self:
         """Connect to a Temporal server.
 
@@ -235,6 +236,13 @@ class Client(StreamServiceClientExtension):
 
                 .. warning::
                     This API is experimental and subject to change.
+            payload_cache: Cache for payloads retrieved from External Storage by
+                this client and Workers created from it. If ``None``, the default,
+                payloads are not cached. Cache hits and rejections are recorded as
+                SDK metrics.
+
+                .. warning::
+                    This API is experimental.
         """
         connect_config = temporalio.service.ConnectConfig(
             target_host=target_host,
@@ -273,6 +281,7 @@ class Client(StreamServiceClientExtension):
             header_codec_behavior=header_codec_behavior,
             plugins=plugins,
             stream_config=stream_config,
+            payload_cache=payload_cache,
         )
 
     def __init__(
@@ -287,6 +296,7 @@ class Client(StreamServiceClientExtension):
         | (temporalio.common.QueryRejectCondition) = None,
         header_codec_behavior: HeaderCodecBehavior = HeaderCodecBehavior.NO_CODEC,
         stream_config: temporalio.streams.StreamConfig | None = None,
+        payload_cache: temporalio.converter.PayloadCache | None = None,
     ):
         """Create a Temporal client from a service client.
 
@@ -302,6 +312,7 @@ class Client(StreamServiceClientExtension):
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
             header_codec_behavior=header_codec_behavior,
             stream_config=stream_config,
+            payload_cache=payload_cache,
         )
         self._initial_config = config.copy()
         self._stream_producer_id = str(uuid.uuid4())
@@ -312,7 +323,13 @@ class Client(StreamServiceClientExtension):
         self._init_from_config(config)
 
     def _init_from_config(self, config: ClientConfig):
-        self._config = config
+        self._config = config.copy()
+        self._data_converter = _with_client_payload_cache(
+            config["data_converter"],
+            config.get("payload_cache"),
+            config["service_client"],
+            config["namespace"],
+        )
 
         # Iterate over interceptors in reverse building the impl
         self._impl: OutboundInterceptor = _ClientImpl(self)
@@ -365,7 +382,7 @@ class Client(StreamServiceClientExtension):
     @property
     def data_converter(self) -> temporalio.converter.DataConverter:
         """Data converter used by this client."""
-        return self._config["data_converter"]
+        return self._data_converter
 
     @property
     def rpc_metadata(self) -> Mapping[str, str | bytes]:
@@ -3052,6 +3069,28 @@ class ClientConnectConfig(TypedDict, total=False):
     payload_limits: PayloadLimitsConfig
     header_codec_behavior: HeaderCodecBehavior
     stream_config: temporalio.streams.StreamConfig | None
+    payload_cache: temporalio.converter.PayloadCache | None
+
+
+def _with_client_payload_cache(
+    data_converter: temporalio.converter.DataConverter,
+    payload_cache: temporalio.converter.PayloadCache | None,
+    service_client: temporalio.service.ServiceClient,
+    namespace: str,
+) -> temporalio.converter.DataConverter:
+    """Return ``data_converter`` using ``payload_cache``, if any, recording metrics
+    tagged with ``namespace``.
+    """
+    if payload_cache is None:
+        return data_converter
+    runtime = service_client.config.runtime or temporalio.runtime.Runtime.default()
+    return data_converter._with_payload_cache(
+        payload_cache,
+        namespace,
+        runtime.metric_meter,
+        runtime._metric_prefix,
+        {"namespace": namespace},
+    )
 
 
 class ClientConfig(TypedDict, total=False):
@@ -3067,3 +3106,4 @@ class ClientConfig(TypedDict, total=False):
     ]
     header_codec_behavior: Required[HeaderCodecBehavior]
     stream_config: Required[temporalio.streams.StreamConfig | None]
+    payload_cache: temporalio.converter.PayloadCache | None
