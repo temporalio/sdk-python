@@ -213,8 +213,8 @@ StorageDriverTargetInfo: TypeAlias = (
     StorageDriverWorkflowInfo | StorageDriverActivityInfo | StorageDriverNexusInfo
 )
 """Identity of the workflow, activity or Nexus operation that a payload is
-stored for. More target types may be added, so check a target's type before
-reading its fields.
+stored for. More target types may be added, so match on a target's type and
+handle types you don't recognize, for example as you would a missing target.
 
 .. warning::
     This API is experimental.
@@ -247,7 +247,9 @@ class StorageDriverStoreContext:
     workflow being started, an activity being scheduled, an external workflow
     being signaled, a Nexus operation being started or handled), this is that
     target's identity.  When no explicit target exists the current execution
-    context (workflow or activity) is used as the target instead."""
+    context (workflow or activity) is used as the target instead.
+
+    More target types may be added; see :py:data:`StorageDriverTargetInfo`."""
 
     namespace: str | None = None
     """The namespace of the client or worker performing the operation.
@@ -274,7 +276,9 @@ class StorageDriverSelectContext:
     workflow being started, an activity being scheduled, an external workflow
     being signaled, a Nexus operation being started or handled), this is that
     target's identity.  When no explicit target exists the current execution
-    context (workflow or activity) is used as the target instead."""
+    context (workflow or activity) is used as the target instead.
+
+    More target types may be added; see :py:data:`StorageDriverTargetInfo`."""
 
     namespace: str | None = None
     """The namespace of the client or worker performing the operation.

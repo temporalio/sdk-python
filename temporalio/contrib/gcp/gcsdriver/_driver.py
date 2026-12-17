@@ -155,34 +155,40 @@ class GCSStorageDriver(StorageDriver):
         endpoint, object names are scoped to the context's namespace. An empty
         or missing namespace uses ``"null"``.
         """
-        context_segments = ""
-        target = context.target
-        if isinstance(target, StorageDriverNexusInfo) and target.endpoint:
-            # The caller and the handler of an operation can be in different
-            # namespaces, but both know its endpoint
-            scope_segment = f"/ep/{_percent_encode(target.endpoint)}"
-            service = _percent_encode(target.service) or "null"
-            operation = _percent_encode(target.operation) or "null"
-            context_segments = f"/sv/{service}/op/{operation}"
-        else:
-            namespace = (
-                target.namespace
-                if isinstance(
-                    target, (StorageDriverWorkflowInfo, StorageDriverActivityInfo)
+        match context.target:
+            case StorageDriverNexusInfo(
+                endpoint=endpoint, service=service, operation=operation
+            ) if endpoint:
+                # The caller and the handler of an operation can be in different
+                # namespaces, but both know its endpoint
+                scope_segment = f"/ep/{_percent_encode(endpoint)}"
+                context_segments = (
+                    f"/sv/{_percent_encode(service) or 'null'}"
+                    f"/op/{_percent_encode(operation) or 'null'}"
                 )
-                else context.namespace
-            )
-            scope_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
-        if isinstance(target, StorageDriverWorkflowInfo):
-            wf_type = _percent_encode(target.type) or "null"
-            wf_id = _percent_encode(target.id) or "null"
-            wf_run_id = _percent_encode(target.run_id) or "null"
-            context_segments = f"/wt/{wf_type}/wi/{wf_id}/ri/{wf_run_id}"
-        elif isinstance(target, StorageDriverActivityInfo):
-            act_type = _percent_encode(target.type) or "null"
-            act_id = _percent_encode(target.id) or "null"
-            act_run_id = _percent_encode(target.run_id) or "null"
-            context_segments = f"/at/{act_type}/ai/{act_id}/ri/{act_run_id}"
+            case StorageDriverWorkflowInfo(
+                namespace=namespace, type=wf_type, id=wf_id, run_id=wf_run_id
+            ):
+                scope_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
+                context_segments = (
+                    f"/wt/{_percent_encode(wf_type) or 'null'}"
+                    f"/wi/{_percent_encode(wf_id) or 'null'}"
+                    f"/ri/{_percent_encode(wf_run_id) or 'null'}"
+                )
+            case StorageDriverActivityInfo(
+                namespace=namespace, type=act_type, id=act_id, run_id=act_run_id
+            ):
+                scope_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
+                context_segments = (
+                    f"/at/{_percent_encode(act_type) or 'null'}"
+                    f"/ai/{_percent_encode(act_id) or 'null'}"
+                    f"/ri/{_percent_encode(act_run_id) or 'null'}"
+                )
+            case _:
+                # No target, a Nexus target without an endpoint, or a target
+                # type added later
+                scope_segment = f"/ns/{_percent_encode(context.namespace) or 'null'}"
+                context_segments = ""
 
         async def _upload(payload: Payload) -> StorageDriverClaim:
             bucket = self._get_bucket(context, payload)
