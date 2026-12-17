@@ -352,6 +352,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._pending_nexus_operations: dict[int, _NexusOperationHandle] = {}
         self._pending_external_signals: dict[int, tuple[asyncio.Future, str]] = {}
         self._pending_external_cancels: dict[int, tuple[asyncio.Future, str]] = {}
+        self._continue_as_new_input: ContinueAsNewInput | None = None
         # Keyed by type
         self._curr_seqs: dict[str, int] = {}
         # TODO(cretz): Any concerns about not sharing this? Maybe the types I
@@ -2687,6 +2688,21 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
 
         elif (
             command_info.command_type
+            == COMMAND_TYPE.COMMAND_TYPE_CONTINUE_AS_NEW_WORKFLOW_EXECUTION
+            and self._continue_as_new_input is not None
+        ):
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace,
+                target=StorageDriverWorkflowInfo(
+                    id=self._info.workflow_id,
+                    type=self._continue_as_new_input.workflow
+                    or self._info.workflow_type,
+                    namespace=self._info.namespace,
+                ),
+            )
+
+        elif (
+            command_info.command_type
             == COMMAND_TYPE.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION
             and self._info.parent is not None
             and self._info.continued_run_id is None
@@ -4035,6 +4051,7 @@ class _ContinueAsNewError(temporalio.workflow.ContinueAsNewError):
         )
 
         command = self._instance._add_command()
+        self._instance._continue_as_new_input = self._input
         v = command.continue_as_new_workflow_execution
         v.SetInParent()
         if self._input.workflow:

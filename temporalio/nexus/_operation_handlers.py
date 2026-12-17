@@ -172,7 +172,7 @@ class TemporalOperationHandler(OperationHandler[InputT, OutputT], ABC):
 
     Signals sent during the start reuse the Nexus request ID, so retried Nexus tasks don't
     deliver them twice. Only one signal (including signal-with-start) may be sent per start;
-    another raises a ``BAD_REQUEST`` :py:class:`nexusrpc.HandlerError` unless the first failed.
+    another raises an ``INTERNAL`` :py:class:`nexusrpc.HandlerError` unless the first failed.
 
     .. warning::
        This API is experimental and unstable.
@@ -211,8 +211,7 @@ class TemporalOperationHandler(OperationHandler[InputT, OutputT], ABC):
         except Exception as err:
             raise HandlerError(
                 "Unable to decode operation token to cancel",
-                type=HandlerErrorType.INTERNAL,
-                retryable_override=False,
+                type=HandlerErrorType.BAD_REQUEST,
             ) from err
 
         match operation_token.type:
@@ -237,8 +236,7 @@ class TemporalOperationHandler(OperationHandler[InputT, OutputT], ABC):
                 if not operation_token.run_id:
                     raise HandlerError(
                         "Expected operation token of type ACTIVITY to have a valid run id.",
-                        type=HandlerErrorType.INTERNAL,
-                        retryable_override=False,
+                        type=HandlerErrorType.BAD_REQUEST,
                     )
 
                 await self.cancel_activity(
