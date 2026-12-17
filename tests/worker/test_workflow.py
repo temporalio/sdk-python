@@ -1382,13 +1382,18 @@ class CancelDetailsWorkflow:
         self._started = False
 
     @workflow.run
-    async def run(self, outcome: Literal["details", "propagated", "wrapped"]) -> None:
+    async def run(
+        self,
+        outcome: Literal["details", "propagated", "wrapped", "unconvertible"],
+    ) -> None:
         self._started = True
         try:
             await workflow.wait_condition(lambda: False)
         except asyncio.CancelledError as err:
             if outcome == "details":
                 raise CancelledError("cleaned up", "cleaned up", 42) from err
+            if outcome == "unconvertible":
+                raise CancelledError("cleaned up", object()) from err
             if outcome == "wrapped":
                 raise ActivityError(
                     "activity cancelled",
@@ -1406,9 +1411,12 @@ class CancelDetailsWorkflow:
         return self._started
 
 
-@pytest.mark.parametrize("outcome", ["details", "propagated", "wrapped"])
+@pytest.mark.parametrize(
+    "outcome", ["details", "propagated", "wrapped", "unconvertible"]
+)
 async def test_workflow_cancel_details(
-    client: Client, outcome: Literal["details", "propagated", "wrapped"]
+    client: Client,
+    outcome: Literal["details", "propagated", "wrapped", "unconvertible"],
 ):
     async with new_worker(client, CancelDetailsWorkflow) as worker:
         handle = await client.start_workflow(
@@ -1423,6 +1431,11 @@ async def test_workflow_cancel_details(
 
         await assert_eq_eventually(True, started)
         await handle.cancel()
+        if outcome == "unconvertible":
+            await assert_task_fail_eventually(
+                handle, message_contains="not JSON serializable"
+            )
+            return
         with pytest.raises(WorkflowFailureError) as err:
             await handle.result()
         assert isinstance(err.value.cause, CancelledError)

@@ -3002,12 +3002,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             ):
                 # An activity or child cancellation's details belong to what was
                 # cancelled, not to the workflow.
-                details = (
-                    self._result_payload_converter.to_payloads(err.details)
-                    if isinstance(err, temporalio.exceptions.CancelledError)
-                    and err.details
-                    else []
-                )
+                try:
+                    details = (
+                        self._result_payload_converter.to_payloads(err.details)
+                        if isinstance(err, temporalio.exceptions.CancelledError)
+                        and err.details
+                        else []
+                    )
+                except Exception as conversion_err:
+                    # Raised from here, the error would be swallowed by the task,
+                    # leaving the workflow running with no command or task failure.
+                    self._current_activation_error = conversion_err
+                    return
                 command = self._add_command().cancel_workflow_execution
                 command.SetInParent()
                 if details:
