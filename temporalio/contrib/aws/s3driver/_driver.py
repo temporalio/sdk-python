@@ -18,6 +18,7 @@ from temporalio.converter import (
     StorageDriver,
     StorageDriverActivityInfo,
     StorageDriverClaim,
+    StorageDriverNexusInfo,
     StorageDriverRetrieveContext,
     StorageDriverStoreContext,
     StorageDriverWorkflowInfo,
@@ -81,7 +82,8 @@ class S3StorageDriver(StorageDriver):
 
     Requires an :class:`S3StorageDriverClient` and a ``bucket``. Payloads are keyed by
     a SHA-256 hash of their serialized bytes, segmented by namespace and
-    workflow/activity identifiers derived from the serialization context.
+    workflow/activity identifiers, or by Nexus endpoint, service and operation,
+    derived from the store context.
 
     .. warning::
            This API is experimental.
@@ -147,25 +149,46 @@ class S3StorageDriver(StorageDriver):
         (e.g. proto binary). The returned list is the same length as
         ``payloads``.
 
-        Object keys exceeding 1,024 bytes fall back to a namespace-scoped hash
-        key. Without a target, keys are scoped to the context's namespace. An
-        empty or missing namespace uses ``"null"``.
+        Object keys exceeding 1,024 bytes fall back to a hash key scoped by
+        namespace, or by endpoint for a Nexus target. Without a workflow or
+        activity target, or a Nexus target with an endpoint, keys are scoped to
+        the context's namespace. An empty or missing namespace uses ``"null"``.
         """
         # Build context segments from the target identity.
-        context_segments = ""
-        target = context.target
-        namespace = target.namespace if target is not None else context.namespace
-        namespace_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
-        if isinstance(target, StorageDriverWorkflowInfo):
-            wf_type = _percent_encode(target.type) or "null"
-            wf_id = _percent_encode(target.id) or "null"
-            wf_run_id = _percent_encode(target.run_id) or "null"
-            context_segments = f"/wt/{wf_type}/wi/{wf_id}/ri/{wf_run_id}"
-        elif isinstance(target, StorageDriverActivityInfo):
-            act_type = _percent_encode(target.type) or "null"
-            act_id = _percent_encode(target.id) or "null"
-            act_run_id = _percent_encode(target.run_id) or "null"
-            context_segments = f"/at/{act_type}/ai/{act_id}/ri/{act_run_id}"
+        match context.target:
+            case StorageDriverNexusInfo(
+                endpoint=endpoint, service=service, operation=operation
+            ) if endpoint:
+                # The caller and the handler of an operation can be in different
+                # namespaces, but both know its endpoint
+                scope_segment = f"/ep/{_percent_encode(endpoint)}"
+                context_segments = (
+                    f"/sv/{_percent_encode(service) or 'null'}"
+                    f"/op/{_percent_encode(operation) or 'null'}"
+                )
+            case StorageDriverWorkflowInfo(
+                namespace=namespace, type=wf_type, id=wf_id, run_id=wf_run_id
+            ):
+                scope_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
+                context_segments = (
+                    f"/wt/{_percent_encode(wf_type) or 'null'}"
+                    f"/wi/{_percent_encode(wf_id) or 'null'}"
+                    f"/ri/{_percent_encode(wf_run_id) or 'null'}"
+                )
+            case StorageDriverActivityInfo(
+                namespace=namespace, type=act_type, id=act_id, run_id=act_run_id
+            ):
+                scope_segment = f"/ns/{_percent_encode(namespace) or 'null'}"
+                context_segments = (
+                    f"/at/{_percent_encode(act_type) or 'null'}"
+                    f"/ai/{_percent_encode(act_id) or 'null'}"
+                    f"/ri/{_percent_encode(act_run_id) or 'null'}"
+                )
+            case _:
+                # No target, a Nexus target without an endpoint, or a target
+                # type added later
+                scope_segment = f"/ns/{_percent_encode(context.namespace) or 'null'}"
+                context_segments = ""
 
         async def _upload(payload: Payload) -> StorageDriverClaim:
             bucket = self._get_bucket(context, payload)
@@ -181,10 +204,10 @@ class S3StorageDriver(StorageDriver):
 
             digest_segments = f"/d/sha256/{hash_digest}"
 
-            key = f"v0{namespace_segment}{context_segments}{digest_segments}"
+            key = f"v0{scope_segment}{context_segments}{digest_segments}"
             if len(key.encode("utf-8")) > 1024:
-                # Retain namespace scope for authorization policies on object prefixes.
-                key = f"v0{namespace_segment}{digest_segments}"
+                # Keep the namespace or endpoint scope for prefix-based access policies.
+                key = f"v0{scope_segment}{digest_segments}"
 
             try:
                 if not await self._client.object_exists(bucket=bucket, key=key):

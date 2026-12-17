@@ -30,6 +30,7 @@ import temporalio.api.update.v1
 import temporalio.api.workflowservice.v1
 import temporalio.common
 import temporalio.converter
+import temporalio.converter._extstore
 import temporalio.converter._serialization_context
 import temporalio.exceptions
 import temporalio.nexus
@@ -38,6 +39,7 @@ from temporalio.activity import ActivityCancellationDetails
 from temporalio.converter import (
     ActivitySerializationContext,
     StorageDriverActivityInfo,
+    StorageDriverNexusInfo,
     StorageDriverStoreContext,
     StorageDriverWorkflowInfo,
     WorkflowSerializationContext,
@@ -1156,6 +1158,22 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         else:
             return StorageDriverStoreContext(namespace=self._client.namespace)
 
+    def _async_activity_outcome_data_converter(
+        self,
+        id_or_token: AsyncActivityIDReference | bytes,
+        data_converter_override: temporalio.converter.DataConverter | None,
+    ) -> temporalio.converter.DataConverter:
+        data_converter = data_converter_override or self._client.data_converter
+        # with_context binds the target of an outcome that goes back to a Nexus caller
+        if data_converter.external_storage is not None and isinstance(
+            data_converter.external_storage._store_context.target,
+            StorageDriverNexusInfo,
+        ):
+            return data_converter
+        return data_converter._with_store_context(
+            self._get_async_activity_store_context(id_or_token)
+        )
+
     async def heartbeat_async_activity(
         self, input: HeartbeatAsyncActivityInput
     ) -> None:
@@ -1216,9 +1234,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
                 )
 
     async def complete_async_activity(self, input: CompleteAsyncActivityInput) -> None:
-        data_converter = (
-            input.data_converter_override or self._client.data_converter
-        )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
+        data_converter = self._async_activity_outcome_data_converter(
+            input.id_or_token, input.data_converter_override
+        )
         result = (
             None
             if input.result is temporalio.common._arg_unset
@@ -1252,17 +1270,23 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
             )
 
     async def fail_async_activity(self, input: FailAsyncActivityInput) -> None:
-        data_converter = (
-            input.data_converter_override or self._client.data_converter
-        )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
+        data_converter = self._async_activity_outcome_data_converter(
+            input.id_or_token, input.data_converter_override
+        )
 
         failure = temporalio.api.failure.v1.Failure()
         await data_converter.encode_failure(input.error, failure)
-        last_heartbeat_details = (
-            await data_converter.encode_wrapper(input.last_heartbeat_details)
-            if input.last_heartbeat_details
-            else None
-        )
+        last_heartbeat_details = None
+        if input.last_heartbeat_details:
+            # Heartbeat details keep the activity's own target, since its next attempt reads them
+            heartbeat_data_converter = (
+                input.data_converter_override or self._client.data_converter
+            )._with_store_context(
+                self._get_async_activity_store_context(input.id_or_token)
+            )
+            last_heartbeat_details = await heartbeat_data_converter.encode_wrapper(
+                input.last_heartbeat_details
+            )
         if isinstance(input.id_or_token, AsyncActivityIDReference):
             await self._client.workflow_service.respond_activity_task_failed_by_id(
                 temporalio.api.workflowservice.v1.RespondActivityTaskFailedByIdRequest(
@@ -1295,9 +1319,9 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
     async def report_cancellation_async_activity(
         self, input: ReportCancellationAsyncActivityInput
     ) -> None:
-        data_converter = (
-            input.data_converter_override or self._client.data_converter
-        )._with_store_context(self._get_async_activity_store_context(input.id_or_token))
+        data_converter = self._async_activity_outcome_data_converter(
+            input.id_or_token, input.data_converter_override
+        )
         details = (
             None
             if not input.details
@@ -1613,7 +1637,13 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
             operation=input.operation,
         )
         data_converter = self._client.data_converter._with_contexts(
-            nexus_context, StorageDriverStoreContext(namespace=self._client.namespace)
+            nexus_context,
+            StorageDriverStoreContext(
+                namespace=self._client.namespace,
+                target=temporalio.converter._extstore._nexus_storage_target(
+                    nexus_context
+                ),
+            ),
         )
         req = temporalio.api.workflowservice.v1.StartNexusOperationExecutionRequest(
             namespace=self._client.namespace,

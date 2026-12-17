@@ -54,6 +54,7 @@ import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.proto.workflow_completion
 import temporalio.common
 import temporalio.converter
+import temporalio.converter._extstore
 import temporalio.converter._serialization_context
 import temporalio.exceptions
 import temporalio.nexus.system
@@ -2540,6 +2541,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 workflow_id=self._info.workflow_id,
             )
 
+        if (
+            command_info.command_field is not None
+            and command_info.command_type
+            == temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION
+        ):
+            # A child start's user metadata and event group markers have always been encoded with
+            # this workflow's context, and readers decode them that way
+            return temporalio.converter.WorkflowSerializationContext(
+                namespace=self._info.namespace,
+                workflow_id=self._info.workflow_id,
+            )
+
         if self._nexus_serialization_context and command_info.command_type in (
             temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION,
             temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION,
@@ -2657,11 +2670,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
 
         COMMAND_TYPE = temporalio.api.enums.v1.command_type_pb2.CommandType
 
+        if command_info.command_field == "event_group_markers":
+            # The server keeps a command's event group markers only on this workflow's event
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace, target=current_wf
+            )
+
         if (
             command_info.command_type
             == COMMAND_TYPE.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION
             and command_info.command_seq in self._pending_child_workflows
         ):
+            # The server copies a child start's user metadata into the child too
             child = self._pending_child_workflows[command_info.command_seq]
             return StorageDriverStoreContext(
                 namespace=self._info.namespace,
@@ -2669,6 +2689,36 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                     id=child._input.id,
                     type=child._input.workflow,
                     namespace=self._info.namespace,
+                ),
+            )
+
+        elif command_info.command_field == "user_metadata":
+            # Every other command's user metadata stays only in this workflow's history
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace, target=current_wf
+            )
+
+        elif self._nexus_serialization_context and command_info.command_type in (
+            COMMAND_TYPE.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION,
+            COMMAND_TYPE.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION,
+        ):
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace,
+                target=temporalio.converter._extstore._nexus_storage_target(
+                    self._nexus_serialization_context
+                ),
+            )
+
+        elif (
+            command_info.command_type == COMMAND_TYPE.COMMAND_TYPE_PROTOCOL_MESSAGE
+            and command_info.update_protocol_instance_id in self._nexus_update_contexts
+        ):
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace,
+                target=temporalio.converter._extstore._nexus_storage_target(
+                    self._nexus_update_contexts[
+                        command_info.update_protocol_instance_id
+                    ]
                 ),
             )
 
@@ -2720,19 +2770,27 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             == COMMAND_TYPE.COMMAND_TYPE_SCHEDULE_NEXUS_OPERATION
             and command_info.command_seq in self._pending_nexus_operations
         ):
-            nexus_operation = self._pending_nexus_operations[command_info.command_seq]
-            if temporalio.nexus.system.is_system_endpoint(
-                nexus_operation._input.endpoint
-            ):
-                target = temporalio.nexus.system._get_storage_target(
-                    nexus_operation._input.service,
-                    nexus_operation._input.operation_name,
-                    nexus_operation._input.input,
+            operation = self._pending_nexus_operations[command_info.command_seq]._input
+            if not temporalio.nexus.system.is_system_endpoint(operation.endpoint):
+                return StorageDriverStoreContext(
+                    namespace=self._info.namespace,
+                    target=temporalio.converter._extstore._nexus_storage_target(
+                        temporalio.converter.NexusSerializationContext(
+                            endpoint=operation.endpoint,
+                            service=operation.service,
+                            operation=operation.operation_name,
+                        )
+                    ),
                 )
-                if target is not None:
-                    return StorageDriverStoreContext(
-                        namespace=self._info.namespace, target=target
-                    )
+            # No registered endpoint stands behind a System Nexus operation, and one
+            # that declares no target acts on no execution that could hold its payloads
+            target = temporalio.nexus.system._get_storage_target(
+                operation.service, operation.operation_name, operation.input
+            )
+            if target is not None:
+                return StorageDriverStoreContext(
+                    namespace=self._info.namespace, target=target
+                )
 
         return StorageDriverStoreContext(
             namespace=self._info.namespace, target=current_wf

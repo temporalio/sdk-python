@@ -17,8 +17,10 @@ from temporalio.converter import (
     ExternalStorage,
     StorageDriverActivityInfo,
     StorageDriverClaim,
+    StorageDriverNexusInfo,
     StorageDriverRetrieveContext,
     StorageDriverStoreContext,
+    StorageDriverTargetInfo,
     StorageDriverWorkflowInfo,
 )
 
@@ -89,11 +91,18 @@ def test_configuration(client: MemoryClient) -> None:
             StorageDriverWorkflowInfo(namespace="ns /%", id="日本語 😀", type="A+B=C"),
             "v0/ns/ns %2F%25/wt/A+B=C/wi/日本語 😀/ri/null",
         ),
+        (
+            StorageDriverNexusInfo(
+                endpoint="my endpoint/", service="Service", operation="op"
+            ),
+            "v0/ep/my endpoint%2F/sv/Service/op/op",
+        ),
+        (StorageDriverNexusInfo(endpoint="ep"), "v0/ep/ep/sv/null/op/null"),
     ],
 )
 async def test_object_names(
     client: MemoryClient,
-    target: StorageDriverWorkflowInfo | StorageDriverActivityInfo | None,
+    target: StorageDriverTargetInfo | None,
     prefix: str,
 ) -> None:
     original = payload()
@@ -118,11 +127,17 @@ async def test_object_names(
         (StorageDriverWorkflowInfo(namespace="target"), "ambient", "v0/ns/target/wt"),
         (StorageDriverActivityInfo(namespace="target"), "ambient", "v0/ns/target/at"),
         (StorageDriverWorkflowInfo(namespace=""), "ambient", "v0/ns/null/wt"),
+        (
+            StorageDriverNexusInfo(service="Service", operation="op"),
+            "ambient",
+            "v0/ns/ambient",
+        ),
+        (StorageDriverNexusInfo(endpoint="ep"), "ambient", "v0/ep/ep/sv"),
     ],
 )
 async def test_object_names_ambient_namespace(
     client: MemoryClient,
-    target: StorageDriverWorkflowInfo | StorageDriverActivityInfo | None,
+    target: StorageDriverTargetInfo | None,
     namespace: str | None,
     prefix: str,
 ) -> None:
@@ -134,8 +149,25 @@ async def test_object_names_ambient_namespace(
     object_name = claim.claim_data["object_name"]
     assert object_name.startswith(f"{prefix}/")
     assert object_name.endswith(f"/d/sha256/{digest}")
-    if target is None:
+    if target is None or (
+        isinstance(target, StorageDriverNexusInfo) and not target.endpoint
+    ):
         assert object_name == f"{prefix}/d/sha256/{digest}"
+
+
+async def test_long_nexus_object_name_keeps_endpoint(client: MemoryClient) -> None:
+    original = payload()
+    digest = hashlib.sha256(original.SerializeToString()).hexdigest()
+    [claim] = await GCSStorageDriver(client, "bucket").store(
+        StorageDriverStoreContext(
+            target=StorageDriverNexusInfo(
+                endpoint="ep", service="Service", operation="日" * 400
+            ),
+            namespace="ambient",
+        ),
+        [original],
+    )
+    assert claim.claim_data["object_name"] == f"v0/ep/ep/d/sha256/{digest}"
 
 
 async def test_long_object_name_without_target_uses_ambient_namespace(

@@ -32,8 +32,10 @@ from temporalio.converter import (
     JSONPlainPayloadConverter,
     StorageDriverActivityInfo,
     StorageDriverClaim,
+    StorageDriverNexusInfo,
     StorageDriverRetrieveContext,
     StorageDriverStoreContext,
+    StorageDriverTargetInfo,
     StorageDriverWorkflowInfo,
 )
 from tests.contrib.aws.s3driver.conftest import BUCKET, CLIENT_REGION
@@ -321,12 +323,29 @@ class TestS3StorageDriverKeyConstruction:
                 "v0/ns/target/at",
             ),
             (StorageDriverWorkflowInfo(namespace=""), "ambient", "v0/ns/null/wt"),
+            (
+                StorageDriverNexusInfo(
+                    endpoint="my endpoint/", service="Service", operation="op"
+                ),
+                "ambient",
+                "v0/ep/my%20endpoint%2F/sv/Service/op/op",
+            ),
+            (
+                StorageDriverNexusInfo(endpoint="ep"),
+                "ambient",
+                "v0/ep/ep/sv/null/op/null",
+            ),
+            (
+                StorageDriverNexusInfo(service="Service", operation="op"),
+                "ambient",
+                "v0/ns/ambient",
+            ),
         ],
     )
     async def test_key_ambient_namespace(
         self,
         driver_client: S3StorageDriverClient,
-        target: StorageDriverWorkflowInfo | StorageDriverActivityInfo | None,
+        target: StorageDriverTargetInfo | None,
         namespace: str | None,
         prefix: str,
     ) -> None:
@@ -339,11 +358,30 @@ class TestS3StorageDriverKeyConstruction:
         key = claim.claim_data["key"]
         assert key.startswith(f"{prefix}/")
         assert key.endswith(f"/d/sha256/{digest}")
-        if target is None:
+        if not isinstance(
+            target, (StorageDriverWorkflowInfo, StorageDriverActivityInfo)
+        ):
             assert key == f"{prefix}/d/sha256/{digest}"
         assert await driver.retrieve(StorageDriverRetrieveContext(), [claim]) == [
             payload
         ]
+
+    async def test_long_nexus_key_keeps_endpoint(self) -> None:
+        client = AsyncMock(spec=S3StorageDriverClient)
+        client.object_exists.return_value = False
+        driver = S3StorageDriver(client=client, bucket=BUCKET)
+        payload = make_payload()
+        digest = hashlib.sha256(payload.SerializeToString()).hexdigest()
+        [claim] = await driver.store(
+            StorageDriverStoreContext(
+                target=StorageDriverNexusInfo(
+                    endpoint="ep", service="Service", operation="x" * 1024
+                ),
+                namespace="ambient",
+            ),
+            [payload],
+        )
+        assert claim.claim_data["key"] == f"v0/ep/ep/d/sha256/{digest}"
 
     async def test_long_key_without_target_uses_ambient_namespace(self) -> None:
         client = AsyncMock(spec=S3StorageDriverClient)

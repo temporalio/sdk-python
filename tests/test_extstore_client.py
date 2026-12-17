@@ -35,7 +35,9 @@ from temporalio.converter import (
     DataConverter,
     ExternalStorage,
     JSONProtoPayloadConverter,
+    NexusSerializationContext,
     StorageDriverActivityInfo,
+    StorageDriverNexusInfo,
     StorageDriverStoreContext,
     StorageDriverWorkflowInfo,
 )
@@ -311,6 +313,49 @@ async def test_async_activity_completion_encodes_references() -> None:
     await _assert_encoded_reference(
         client.data_converter, failure.application_failure_info.details.payloads[0]
     )
+
+
+async def test_async_activity_fail_with_nexus_context_keeps_heartbeat_details_with_activity() -> (
+    None
+):
+    """The failure goes back to the Nexus caller, but the activity's next attempt reads the
+    last heartbeat details."""
+    service = _FakeWorkflowService(
+        {
+            "respond_activity_task_failed_by_id": temporalio.api.workflowservice.v1.RespondActivityTaskFailedByIdResponse(),
+        }
+    )
+    driver = InMemoryTestDriver()
+    client = _client(
+        service,
+        DataConverter(
+            external_storage=ExternalStorage(
+                drivers=[driver], payload_size_threshold=50
+            )
+        ),
+    )
+    handle = client.get_async_activity_handle(
+        workflow_id="wf", run_id=None, activity_id="activity"
+    ).with_context(
+        NexusSerializationContext(
+            endpoint="endpoint", service="service", operation="operation"
+        )
+    )
+
+    await handle.fail(ApplicationError("failed", LARGE), last_heartbeat_details=[LARGE])
+
+    assert driver._store_contexts == [
+        StorageDriverStoreContext(
+            namespace="test-namespace",
+            target=StorageDriverNexusInfo(
+                endpoint="endpoint", service="service", operation="operation"
+            ),
+        ),
+        StorageDriverStoreContext(
+            namespace="test-namespace",
+            target=StorageDriverWorkflowInfo(id="wf", namespace="test-namespace"),
+        ),
+    ]
 
 
 class _LargeHeaderInterceptor(temporalio.client.Interceptor):
