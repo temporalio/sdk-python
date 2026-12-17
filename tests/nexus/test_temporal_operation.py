@@ -139,11 +139,25 @@ async def wait_for_cancel_activity() -> None:
         activity.heartbeat()
 
 
+ASYNC_START_GUARD_MESSAGE = (
+    "Only one async operation can be started per operation handler invocation"
+)
+SIGNAL_GUARD_MESSAGE = (
+    "Only one signal can be sent per Temporal operation handler invocation"
+)
+
+
+def _assert_guard_error(err: nexusrpc.HandlerError | None, message: str) -> None:
+    assert err is not None, "expected the guard to reject the second call"
+    assert err.type == HandlerErrorType.INTERNAL
+    assert message in err.message
+
+
 @service
 class TestService:
     echo: Operation[Input, str]
     blocking: Operation[None, None]
-    double_start: Operation[Input, None]
+    double_start: Operation[Input, str]
     concurrent_start: Operation[Input, str]
     retry_after_failed_start: Operation[Input, str]
     sync_result: Operation[Input, str]
@@ -156,8 +170,8 @@ class TestService:
     error_activity: Operation[Input, None]
     blocking_activity: Operation[str, None]
     custom_cancel_activity: Operation[str, None]
-    double_start_activity: Operation[Input, None]
-    mixed_start: Operation[Input, None]
+    double_start_activity: Operation[Input, str]
+    mixed_start: Operation[Input, str]
     double_signal: Operation[str, None]
     concurrent_signal: Operation[str, None]
     unlimited_signals: Operation[str, None]
@@ -179,6 +193,9 @@ class TestServiceHandler:
         self.bad_update_stage_error: ValueError | None = None
         self.signal_handler_retry_request_ids: list[str | None] = []
         self.concurrent_signal_results: list[BaseException | None] = []
+        # Guard errors are INTERNAL (retryable), so handlers record them for the test
+        # to assert on instead of raising them to the caller.
+        self.guard_error: nexusrpc.HandlerError | None = None
 
     @nexus.temporal_operation
     async def echo(
@@ -205,14 +222,17 @@ class TestServiceHandler:
         self,
         client: nexus.TemporalNexusClient,
         input: Input,
-    ) -> nexus.TemporalOperationResult[None]:
-        await client.start_workflow(
+    ) -> nexus.TemporalOperationResult[str]:
+        result = await client.start_workflow(
             EchoWorkflow.run, input, id=f"double-start-{uuid.uuid4()}"
         )
-        await client.start_workflow(
-            EchoWorkflow.run, input, id=f"double-start-{uuid.uuid4()}"
-        )
-        return nexus.TemporalOperationResult.sync(None)
+        try:
+            await client.start_workflow(
+                EchoWorkflow.run, input, id=f"double-start-{uuid.uuid4()}"
+            )
+        except nexusrpc.HandlerError as err:
+            self.guard_error = err
+        return result
 
     @nexus.temporal_operation
     async def concurrent_start(
@@ -249,12 +269,14 @@ class TestServiceHandler:
         if (
             len(async_results) == 1
             and len(handler_errors) == 1
-            and handler_errors[0].type == HandlerErrorType.BAD_REQUEST
+            and handler_errors[0].type == HandlerErrorType.INTERNAL
         ):
             return async_results[0]
 
-        raise RuntimeError(
-            "Expected one async workflow start and one BAD_REQUEST HandlerError, "
+        # Returned rather than raised so a mismatch fails the test's result
+        # assertion instead of being retried.
+        return nexus.TemporalOperationResult.sync(
+            "Expected one async workflow start and one INTERNAL HandlerError, "
             f"got {len(async_results)} starts and {len(handler_errors)} handler errors"
         )
 
@@ -415,42 +437,46 @@ class TestServiceHandler:
     async def double_start_activity(
         self,
         client: nexus.TemporalNexusClient,
-        _input: Input,
-    ) -> nexus.TemporalOperationResult[None]:
-        # Keep the first activity running so its callback cannot race the
-        # handler error raised by the second start.
-        await client.start_activity(
-            wait_for_cancel_activity,
+        input: Input,
+    ) -> nexus.TemporalOperationResult[str]:
+        result = await client.start_activity(
+            echo_activity,
+            input,
             id=f"double-start-activity-{uuid.uuid4()}",
-            start_to_close_timeout=timedelta(seconds=30),
-            heartbeat_timeout=timedelta(seconds=1),
+            start_to_close_timeout=timedelta(seconds=5),
         )
-        await client.start_activity(
-            wait_for_cancel_activity,
-            id=f"double-start-activity-{uuid.uuid4()}",
-            start_to_close_timeout=timedelta(seconds=30),
-            heartbeat_timeout=timedelta(seconds=1),
-        )
-        return nexus.TemporalOperationResult.sync(None)
+        try:
+            await client.start_activity(
+                echo_activity,
+                input,
+                id=f"double-start-activity-{uuid.uuid4()}",
+                start_to_close_timeout=timedelta(seconds=5),
+            )
+        except nexusrpc.HandlerError as err:
+            self.guard_error = err
+        return result
 
     @nexus.temporal_operation
     async def mixed_start(
         self,
         client: nexus.TemporalNexusClient,
         input: Input,
-    ) -> nexus.TemporalOperationResult[None]:
+    ) -> nexus.TemporalOperationResult[str]:
         # Starting a workflow reserves the single async start, so the subsequent
-        # start_activity must hit the same guard and raise a BAD_REQUEST error.
-        await client.start_workflow(
+        # start_activity must hit the same guard and raise an error.
+        result = await client.start_workflow(
             EchoWorkflow.run, input, id=f"mixed-start-{uuid.uuid4()}"
         )
-        await client.start_activity(
-            echo_activity,
-            input,
-            id=f"mixed-start-{uuid.uuid4()}",
-            start_to_close_timeout=timedelta(seconds=5),
-        )
-        return nexus.TemporalOperationResult.sync(None)
+        try:
+            await client.start_activity(
+                echo_activity,
+                input,
+                id=f"mixed-start-{uuid.uuid4()}",
+                start_to_close_timeout=timedelta(seconds=5),
+            )
+        except nexusrpc.HandlerError as err:
+            self.guard_error = err
+        return result
 
     @nexus.temporal_operation
     async def double_signal(
@@ -464,11 +490,14 @@ class TestServiceHandler:
             task_queue=nexus.info().task_queue,
             start_signal="my_signal",
         )
-        # Rejected even though it targets a different workflow.
-        await client.client.get_workflow_handle(f"{input}-other").signal(
-            SignalCountWorkflow.my_signal
-        )
-        raise RuntimeError("Expected second signal to be rejected")
+        try:
+            # Rejected even though it targets a different workflow.
+            await client.client.get_workflow_handle(f"{input}-other").signal(
+                SignalCountWorkflow.my_signal
+            )
+        except nexusrpc.HandlerError as err:
+            self.guard_error = err
+        return nexus.TemporalOperationResult.sync(None)
 
     @nexus.temporal_operation
     async def concurrent_signal(
@@ -955,7 +984,7 @@ async def test_temporal_operation_cancel_rejects_unknown_tokens():
     token = OperationToken(type=30, namespace="default")  # type: ignore
     with pytest.raises(nexusrpc.HandlerError) as err:
         await op_handler.cancel(cancel_ctx, token.encode())
-    assert err.value.type == HandlerErrorType.INTERNAL
+    assert err.value.type == HandlerErrorType.BAD_REQUEST
     assert not err.value.retryable
     underlying = err.value.__cause__
     assert isinstance(underlying, TypeError)
@@ -965,7 +994,7 @@ async def test_temporal_operation_cancel_rejects_unknown_tokens():
     token = OperationToken(type=OperationTokenType.WORKFLOW, namespace="default")
     with pytest.raises(nexusrpc.HandlerError) as err:
         await op_handler.cancel(cancel_ctx, token.encode())
-    assert err.value.type == HandlerErrorType.INTERNAL
+    assert err.value.type == HandlerErrorType.BAD_REQUEST
     assert not err.value.retryable
     underlying = err.value.__cause__
     assert isinstance(underlying, TypeError)
@@ -975,7 +1004,7 @@ async def test_temporal_operation_cancel_rejects_unknown_tokens():
     token = OperationToken(type=OperationTokenType.ACTIVITY, namespace="default")
     with pytest.raises(nexusrpc.HandlerError) as err:
         await op_handler.cancel(cancel_ctx, token.encode())
-    assert err.value.type == HandlerErrorType.INTERNAL
+    assert err.value.type == HandlerErrorType.BAD_REQUEST
     assert not err.value.retryable
     underlying = err.value.__cause__
     assert isinstance(underlying, TypeError)
@@ -991,7 +1020,7 @@ async def test_temporal_operation_cancel_rejects_unknown_tokens():
         )
         with pytest.raises(nexusrpc.HandlerError) as err:
             await activity_op_handler.cancel(cancel_ctx, token.encode())
-        assert err.value.type == HandlerErrorType.INTERNAL
+        assert err.value.type == HandlerErrorType.BAD_REQUEST
         assert not err.value.retryable
         assert not service_handler.custom_cancel_activity_called.is_set()
 
@@ -1189,7 +1218,7 @@ async def test_customized_temporal_operation_cancel_workflow(
 @workflow.defn
 class DoubleStartWorkflowCaller:
     @workflow.run
-    async def run(self, input: Input) -> None:
+    async def run(self, input: Input) -> str:
         client = workflow.create_nexus_client(
             service=TestService, endpoint=make_nexus_endpoint_name(input.task_queue)
         )
@@ -1226,27 +1255,21 @@ async def test_temporal_operation_double_start_raises_handler_err(
     task_queue = str(uuid.uuid4())
     endpoint_name = make_nexus_endpoint_name(task_queue)
     await env.create_nexus_endpoint(endpoint_name, task_queue)
+    handler = TestServiceHandler()
     async with Worker(
         env.client,
         task_queue=task_queue,
-        nexus_service_handlers=[TestServiceHandler()],
+        nexus_service_handlers=[handler],
         workflows=[EchoWorkflow, DoubleStartWorkflowCaller],
     ):
-        with pytest.raises(WorkflowFailureError) as err:
-            await client.execute_workflow(
-                DoubleStartWorkflowCaller.run,
-                Input(value="test", task_queue=task_queue),
-                task_queue=task_queue,
-                id=f"double-start-{uuid.uuid4()}",
-            )
-
-        assert isinstance(err.value.cause, temporalio.exceptions.NexusOperationError)
-        assert isinstance(err.value.cause.cause, nexusrpc.HandlerError)
-        assert err.value.cause.cause.type == HandlerErrorType.BAD_REQUEST
-        assert (
-            "Only one async operation can be started per operation handler invocation"
-            in err.value.cause.cause.message
+        result = await client.execute_workflow(
+            DoubleStartWorkflowCaller.run,
+            Input(value="test", task_queue=task_queue),
+            task_queue=task_queue,
+            id=f"double-start-{uuid.uuid4()}",
         )
+        assert result == "test"
+        _assert_guard_error(handler.guard_error, ASYNC_START_GUARD_MESSAGE)
 
 
 async def test_temporal_operation_concurrent_start_raises_handler_err(
@@ -1317,28 +1340,23 @@ async def test_temporal_operation_mixed_start_raises_handler_err(
     task_queue = str(uuid.uuid4())
     endpoint_name = make_nexus_endpoint_name(task_queue)
     await env.create_nexus_endpoint(endpoint_name, task_queue)
+    handler = TestServiceHandler()
     async with Worker(
         env.client,
         task_queue=task_queue,
-        nexus_service_handlers=[TestServiceHandler()],
+        nexus_service_handlers=[handler],
         workflows=[EchoWorkflow],
         activities=[echo_activity],
     ):
         nexus_client = client.create_nexus_client(TestService, endpoint_name)
 
-        with pytest.raises(NexusOperationFailureError) as err:
-            await nexus_client.execute_operation(
-                TestService.mixed_start,
-                Input(value="test", task_queue=task_queue),
-                id=str(uuid.uuid4()),
-            )
-
-        assert isinstance(err.value.cause, nexusrpc.HandlerError)
-        assert err.value.cause.type == HandlerErrorType.BAD_REQUEST
-        assert (
-            "Only one async operation can be started per operation handler invocation"
-            in err.value.cause.message
+        result = await nexus_client.execute_operation(
+            TestService.mixed_start,
+            Input(value="test", task_queue=task_queue),
+            id=str(uuid.uuid4()),
         )
+        assert result == "test"
+        _assert_guard_error(handler.guard_error, ASYNC_START_GUARD_MESSAGE)
 
 
 @workflow.defn
@@ -1373,24 +1391,18 @@ async def test_temporal_operation_double_signal_raises_handler_err(
     endpoint_name = make_nexus_endpoint_name(task_queue)
     await env.create_nexus_endpoint(endpoint_name, task_queue)
     target_id = f"double-signal-{uuid.uuid4()}"
+    handler = TestServiceHandler()
     async with Worker(
         env.client,
         task_queue=task_queue,
-        nexus_service_handlers=[TestServiceHandler()],
+        nexus_service_handlers=[handler],
         workflows=[SignalCountWorkflow],
     ):
         nexus_client = client.create_nexus_client(TestService, endpoint_name)
-        with pytest.raises(NexusOperationFailureError) as err:
-            await nexus_client.execute_operation(
-                TestService.double_signal, target_id, id=str(uuid.uuid4())
-            )
-
-        assert isinstance(err.value.cause, nexusrpc.HandlerError)
-        assert err.value.cause.type == HandlerErrorType.BAD_REQUEST
-        assert (
-            "Only one signal can be sent per Temporal operation handler invocation"
-            in err.value.cause.message
+        await nexus_client.execute_operation(
+            TestService.double_signal, target_id, id=str(uuid.uuid4())
         )
+        _assert_guard_error(handler.guard_error, SIGNAL_GUARD_MESSAGE)
 
 
 async def test_temporal_operation_concurrent_signal_raises_handler_err(
@@ -1423,7 +1435,7 @@ async def test_temporal_operation_concurrent_signal_raises_handler_err(
 
         [err] = [r for r in handler.concurrent_signal_results if r is not None]
         assert isinstance(err, nexusrpc.HandlerError)
-        assert err.type == HandlerErrorType.BAD_REQUEST
+        assert err.type == HandlerErrorType.INTERNAL
 
         await handle.signal(SignalCountWorkflow.finish)
         assert await handle.result() == 1
@@ -1905,27 +1917,22 @@ async def test_temporal_operation_double_start_activity_raises_handler_err(
     task_queue = str(uuid.uuid4())
     endpoint_name = make_nexus_endpoint_name(task_queue)
     await env.create_nexus_endpoint(endpoint_name, task_queue)
+    handler = TestServiceHandler()
     async with Worker(
         env.client,
         task_queue=task_queue,
-        nexus_service_handlers=[TestServiceHandler()],
-        activities=[wait_for_cancel_activity],
+        nexus_service_handlers=[handler],
+        activities=[echo_activity],
     ):
         nexus_client = client.create_nexus_client(TestService, endpoint_name)
 
-        with pytest.raises(NexusOperationFailureError) as err:
-            await nexus_client.execute_operation(
-                TestService.double_start_activity,
-                Input(value="test", task_queue=task_queue),
-                id=str(uuid.uuid4()),
-            )
-
-        assert isinstance(err.value.cause, nexusrpc.HandlerError)
-        assert err.value.cause.type == HandlerErrorType.BAD_REQUEST
-        assert (
-            "Only one async operation can be started per operation handler invocation"
-            in err.value.cause.message
+        result = await nexus_client.execute_operation(
+            TestService.double_start_activity,
+            Input(value="test", task_queue=task_queue),
+            id=str(uuid.uuid4()),
         )
+        assert result == "test"
+        _assert_guard_error(handler.guard_error, ASYNC_START_GUARD_MESSAGE)
 
 
 @dataclass
