@@ -114,8 +114,8 @@ def _validate_limit(name: str, value: int) -> None:
         )
 
 
-class _MetricsPayloadCache(PayloadCache):  # pyright: ignore[reportUnusedClass]
-    """Payload cache that records hit and rejection metrics for another cache."""
+class _PayloadCacheWithMetrics:  # pyright: ignore[reportUnusedClass]
+    """Records hit and rejection metrics for a payload cache."""
 
     def __init__(
         self,

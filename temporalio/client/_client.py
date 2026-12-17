@@ -236,12 +236,10 @@ class Client(StreamServiceClientExtension):
 
                 .. warning::
                     This API is experimental and subject to change.
-            payload_cache: Payload cache for this client. External storage is
-                currently its only user. If ``None``, the default, payloads are
-                not cached. Calls made with this client record cache metrics
-                tagged with the namespace. Workers created with this client use
-                this cache and record cache metrics for their own tasks, tagged
-                with the namespace and task queue.
+            payload_cache: Cache for payloads retrieved from External Storage by
+                this client and Workers created from it. If ``None``, the default,
+                payloads are not cached. Cache hits and rejections are recorded as
+                SDK metrics.
 
                 .. warning::
                     This API is experimental.
@@ -308,9 +306,7 @@ class Client(StreamServiceClientExtension):
         config = ClientConfig(
             service_client=service_client,
             namespace=namespace,
-            data_converter=_with_client_payload_cache(
-                data_converter, payload_cache, service_client, namespace
-            ),
+            data_converter=data_converter,
             plugins=plugins,
             interceptors=interceptors,
             default_workflow_query_reject_condition=default_workflow_query_reject_condition,
@@ -327,14 +323,13 @@ class Client(StreamServiceClientExtension):
         self._init_from_config(config)
 
     def _init_from_config(self, config: ClientConfig):
-        config = config.copy()
-        config["data_converter"] = _with_client_payload_cache(
+        self._config = config.copy()
+        self._data_converter = _with_client_payload_cache(
             config["data_converter"],
             config.get("payload_cache"),
             config["service_client"],
             config["namespace"],
         )
-        self._config = config
 
         # Iterate over interceptors in reverse building the impl
         self._impl: OutboundInterceptor = _ClientImpl(self)
@@ -387,7 +382,7 @@ class Client(StreamServiceClientExtension):
     @property
     def data_converter(self) -> temporalio.converter.DataConverter:
         """Data converter used by this client."""
-        return self._config["data_converter"]
+        return self._data_converter
 
     @property
     def rpc_metadata(self) -> Mapping[str, str | bytes]:
@@ -3087,7 +3082,7 @@ def _with_client_payload_cache(
     tagged with ``namespace``.
     """
     if payload_cache is None:
-        return data_converter._without_payload_cache()
+        return data_converter
     runtime = service_client.config.runtime or temporalio.runtime.Runtime.default()
     return data_converter._with_payload_cache(
         payload_cache,

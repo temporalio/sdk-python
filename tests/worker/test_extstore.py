@@ -48,7 +48,7 @@ from temporalio.converter import (
     WithSerializationContext,
     WorkflowSerializationContext,
 )
-from temporalio.converter._payload_cache import _MetricsPayloadCache
+from temporalio.converter._payload_cache import _PayloadCacheWithMetrics
 from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
 from temporalio.testing._workflow import WorkflowEnvironment
@@ -2392,7 +2392,7 @@ async def test_extstore_worker_uses_client_payload_cache_with_metrics(
         worker_storage = worker._workflow_worker._data_converter.external_storage
         assert worker_storage
         worker_cache = worker_storage._payload_cache
-        assert isinstance(worker_cache, _MetricsPayloadCache)
+        assert isinstance(worker_cache, _PayloadCacheWithMetrics)
         assert worker_cache._cache is cache
 
         result = await client.execute_workflow(
@@ -2495,35 +2495,3 @@ async def test_extstore_activity_client_records_payload_cache_metrics(
     assert sum(update.value for update in hits) == 1
     assert hits[0].attributes["namespace"] == client.namespace
     assert "task_queue" not in hits[0].attributes
-
-
-async def test_replay_does_not_use_client_payload_cache(env: WorkflowEnvironment):
-    """A Replayer given a client's data converter does not use that client's
-    payload cache."""
-    driver = InMemoryTestDriver()
-    client = await _connect_client_with_payload_cache(
-        env, driver, InMemoryPayloadCache()
-    )
-    async with new_worker(
-        client, ExtStoreWorkflow, activities=[ext_store_activity]
-    ) as worker:
-        handle = await client.start_workflow(
-            ExtStoreWorkflow.run,
-            ExtStoreWorkflowInput(
-                input_data="wi" * 512,
-                activity_input_size=10,
-                activity_output_size=10,
-                output_size=10,
-            ),
-            id=f"workflow-{uuid.uuid4()}",
-            task_queue=worker.task_queue,
-        )
-        await handle.result()
-    assert driver._retrieve_calls == 0
-
-    await Replayer(
-        workflows=[ExtStoreWorkflow],
-        data_converter=client.data_converter,
-    ).replay_workflow(await handle.fetch_history())
-
-    assert driver._retrieve_calls == 1

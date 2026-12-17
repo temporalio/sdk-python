@@ -257,17 +257,6 @@ class DataConverter(WithSerializationContext):
             return self
         return self._with_external_storage(external_storage)
 
-    def _without_payload_cache(self) -> DataConverter:
-        """Return an instance whose :attr:`external_storage` uses no payload cache."""
-        if (
-            self.external_storage is None
-            or self.external_storage._payload_cache is None
-        ):
-            return self
-        return self._with_external_storage(
-            self.external_storage._without_payload_cache()
-        )
-
     def _with_external_storage(
         self, external_storage: ExternalStorage
     ) -> DataConverter:

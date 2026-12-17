@@ -28,7 +28,7 @@ import temporalio.common
 import temporalio.exceptions
 from temporalio.api.common.v1 import Payload, Payloads
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
-from temporalio.converter._payload_cache import PayloadCache, _MetricsPayloadCache
+from temporalio.converter._payload_cache import PayloadCache, _PayloadCacheWithMetrics
 from temporalio.converter._payload_converter import (
     JSONPlainPayloadConverter,
     JSONProtoPayloadConverter,
@@ -468,7 +468,7 @@ class ExternalStorage:
     )
     """Selector context derived from :attr:`_store_context`."""
 
-    _payload_cache: _MetricsPayloadCache | None = dataclasses.field(
+    _payload_cache: _PayloadCacheWithMetrics | None = dataclasses.field(
         default=None,
         init=False,
         repr=False,
@@ -597,17 +597,9 @@ class ExternalStorage:
         object.__setattr__(
             result,
             "_payload_cache",
-            _MetricsPayloadCache(cache, metric_meter, metric_prefix, attributes),
+            _PayloadCacheWithMetrics(cache, metric_meter, metric_prefix, attributes),
         )
         object.__setattr__(result, "_payload_cache_namespace", namespace)
-        return result
-
-    def _without_payload_cache(self) -> ExternalStorage:
-        """Return an instance that uses no payload cache."""
-        if self._payload_cache is None:
-            return self
-        result = self._copy()
-        object.__setattr__(result, "_payload_cache", None)
         return result
 
     async def _cache_get(

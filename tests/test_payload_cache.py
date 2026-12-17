@@ -21,7 +21,7 @@ from temporalio.converter import (
     WorkflowSerializationContext,
 )
 from temporalio.converter._extstore import _claim_cache_key
-from temporalio.converter._payload_cache import _MetricsPayloadCache
+from temporalio.converter._payload_cache import _PayloadCacheWithMetrics
 from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
 from temporalio.service import ServiceClient
 from tests.test_extstore import InMemoryTestDriver, RecordingPayloadCodec
@@ -416,7 +416,6 @@ class TestExternalStorageWithCache:
             )
             is bound
         )
-        assert bound._without_payload_cache() == converter
 
     def test_binding_without_external_storage_is_a_no_op(self):
         converter = DataConverter()
@@ -429,12 +428,15 @@ class TestExternalStorageWithCache:
 
 
 class TestClientPayloadCache:
-    def _client(self, **kwargs: Any) -> Client:
+    def _client(
+        self, data_converter: DataConverter | None = None, **kwargs: Any
+    ) -> Client:
         service_client = Mock(spec=ServiceClient)
         service_client.config = Mock(identity="test-identity", runtime=None)
         return Client(
             service_client=service_client,
-            data_converter=DataConverter(
+            data_converter=data_converter
+            or DataConverter(
                 external_storage=ExternalStorage(drivers=[InMemoryTestDriver()])
             ),
             **kwargs,
@@ -450,21 +452,22 @@ class TestClientPayloadCache:
         client = self._client(payload_cache=cache)
         assert client.data_converter.external_storage
         bound_cache = client.data_converter.external_storage._payload_cache
-        assert isinstance(bound_cache, _MetricsPayloadCache)
+        assert isinstance(bound_cache, _PayloadCacheWithMetrics)
         assert bound_cache._cache is cache
         assert bound_cache._attributes == {"namespace": "default"}
         assert client.config().get("payload_cache") is cache
 
     @pytest.mark.parametrize("cache", [None, InMemoryPayloadCache()])
-    def test_config_data_converter_is_client_data_converter(
+    def test_config_data_converter_is_user_data_converter(
         self, cache: PayloadCache | None
     ):
-        client = self._client(payload_cache=cache)
-
-        assert client.config()["data_converter"] is client.data_converter
-        assert (
-            client.config(active_config=True)["data_converter"] is client.data_converter
+        converter = DataConverter(
+            external_storage=ExternalStorage(drivers=[InMemoryTestDriver()])
         )
+        client = self._client(data_converter=converter, payload_cache=cache)
+
+        assert client.config()["data_converter"] is converter
+        assert client.config(active_config=True)["data_converter"] is converter
 
     def test_initial_config_round_trip_keeps_cache(self):
         cache = InMemoryPayloadCache()
@@ -472,14 +475,20 @@ class TestClientPayloadCache:
 
         rebuilt = Client(**client.config())
 
-        assert rebuilt.data_converter is client.data_converter
+        assert rebuilt.data_converter.external_storage
+        bound_cache = rebuilt.data_converter.external_storage._payload_cache
+        assert isinstance(bound_cache, _PayloadCacheWithMetrics)
+        assert bound_cache._cache is cache
 
     def test_config_round_trip_keeps_or_replaces_cache(self):
         cache = InMemoryPayloadCache()
         client = self._client(payload_cache=cache)
 
         same = Client(**client.config(active_config=True))
-        assert same.data_converter is client.data_converter
+        assert same.data_converter.external_storage
+        bound_cache = same.data_converter.external_storage._payload_cache
+        assert isinstance(bound_cache, _PayloadCacheWithMetrics)
+        assert bound_cache._cache is cache
 
         config = client.config(active_config=True)
         config["payload_cache"] = None
@@ -497,7 +506,7 @@ class TestClientPayloadCache:
 
         assert other.data_converter.external_storage
         bound_cache = other.data_converter.external_storage._payload_cache
-        assert isinstance(bound_cache, _MetricsPayloadCache)
+        assert isinstance(bound_cache, _PayloadCacheWithMetrics)
         assert bound_cache._cache is cache
         assert bound_cache._attributes == {"namespace": "other"}
 
@@ -526,17 +535,17 @@ class TestPayloadCacheMetrics:
         payload = _payload(b"x" * 10)
         await inner.set("k", payload)
 
-        await _MetricsPayloadCache(
+        await _PayloadCacheWithMetrics(
             inner, runtime.metric_meter, runtime._metric_prefix, tags
         ).get("k")
-        await _MetricsPayloadCache(
+        await _PayloadCacheWithMetrics(
             inner, runtime.metric_meter, runtime._metric_prefix, tags
         ).get("missing")
-        await _MetricsPayloadCache(
+        await _PayloadCacheWithMetrics(
             DecliningPayloadCache(), runtime.metric_meter, runtime._metric_prefix, tags
         ).set("k", payload)
         with pytest.raises(RuntimeError):
-            await _MetricsPayloadCache(
+            await _PayloadCacheWithMetrics(
                 FailingPayloadCache(RuntimeError("cache broke")),
                 runtime.metric_meter,
                 runtime._metric_prefix,

@@ -1228,7 +1228,7 @@ def _with_payload_cache_metrics(
     tagged with ``namespace`` and ``task_queue``.
     """
     if payload_cache is None:
-        return data_converter._without_payload_cache()
+        return data_converter
     return data_converter._with_payload_cache(
         payload_cache,
         namespace,
