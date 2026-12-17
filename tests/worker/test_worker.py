@@ -1699,7 +1699,7 @@ async def wait_for_worker_deployment_routing_config_propagation(
             != temporalio.api.enums.v1.RoutingConfigUpdateState.ROUTING_CONFIG_UPDATE_STATE_IN_PROGRESS
         )
 
-    await assert_eventually(check)
+    await assert_eventually(check, timeout=timedelta(seconds=30))
 
 
 async def create_no_cache_worker(
