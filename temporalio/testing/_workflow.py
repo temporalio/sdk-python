@@ -330,6 +330,13 @@ class WorkflowEnvironment:
         driving time skipping on running workflows. Each workflow has its own
         virtual clock, unlike time-skipping V1.
 
+        This environment does not enable schedule time skipping on the server.
+        To do that, pass ``dev_server_extra_args`` with
+        ``system.chasmSchedulerTimeSkippingEnabled``,
+        ``history.enableCHASMSchedulerCreation``,
+        ``history.chasmSchedulerCreationRolloutPercent`` and
+        ``history.enableCHASMSchedulerRouting`` to use them.
+
         See :py:meth:`start_local` for other keyword arguments.
         """
         return await _V2WorkflowEnvironment._create(ts_config=ts_config, **kwargs)
@@ -1001,6 +1008,13 @@ class _V1WorkflowEnvironment(_HasAServer):
             raise
 
 
+_TIME_SKIPPING_DEV_SERVER_ARGS = [
+    "--dynamic-config-value",
+    "system.workflowTimeSkippingEnabled=true",
+]
+"""Dev-server arguments that turn on workflow time skipping."""
+
+
 class _V2WorkflowEnvironment(_HasAServer):
     """Dev-server env with per-workflow time skipping via ``TimeSkipper``."""
 
@@ -1019,9 +1033,16 @@ class _V2WorkflowEnvironment(_HasAServer):
         cls,
         *,
         ts_config: TimeSkippingConfig,
+        dev_server_extra_args: Sequence[str] = (),
         **kwargs: Any,
     ) -> _V2WorkflowEnvironment:
-        server, client = await cls._bootstrap_dev_server(**kwargs)
+        server, client = await cls._bootstrap_dev_server(
+            dev_server_extra_args=[
+                *_TIME_SKIPPING_DEV_SERVER_ARGS,
+                *dev_server_extra_args,
+            ],
+            **kwargs,
+        )
         return cls(client, server, ts_config)
 
     async def sleep(self, duration: timedelta | float) -> None:
