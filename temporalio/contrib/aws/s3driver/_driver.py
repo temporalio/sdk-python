@@ -269,8 +269,7 @@ class S3StorageDriver(StorageDriver):
                 raise ValueError(
                     f"S3StorageDriver integrity check failed "
                     f"[bucket={bucket}, key={key}]: "
-                    f"expected {hash_algorithm}:{expected_hash}, "
-                    f"got {hash_algorithm}:{actual_hash}"
+                    "retrieved object does not match the hash in its claim"
                 )
 
             payload = Payload()

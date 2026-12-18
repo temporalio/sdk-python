@@ -273,8 +273,7 @@ class GCSStorageDriver(StorageDriver):
                 raise ValueError(
                     f"GCSStorageDriver integrity check failed "
                     f"[bucket={bucket}, object_name={object_name}]: "
-                    f"expected {hash_algorithm}:{expected_hash}, "
-                    f"got {hash_algorithm}:{actual_hash}"
+                    "retrieved object does not match the hash in its claim"
                 )
 
             payload = Payload()

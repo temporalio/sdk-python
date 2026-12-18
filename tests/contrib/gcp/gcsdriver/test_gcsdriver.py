@@ -343,8 +343,9 @@ async def test_corruption(client: MemoryClient) -> None:
     driver = GCSStorageDriver(client, "bucket")
     [claim] = await driver.store(StorageDriverStoreContext(), [payload()])
     client.objects["bucket", claim.claim_data["object_name"]] = b"corrupted"
-    with pytest.raises(ValueError, match="integrity check failed"):
+    with pytest.raises(ValueError, match="integrity check failed") as exc_info:
         await driver.retrieve(StorageDriverRetrieveContext(), [claim])
+    assert hashlib.sha256(b"corrupted").hexdigest() not in str(exc_info.value)
 
 
 async def test_external_storage_reference_and_threshold(client: MemoryClient) -> None:
