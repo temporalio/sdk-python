@@ -382,7 +382,14 @@ class WorkflowStreamClient:
                 be sent within ``max_retry_duration``. The pending batch
                 is dropped; subsequent publications use a fresh sequence.
         """
-        while self._pending is not None or self._buffer:
+        # Every new batch takes the whole buffer and the next sequence, so the
+        # items buffered now are confirmed once that sequence is. Draining
+        # until the buffer is empty instead would not return while another
+        # task keeps publishing.
+        target_seq = (
+            self._pending_seq if self._pending is not None else self._sequence
+        ) + (1 if self._buffer else 0)
+        while self._sequence < target_seq:
             await self._flush()
 
     def _payload_converter(self) -> PayloadConverter:

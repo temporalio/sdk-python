@@ -1374,6 +1374,49 @@ async def test_explicit_flush_barrier(client: Client) -> None:
 
 
 @pytest.mark.asyncio
+async def test_flush_returns_while_publishing_continues(client: Client) -> None:
+    """``flush()`` waits only for items buffered when it was called.
+
+    A producer that keeps publishing while the flush is in flight must
+    not keep ``flush()`` from returning. Each signal below publishes one
+    more item, as a concurrent producer would during the RPC.
+    """
+    async with new_worker(client, BasicWorkflowStreamWorkflow) as worker:
+        handle = await client.start_workflow(
+            BasicWorkflowStreamWorkflow.run,
+            id=f"workflow-stream-flush-continuous-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        stream = WorkflowStreamClient(handle, batch_interval=timedelta(seconds=60))
+        events = stream.topic("events", type=bytes)
+        real_signal = handle.signal
+        signals = 0
+
+        async def signal_while_publishing(*args: Any, **kwargs: Any) -> Any:
+            nonlocal signals
+            signals += 1
+            events.publish(f"late-{signals}".encode())
+            return await real_signal(*args, **kwargs)
+
+        events.publish(b"a")
+        events.publish(b"b")
+        with patch.object(handle, "signal", side_effect=signal_while_publishing):
+            async with _async_timeout(5):
+                await stream.flush()
+
+        assert signals == 1
+        assert await stream.get_offset() == 2
+        assert [item[0] for item in stream._buffer] == ["events"]
+
+        await stream.flush()
+        items = await collect_items(client, handle, None, 0, 3)
+        assert [i.data for i in items] == [b"a", b"b", b"late-1"]
+
+        await handle.signal(BasicWorkflowStreamWorkflow.close)
+
+
+@pytest.mark.asyncio
 async def test_concurrent_subscribers(client: Client) -> None:
     """Two subscribers on different topics make interleaved progress.
 
