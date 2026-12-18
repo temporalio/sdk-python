@@ -79,6 +79,7 @@ from temporalio.client import (
     _history_from_json,
 )
 from temporalio.common import (
+    HeaderCodecBehavior,
     RetryPolicy,
     SearchAttributeKey,
     SearchAttributePair,
@@ -849,6 +850,22 @@ def test_schedule_policy_proto() -> None:
     zero_policy = SchedulePolicy(catchup_window=timedelta())
     assert zero_policy._to_proto().HasField("catchup_window")
     assert zero_policy._to_proto().catchup_window.ToTimedelta() == timedelta()
+
+
+async def test_schedule_action_headers_to_proto() -> None:
+    header = temporalio.api.common.v1.Payload(data=b"header-value")
+    action = ScheduleActionStartWorkflow(
+        "my-workflow",
+        id="my-id",
+        task_queue="my-task-queue",
+        headers={"my-header": header},
+    )
+    client = mock.Mock(namespace="default", data_converter=DataConverter.default)
+    client.config.return_value = {"header_codec_behavior": HeaderCodecBehavior.NO_CODEC}
+
+    proto = await action._to_proto(client)
+
+    assert proto.start_workflow.header.fields["my-header"].data == b"header-value"
 
 
 async def test_schedule_action_keeps_versioning_override() -> None:

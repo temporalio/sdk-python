@@ -243,3 +243,51 @@ async def _update_with_start_workflow_code_for_type_checking_test():  # type:ign
         start_workflow_operation=with_start,
         wait_for_stage=WorkflowUpdateStage.ACCEPTED,
     )
+
+
+@workflow.defn
+class _ScheduleHeadersNoParamWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        pass
+
+
+@workflow.defn
+class _ScheduleHeadersMultiParamWorkflow:
+    @workflow.run
+    async def run(self, a: str, b: int) -> None:
+        pass
+
+
+def _schedule_action_headers_code_for_type_checking_test():  # type:ignore[reportUnusedFunction]
+    from temporalio.api.common.v1 import Payload
+    from temporalio.client import ScheduleActionStartWorkflow
+
+    headers = {"my-header": Payload(data=b"value")}
+    ScheduleActionStartWorkflow(
+        _ScheduleHeadersNoParamWorkflow.run,
+        id="wf",
+        task_queue="tq",
+        headers=headers,
+    )
+    ScheduleActionStartWorkflow(
+        TestWorkflow.run,
+        WorkflowInput(),
+        id="wf",
+        task_queue="tq",
+        headers=headers,
+    )
+    ScheduleActionStartWorkflow(
+        _ScheduleHeadersMultiParamWorkflow.run,
+        args=["a", 1],
+        id="wf",
+        task_queue="tq",
+        headers=headers,
+    )
+    ScheduleActionStartWorkflow(
+        "TestWorkflow",
+        WorkflowInput(),
+        id="wf",
+        task_queue="tq",
+        headers=headers,
+    )
