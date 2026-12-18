@@ -704,6 +704,20 @@ def test_json_type_hints():
     ok(Sequence[int], [5, 6])
     fail(list[int], [1, 2, "3"])
     fail(frozenset[int], [1, 2, "3"])
+    # Strings and objects are iterable, but are not lists of their characters
+    # or keys
+    fail(list, "abc")
+    fail(list[str], "abc")
+    fail(set[str], "abc")
+    fail(frozenset[str], "abc")
+    fail(deque[str], "abc")
+    fail(Sequence[str], "abc")
+    fail(Iterable[str], "abc")
+    fail(tuple[str, ...], "abc")
+    fail(list[str], {"a": 1})
+    fail(list[list[str]], ["abc"])
+    ok(list[str], ["abc"])
+    ok(list[dict[str, int]], [{"a": 1}])
 
     # Dict-like
     ok(dict[str, MyDataClass], {"foo": MyDataClass("foo", 5, SerializableEnum.FOO)})

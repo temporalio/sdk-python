@@ -1,0 +1,1 @@
+`value_to_type` no longer converts a string, bytes or a mapping into a list-like type hint such as `list[str]`, `set[str]` or `Sequence[str]` by iterating its characters or keys; it now raises `TypeError` as it already did for other mismatched values.

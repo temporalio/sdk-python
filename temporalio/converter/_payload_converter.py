@@ -1077,6 +1077,13 @@ def value_to_type(
     if inspect.isclass(origin) and issubclass(origin, collections.abc.Iterable):
         if not isinstance(value, collections.abc.Iterable):
             raise TypeError(f"Expected {hint}, value was {type(value)}")
+        # Strings, bytes and mappings are iterable, but iterating them would
+        # silently turn a mismatched value into its characters or keys.
+        _scalar_iterables = (str, bytes, bytearray, collections.abc.Mapping)
+        if isinstance(value, _scalar_iterables) and not issubclass(
+            origin, _scalar_iterables
+        ):
+            raise TypeError(f"Expected {hint}, value was {type(value)}")
         ret_list = []
         # If there is no type arg, just return value as is
         if not type_args or (
