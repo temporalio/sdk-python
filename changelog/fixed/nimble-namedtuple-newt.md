@@ -1,0 +1,1 @@
+`value_to_type` now decodes a `NamedTuple` type hint into that `NamedTuple`, with each field converted to its annotated type, instead of a plain list, so activities and workflows that take a `NamedTuple` parameter no longer fail with `AttributeError` on field access.

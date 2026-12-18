@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import collections
 import dataclasses
 import inspect
 import ipaddress
@@ -17,6 +18,7 @@ from typing import (
     Dict,  # type:ignore[reportDeprecated]
     Generic,
     Literal,
+    NamedTuple,
     NewType,
     TypeVar,
     cast,
@@ -564,6 +566,24 @@ class InitFalseIntDataClass:
     bar: int = dataclasses.field(default=0, init=False)
 
 
+class MyNamedTuple(NamedTuple):
+    foo: str
+    bar: MyDataClass
+    baz: list[UUID] = []
+
+
+UntypedNamedTuple = collections.namedtuple(  # pyright: ignore[reportUntypedNamedTuple]
+    "UntypedNamedTuple", ["foo", "bar"]
+)
+
+NamedTupleT = TypeVar("NamedTupleT")
+
+
+class GenericNamedTuple(NamedTuple, Generic[NamedTupleT]):
+    foo: NamedTupleT
+    bar: int
+
+
 class MyTypedDict(TypedDict):
     foo: str
     bar: MyDataClass
@@ -775,6 +795,57 @@ def test_json_type_hints():
         )
         ok(list[MyPydanticClass], [MyPydanticClass(foo="foo", bar=[])])
         fail(list[MyPydanticClass], [MyPydanticClass(foo="foo", bar=[]), 5])
+
+
+def test_json_named_tuple_round_trip():
+    converter = JSONPlainPayloadConverter()
+
+    def round_trip(hint: Any, value: Any) -> Any:
+        payload = converter.to_payload(value)
+        assert payload
+        return converter.from_payload(payload, hint)
+
+    value = MyNamedTuple("foo", MyDataClass("bar", 5, SerializableEnum.FOO), [uuid4()])
+    converted = round_trip(MyNamedTuple, value)
+    assert isinstance(converted, MyNamedTuple)
+    assert isinstance(converted.bar, MyDataClass)
+    assert isinstance(converted.baz[0], UUID)
+    assert converted == value
+
+    # Defaults fill in missing trailing fields
+    converted = round_trip(
+        MyNamedTuple, ["foo", MyDataClass("bar", 5, SerializableEnum.FOO)]
+    )
+    assert converted == MyNamedTuple("foo", MyDataClass("bar", 5, SerializableEnum.FOO))
+
+    # Nested in other types
+    converted = round_trip(list[MyNamedTuple], [value])
+    assert isinstance(converted[0], MyNamedTuple)
+    assert converted == [value]
+    converted = round_trip(MyNamedTuple | None, value)
+    assert isinstance(converted, MyNamedTuple)
+
+    # Fields without annotations are left as decoded
+    converted = round_trip(UntypedNamedTuple, UntypedNamedTuple(1, "a"))
+    assert isinstance(converted, UntypedNamedTuple)
+    assert converted == UntypedNamedTuple(1, "a")
+
+    # Type vars of a generic NamedTuple use the hint's args, or stay as decoded
+    converted = round_trip(GenericNamedTuple[UUID], GenericNamedTuple(uuid4(), 1))
+    assert isinstance(converted, GenericNamedTuple)
+    assert isinstance(converted.foo, UUID)
+    assert round_trip(GenericNamedTuple, GenericNamedTuple("foo", 1)) == ("foo", 1)
+
+    with pytest.raises(TypeError):
+        round_trip(MyNamedTuple, [1, MyDataClass("bar", 5, SerializableEnum.FOO)])
+    with pytest.raises(TypeError):
+        round_trip(MyNamedTuple, ["foo"])
+    with pytest.raises(TypeError):
+        round_trip(
+            MyNamedTuple, ["foo", MyDataClass("bar", 5, SerializableEnum.FOO), [], 4]
+        )
+    with pytest.raises(TypeError):
+        round_trip(MyNamedTuple, {"foo": "foo"})
 
 
 # This is an example of appending the stack to every Temporal failure error

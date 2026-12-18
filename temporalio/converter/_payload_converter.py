@@ -1073,6 +1073,39 @@ def value_to_type(
     if inspect.isclass(hint) and issubclass(hint, uuid.UUID):
         return hint(value)
 
+    # NamedTuple. JSON encodes it as an array of its field values, so without
+    # this the generic tuple handling below would return a plain list.
+    if (
+        inspect.isclass(origin)
+        and issubclass(origin, tuple)
+        and hasattr(origin, "_fields")
+    ):
+        if not isinstance(value, (list, tuple)):
+            raise TypeError(f"Expected {hint}, value was {type(value)}")
+        tuple_fields: tuple[str, ...] = origin._fields  # type: ignore[attr-defined]
+        if len(value) > len(tuple_fields):
+            raise TypeError(
+                f"Type {hint} only expecting {len(tuple_fields)} values, got {len(value)}"
+            )
+        tuple_hints = get_type_hints(origin)
+        # A generic NamedTuple's fields can be type vars bound by the hint's args
+        type_var_args: dict[Any, Any] = dict(
+            zip(getattr(origin, "__parameters__", ()), type_args)
+        )
+        tuple_values = []
+        for name, item in zip(tuple_fields, value):
+            tuple_hint = tuple_hints.get(name)
+            if isinstance(tuple_hint, TypeVar):
+                tuple_hint = type_var_args.get(tuple_hint)
+            if tuple_hint is None:
+                tuple_values.append(item)
+                continue
+            try:
+                tuple_values.append(value_to_type(tuple_hint, item, custom_converters))
+            except Exception as err:
+                raise TypeError(f"Failed converting {hint} field {name!r}") from err
+        return origin(*tuple_values)
+
     # Iterable. We intentionally put this last as it catches several others.
     if inspect.isclass(origin) and issubclass(origin, collections.abc.Iterable):
         if not isinstance(value, collections.abc.Iterable):
