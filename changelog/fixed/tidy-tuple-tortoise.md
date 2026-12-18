@@ -1,0 +1,1 @@
+`value_to_type` now raises `TypeError` when a fixed-length tuple hint such as `tuple[int, str]` gets fewer values than it declares, matching the existing error for too many values, instead of returning a shorter tuple.

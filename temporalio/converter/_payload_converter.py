@@ -1104,6 +1104,14 @@ def value_to_type(
                     ret_list.append(value_to_type(arg_type, item, custom_converters))
                 except Exception as err:
                     raise TypeError(f"Failed converting {hint} index {i}") from err
+            if (
+                origin is tuple
+                and Ellipsis not in type_args
+                and len(ret_list) < len(type_args)
+            ):
+                raise TypeError(
+                    f"Type {hint} expecting {len(type_args)} values, got {len(ret_list)}"
+                )
         # If tuple, set, frozenset, or deque convert back to that type
         if origin is tuple:
             return tuple(ret_list)

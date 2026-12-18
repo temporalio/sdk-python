@@ -703,6 +703,11 @@ def test_json_type_hints():
     ok(deque[int], deque([5, 6]))
     ok(Sequence[int], [5, 6])
     fail(list[int], [1, 2, "3"])
+    ok(tuple[int, ...], ())
+    fail(tuple[int, str], (5,))
+    fail(tuple[int, str], ())
+    fail(tuple[int, str], (5, "6", 7))
+    fail(list[tuple[int, str]], [(5, "6"), (7,)])
     fail(frozenset[int], [1, 2, "3"])
 
     # Dict-like
