@@ -3689,7 +3689,7 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
             else None
         )
 
-        command = self._instance._add_command()
+        command = temporalio.bridge.proto.workflow_commands.WorkflowCommand()
         # TODO(cretz): Why can't MyPy infer this?
         v: (
             temporalio.bridge.proto.workflow_commands.ScheduleActivity
@@ -3762,6 +3762,8 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
                 command.schedule_local_activity.original_schedule_time.CopyFrom(
                     local_backoff.original_schedule_time
                 )
+
+        self._instance._add_command().CopyFrom(command)
 
     def _apply_cancel_command(
         self,
@@ -3858,7 +3860,7 @@ class _ChildWorkflowHandle(temporalio.workflow.ChildWorkflowHandle[Any, Any]):
             else None
         )
 
-        command = self._instance._add_command()
+        command = temporalio.bridge.proto.workflow_commands.WorkflowCommand()
         v = command.start_child_workflow_execution
         v.seq = self._seq
         v.namespace = self._instance._info.namespace
@@ -3912,6 +3914,8 @@ class _ChildWorkflowHandle(temporalio.workflow.ChildWorkflowHandle[Any, Any]):
         command.event_group_markers.extend(self._event_group_markers)
         if self._input.priority:
             v.priority.CopyFrom(self._input.priority._to_proto())
+
+        self._instance._add_command().CopyFrom(command)
 
     # If request cancel external, result does _not_ have seq
     def _apply_cancel_command(
