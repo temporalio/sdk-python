@@ -757,9 +757,10 @@ class TestS3StorageDriverStoreRetrieve:
         )
         with pytest.raises(
             ValueError,
-            match=r"S3StorageDriver integrity check failed \[bucket=.+, key=.+\]: expected sha256:.+, got sha256:.+",
-        ):
+            match=r"S3StorageDriver integrity check failed \[bucket=.+, key=.+\]: retrieved object does not match the hash in its claim$",
+        ) as exc_info:
             await driver.retrieve(StorageDriverRetrieveContext(), [tampered_claim])
+        assert "0" * 64 not in str(exc_info.value)
 
     async def test_retrieve_rejects_unsupported_hash_algorithm(
         self, driver_client: S3StorageDriverClient
