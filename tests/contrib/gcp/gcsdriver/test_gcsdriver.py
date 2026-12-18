@@ -4,15 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from unittest.mock import AsyncMock, MagicMock
+from datetime import timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from aiohttp import ClientResponseError
+from aiohttp import (
+    ClientConnectionError,
+    ClientOSError,
+    ClientPayloadError,
+    ClientResponseError,
+    ServerDisconnectedError,
+)
 from gcloud.aio.storage import Storage
 
 from temporalio.api.common.v1 import Payload
 from temporalio.contrib.gcp.gcsdriver import GCSStorageDriver, GCSStorageDriverClient
-from temporalio.contrib.gcp.gcsdriver.gcloud_aio import new_gcloud_aio_client
+from temporalio.contrib.gcp.gcsdriver.gcloud_aio import (
+    GcloudAioRetryConfig,
+    new_gcloud_aio_client,
+)
 from temporalio.converter import (
     ExternalStorage,
     StorageDriverActivityInfo,
@@ -496,7 +506,9 @@ async def test_adapter_object_exists(status: int | None) -> None:
     storage = AsyncMock(spec=Storage)
     if status:
         storage.download_metadata.side_effect = response_error(status)
-    client = new_gcloud_aio_client(storage)
+    client = new_gcloud_aio_client(
+        storage, retry_config=GcloudAioRetryConfig(maximum_attempts=1)
+    )
     if status in (403, 500):
         with pytest.raises(ClientResponseError):
             await client.object_exists(bucket="bucket", object_name="object_name")
@@ -513,7 +525,9 @@ async def test_adapter_conditional_upload(status: int | None) -> None:
     if status:
         storage.upload.side_effect = response_error(status)
     storage.download_metadata.return_value = {"name": "object_name"}
-    client = new_gcloud_aio_client(storage)
+    client = new_gcloud_aio_client(
+        storage, retry_config=GcloudAioRetryConfig(maximum_attempts=1)
+    )
     if status in (403, 404, 500):
         with pytest.raises(ClientResponseError):
             await client.put_object(
@@ -544,3 +558,153 @@ async def test_adapter_download() -> None:
         == b"\x00\xff"
     )
     storage.download.assert_awaited_once_with("bucket", "object_name")
+
+
+def test_retry_config_validation() -> None:
+    with pytest.raises(ValueError, match="maximum_attempts"):
+        GcloudAioRetryConfig(maximum_attempts=0)
+    with pytest.raises(ValueError, match="initial_interval"):
+        GcloudAioRetryConfig(initial_interval=timedelta(seconds=-0.1))
+    with pytest.raises(ValueError, match="maximum_interval"):
+        GcloudAioRetryConfig(maximum_interval=timedelta(seconds=-1))
+    with pytest.raises(ValueError, match="maximum_interval"):
+        GcloudAioRetryConfig(
+            initial_interval=timedelta(seconds=5),
+            maximum_interval=timedelta(seconds=1),
+        )
+    with pytest.raises(ValueError, match="backoff_coefficient"):
+        GcloudAioRetryConfig(backoff_coefficient=0.5)
+    with pytest.raises(ValueError, match="request_timeout"):
+        GcloudAioRetryConfig(request_timeout=timedelta(seconds=0))
+    with pytest.raises(ValueError, match="upload_timeout"):
+        GcloudAioRetryConfig(upload_timeout=timedelta(seconds=-5))
+
+
+def _transient_errors() -> list[Exception]:
+    return [
+        response_error(408),
+        response_error(429),
+        response_error(500),
+        response_error(502),
+        response_error(503),
+        response_error(504),
+        ClientConnectionError("conn reset"),
+        ClientOSError(54, "connection reset by peer"),
+        ServerDisconnectedError("disconnected"),
+        ClientPayloadError("incomplete body"),
+        TimeoutError("timed out"),
+    ]
+
+
+@pytest.mark.parametrize("operation", ["object_exists", "put_object", "get_object"])
+@pytest.mark.parametrize("err", _transient_errors())
+async def test_adapter_retries_transient_errors(operation: str, err: Exception) -> None:
+    storage = AsyncMock(spec=Storage)
+    config = GcloudAioRetryConfig(
+        maximum_attempts=4,
+        initial_interval=timedelta(milliseconds=200),
+        maximum_interval=timedelta(seconds=1),
+        backoff_coefficient=2.0,
+    )
+    client = new_gcloud_aio_client(storage, retry_config=config)
+
+    sleep_mock = AsyncMock()
+    with patch("temporalio.contrib.gcp.gcsdriver.gcloud_aio.asyncio.sleep", sleep_mock):
+        if operation == "object_exists":
+            storage.download_metadata.side_effect = [err, err, {"name": "obj"}]
+            assert await client.object_exists(bucket="b", object_name="obj") is True
+            assert storage.download_metadata.await_count == 3
+        elif operation == "put_object":
+            storage.upload.side_effect = [err, err, {"name": "obj"}]
+            await client.put_object(bucket="b", object_name="obj", data=b"data")
+            assert storage.upload.await_count == 3
+        else:
+            storage.download.side_effect = [err, err, b"data"]
+            assert await client.get_object(bucket="b", object_name="obj") == b"data"
+            assert storage.download.await_count == 3
+
+    assert sleep_mock.await_count == 2
+    first_delay = sleep_mock.await_args_list[0].args[0]
+    second_delay = sleep_mock.await_args_list[1].args[0]
+    assert 0.0 <= first_delay <= 0.2
+    assert 0.0 <= second_delay <= 0.4
+
+
+@pytest.mark.parametrize("operation", ["object_exists", "put_object", "get_object"])
+@pytest.mark.parametrize(
+    "err",
+    [
+        response_error(400),
+        response_error(401),
+        response_error(403),
+        ValueError("unexpected"),
+    ],
+)
+async def test_adapter_fails_fast_on_non_retryable_errors(
+    operation: str, err: Exception
+) -> None:
+    storage = AsyncMock(spec=Storage)
+    client = new_gcloud_aio_client(storage)
+    sleep_mock = AsyncMock()
+    with patch("temporalio.contrib.gcp.gcsdriver.gcloud_aio.asyncio.sleep", sleep_mock):
+        with pytest.raises(type(err)):
+            if operation == "object_exists":
+                storage.download_metadata.side_effect = err
+                await client.object_exists(bucket="b", object_name="obj")
+            elif operation == "put_object":
+                storage.upload.side_effect = err
+                await client.put_object(bucket="b", object_name="obj", data=b"data")
+            else:
+                storage.download.side_effect = err
+                await client.get_object(bucket="b", object_name="obj")
+
+    sleep_mock.assert_not_awaited()
+
+
+async def test_adapter_exhausts_retries() -> None:
+    storage = AsyncMock(spec=Storage)
+    storage.download.side_effect = TimeoutError("timed out")
+    client = new_gcloud_aio_client(
+        storage,
+        retry_config=GcloudAioRetryConfig(
+            maximum_attempts=3,
+            initial_interval=timedelta(milliseconds=100),
+            maximum_interval=timedelta(milliseconds=200),
+        ),
+    )
+    sleep_mock = AsyncMock()
+    with patch("temporalio.contrib.gcp.gcsdriver.gcloud_aio.asyncio.sleep", sleep_mock):
+        with pytest.raises(TimeoutError):
+            await client.get_object(bucket="b", object_name="obj")
+
+    assert storage.download.await_count == 3
+    assert sleep_mock.await_count == 2
+
+
+async def test_adapter_custom_timeouts() -> None:
+    storage = AsyncMock(spec=Storage)
+    storage.download.return_value = b"ok"
+    client = new_gcloud_aio_client(
+        storage,
+        retry_config=GcloudAioRetryConfig(
+            request_timeout=timedelta(seconds=15),
+            upload_timeout=timedelta(seconds=45),
+        ),
+    )
+
+    assert await client.object_exists(bucket="b", object_name="obj") is True
+    storage.download_metadata.assert_awaited_once_with("b", "obj", timeout=15)
+
+    await client.put_object(bucket="b", object_name="obj", data=b"data")
+    storage.upload.assert_awaited_once_with(
+        "b",
+        "obj",
+        b"data",
+        content_type="application/octet-stream",
+        parameters={"ifGenerationMatch": "0"},
+        force_resumable_upload=False,
+        timeout=45,
+    )
+
+    assert await client.get_object(bucket="b", object_name="obj") == b"ok"
+    storage.download.assert_awaited_once_with("b", "obj", timeout=15)
