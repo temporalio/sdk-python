@@ -9,7 +9,7 @@ mod runtime;
 mod testing;
 mod worker;
 
-#[pymodule]
+#[pymodule(gil_used = false)]
 fn temporal_sdk_bridge(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // Lets ops assert at runtime that the FIPS wheel is actually loaded, e.g.
     // `temporalio.bridge.temporal_sdk_bridge.FIPS is True`. Mirrors sdk-ruby PR #466.
