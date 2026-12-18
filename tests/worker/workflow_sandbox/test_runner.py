@@ -337,6 +337,37 @@ async def test_workflow_sandbox_assert(client: Client):
 
 
 @workflow.defn
+class HostObjectWorkflow:
+    @workflow.run
+    async def run(self) -> list[bool]:
+        return [
+            workflow.unsafe.is_host_object(HostObjectWorkflow),
+            workflow.unsafe.is_host_object(workflow.defn),
+        ]
+
+
+async def test_workflow_sandbox_host_object(client: Client):
+    # The sandbox imports this module again, so only the copy outside the
+    # sandbox is a host object. Passthrough modules are host objects in both.
+    assert workflow.unsafe.is_host_object(HostObjectWorkflow)
+    async with new_worker(client, HostObjectWorkflow) as worker:
+        assert [False, True] == await client.execute_workflow(
+            HostObjectWorkflow.run,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+
+class _RaisingAttributes:
+    def __getattribute__(self, name: str) -> object:
+        raise RuntimeError(name)
+
+
+def test_host_object_with_raising_attributes():
+    assert not workflow.unsafe.is_host_object(_RaisingAttributes())
+
+
+@workflow.defn
 class AccessStackWorkflow:
     @workflow.run
     async def run(self) -> str:
