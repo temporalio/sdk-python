@@ -1,0 +1,1 @@
+`value_to_type` now handles `None` type arguments on builtin generics, so `dict[None, str]` decodes its `None` keys as `None` instead of `"null"`, and `list[None]` or `tuple[None, int]` no longer fail to decode.

@@ -728,8 +728,13 @@ def test_json_type_hints():
     ok(dict[float, str], {1.0: "1"})
     ok(dict[bool, str], {True: "1"})
 
-    # On a 3.10+ dict type, None isn't returned from a key. This is potentially a bug
-    ok(dict[None, str], {"null": "1"})
+    # None keys and type args on builtin generics, which keep None as None
+    ok(dict[None, str], {None: "1"})
+    ok(list[None], [None, None])
+    ok(tuple[None, int], (None, 1))
+    ok(dict[str, list[None]], {"foo": [None]})
+    fail(list[None], [None, 1])
+    fail(dict[None, str], {"foo": "1"})
 
     # Dict has a different value for None keys
     ok(Dict[None, str], {None: "1"})  # type:ignore[reportDeprecated]

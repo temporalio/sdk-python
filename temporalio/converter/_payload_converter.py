@@ -24,6 +24,7 @@ from typing import (
     Literal,
     NewType,
     TypeVar,
+    cast,
     get_type_hints,
     overload,
 )
@@ -882,7 +883,9 @@ def value_to_type(
         # In some other SDKs, this is serialized as a base64 string, but in
         # Python this is a numeric array.
         return bytes(value)  # type: ignore
-    elif hint is type(None):
+    # Builtin generics keep None type args as None, e.g. list[None], unlike
+    # typing.List[None] which normalizes them to NoneType
+    elif hint is type(None) or cast(Any, hint) is None:
         if value is not None:
             raise TypeError(f"Expected None, got value of type {type(value)}")
         return None
@@ -936,6 +939,9 @@ def value_to_type(
             and not isinstance(type_args[0], TypeVar)
             else None
         )
+        # dict[None, ...] keeps the key type as None rather than NoneType
+        if len(type_args) > 0 and type_args[0] is None:
+            key_type = type(None)
         value_type = (
             type_args[1]
             if len(type_args) > 1
