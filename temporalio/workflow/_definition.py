@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, cast, overload
 
 import temporalio.common
@@ -23,11 +24,39 @@ from ._handlers import (
 
 __all__ = [
     "DynamicWorkflowConfig",
+    "LocalExecutionOptions",
     "defn",
     "dynamic_config",
     "init",
     "run",
 ]
+
+
+@dataclass(frozen=True, kw_only=True)
+class LocalExecutionOptions:
+    """Checkpoint policy for timers and Activities that opt in to Local Execution."""
+
+    disable_command_buffering: bool = False
+    """Request a checkpoint when a command needs the server."""
+
+    max_buffered_events: int | None = None
+    """Request a checkpoint when buffered commands reach this estimated event count."""
+
+    max_local_execution_time: timedelta | None = None
+    """Shorten the Local Execution window, which is capped at 80% of the Workflow Task timeout."""
+
+    omit_completed_activity_inputs: bool = False
+    """Omit inputs from Activities scheduled and completed through Local Execution in one Workflow Task."""
+
+    def __post_init__(self) -> None:
+        """Validate checkpoint limits before registering a Workflow."""
+        if self.max_buffered_events is not None and self.max_buffered_events < 0:
+            raise ValueError("max_buffered_events must not be negative")
+        if (
+            self.max_local_execution_time is not None
+            and self.max_local_execution_time < timedelta(0)
+        ):
+            raise ValueError("max_local_execution_time must not be negative")
 
 
 @overload
@@ -41,6 +70,7 @@ def defn(
     sandboxed: bool = True,
     failure_exception_types: Sequence[type[BaseException]] = [],
     versioning_behavior: temporalio.common.VersioningBehavior = temporalio.common.VersioningBehavior.UNSPECIFIED,
+    local_execution: LocalExecutionOptions | None = None,
 ) -> Callable[[ClassType], ClassType]: ...
 
 
@@ -62,6 +92,7 @@ def defn(
     dynamic: bool = False,
     failure_exception_types: Sequence[type[BaseException]] = [],
     versioning_behavior: temporalio.common.VersioningBehavior = temporalio.common.VersioningBehavior.UNSPECIFIED,
+    local_execution: LocalExecutionOptions | None = None,
 ) -> Callable[[ClassType], ClassType]:
     """Decorator for workflow classes.
 
@@ -84,7 +115,11 @@ def defn(
             ``Exception`` is set, it effectively will fail a workflow/update in
             all user exception cases. WARNING: This setting is experimental.
         versioning_behavior: Specifies the versioning behavior to use for this workflow.
+        local_execution: Checkpoint policy for opted-in timers and Activities on
+            this Workflow type. Not supported for dynamic Workflow definitions.
     """
+    if dynamic and local_execution is not None:
+        raise ValueError("local_execution requires a named Workflow type")
 
     def decorator(cls: ClassType) -> ClassType:
         # This performs validation
@@ -94,6 +129,7 @@ def defn(
             sandboxed=sandboxed,
             failure_exception_types=failure_exception_types,
             versioning_behavior=versioning_behavior,
+            local_execution=local_execution,
         )
         return cls
 
@@ -217,6 +253,7 @@ class _Definition:
     ret_type: type | None = None
     versioning_behavior: temporalio.common.VersioningBehavior | None = None
     dynamic_config_fn: Callable[..., DynamicWorkflowConfig] | None = None
+    local_execution: LocalExecutionOptions | None = None
 
     @staticmethod
     def from_class(cls: type) -> _Definition | None:  # type: ignore[reportSelfClsParameterName]
@@ -272,6 +309,7 @@ class _Definition:
         sandboxed: bool,
         failure_exception_types: Sequence[type[BaseException]],
         versioning_behavior: temporalio.common.VersioningBehavior,
+        local_execution: LocalExecutionOptions | None = None,
     ) -> None:
         # Check it's not being doubly applied
         if _Definition.from_class(cls):
@@ -424,6 +462,7 @@ class _Definition:
             failure_exception_types=failure_exception_types,
             versioning_behavior=versioning_behavior,
             dynamic_config_fn=dynamic_config_fn,
+            local_execution=local_execution,
         )
         setattr(cls, "__temporal_workflow_definition", defn)
         setattr(run_fn, "__temporal_workflow_definition", defn)

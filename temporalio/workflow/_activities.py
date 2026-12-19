@@ -102,6 +102,7 @@ class ActivityConfig(TypedDict, total=False):
     summary: str | None
     event_groups: Sequence[EventGroup] | None
     priority: temporalio.common.Priority
+    allow_local_execution: bool
 
 
 # Overload for async no-param activity
@@ -121,6 +122,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -141,6 +143,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -162,6 +165,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -183,6 +187,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -204,6 +209,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -225,6 +231,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -248,6 +255,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[Any]: ...
 
 
@@ -269,6 +277,7 @@ def start_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[Any]:
     """Start an activity and return its handle.
 
@@ -309,6 +318,10 @@ def start_activity(
             addition to those active in the current scope. See
             :py:func:`temporalio.workflow.create_event_group`.
         priority: Priority of the activity.
+        allow_local_execution: Let this Activity run on the Worker before the
+            server records its schedule, when Local Execution is available.
+            An unrecorded attempt can run again if the Workflow Task does not
+            commit. Do not opt in Activities that complete asynchronously.
 
     Returns:
         An activity handle to the activity which is an async task.
@@ -329,6 +342,7 @@ def start_activity(
         summary=summary,
         event_groups=event_groups,
         priority=priority,
+        allow_local_execution=allow_local_execution,
     )
 
 
@@ -349,6 +363,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -369,6 +384,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -390,6 +406,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -411,6 +428,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -432,6 +450,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -453,6 +472,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -476,6 +496,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> Any: ...
 
 
@@ -497,6 +518,7 @@ async def execute_activity(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> Any:
     """Start an activity and wait for completion.
 
@@ -520,6 +542,7 @@ async def execute_activity(
         summary=summary,
         event_groups=event_groups,
         priority=priority,
+        allow_local_execution=allow_local_execution,
     )
 
 
@@ -540,6 +563,7 @@ def start_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -560,6 +584,7 @@ def start_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -581,6 +606,7 @@ def start_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -602,6 +628,7 @@ def start_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -623,6 +650,7 @@ def start_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -644,6 +672,7 @@ def start_activity_class(  # type: ignore[reportOverlappingOverload]
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -664,6 +693,7 @@ def start_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[Any]:
     """Start an activity from a callable class.
 
@@ -685,6 +715,7 @@ def start_activity_class(
         summary=summary,
         event_groups=event_groups,
         priority=priority,
+        allow_local_execution=allow_local_execution,
     )
 
 
@@ -705,6 +736,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -725,6 +757,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -746,6 +779,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -767,6 +801,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -788,6 +823,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -809,6 +845,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -829,6 +866,7 @@ async def execute_activity_class(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> Any:
     """Start an activity from a callable class and wait for completion.
 
@@ -850,6 +888,7 @@ async def execute_activity_class(
         summary=summary,
         event_groups=event_groups,
         priority=priority,
+        allow_local_execution=allow_local_execution,
     )
 
 
@@ -870,6 +909,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -890,6 +930,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -911,6 +952,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -932,6 +974,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -953,6 +996,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -974,6 +1018,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[ReturnType]: ...
 
 
@@ -994,6 +1039,7 @@ def start_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ActivityHandle[Any]:
     """Start an activity from a method.
 
@@ -1015,6 +1061,7 @@ def start_activity_method(
         summary=summary,
         event_groups=event_groups,
         priority=priority,
+        allow_local_execution=allow_local_execution,
     )
 
 
@@ -1035,6 +1082,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -1055,6 +1103,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -1076,6 +1125,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -1097,6 +1147,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -1118,6 +1169,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -1139,6 +1191,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> ReturnType: ...
 
 
@@ -1159,6 +1212,7 @@ async def execute_activity_method(
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
     priority: temporalio.common.Priority = temporalio.common.Priority.default,
+    allow_local_execution: bool = False,
 ) -> Any:
     """Start an activity from a method and wait for completion.
 
@@ -1182,6 +1236,7 @@ async def execute_activity_method(
         summary=summary,
         event_groups=event_groups,
         priority=priority,
+        allow_local_execution=allow_local_execution,
     )
 
 

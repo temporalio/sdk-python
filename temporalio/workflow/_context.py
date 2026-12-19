@@ -435,6 +435,7 @@ class _Runtime(ABC):
         summary: str | None = None,
         event_groups: Sequence[EventGroup] | None = None,
         priority: temporalio.common.Priority = temporalio.common.Priority.default,
+        allow_local_execution: bool = False,
     ) -> ActivityHandle[Any]: ...
 
     @abstractmethod
@@ -521,6 +522,7 @@ class _Runtime(ABC):
         *,
         summary: str | None = None,
         event_groups: Sequence[EventGroup] | None = None,
+        allow_local_execution: bool = False,
     ) -> None: ...
 
     @abstractmethod
@@ -1005,6 +1007,7 @@ async def sleep(
     *,
     summary: str | None = None,
     event_groups: Sequence[EventGroup] | None = None,
+    allow_local_execution: bool = False,
 ) -> None:
     """Sleep for the given duration.
 
@@ -1015,6 +1018,9 @@ async def sleep(
         event_groups: Event Groups to associate this command with, in addition
             to those active in the current scope. See
             :py:func:`temporalio.workflow.create_event_group`.
+        allow_local_execution: Let this timer run on the Worker before the
+            server records it, when Local Execution is available. Otherwise it
+            runs on the server as usual.
     """
     await _Runtime.current().workflow_sleep(
         duration=(
@@ -1022,6 +1028,7 @@ async def sleep(
         ),
         summary=summary,
         event_groups=event_groups,
+        allow_local_execution=allow_local_execution,
     )
 
 

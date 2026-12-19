@@ -1521,6 +1521,26 @@ class WorkflowService:
             timeout=timeout,
         )
 
+    async def respond_activity_task_completed_with_start(
+        self,
+        req: temporalio.api.workflowservice.v1.RespondActivityTaskCompletedWithStartRequest,
+        retry: bool = False,
+        metadata: Mapping[str, str | bytes] = {},
+        timeout: timedelta | None = None,
+    ) -> (
+        temporalio.api.workflowservice.v1.RespondActivityTaskCompletedWithStartResponse
+    ):
+        """Invokes the WorkflowService.respond_activity_task_completed_with_start rpc method."""
+        return await self._client._rpc_call(
+            rpc="respond_activity_task_completed_with_start",
+            req=req,
+            service=self._service,
+            resp_type=temporalio.api.workflowservice.v1.RespondActivityTaskCompletedWithStartResponse,
+            retry=retry,
+            metadata=metadata,
+            timeout=timeout,
+        )
+
     async def respond_activity_task_failed(
         self,
         req: temporalio.api.workflowservice.v1.RespondActivityTaskFailedRequest,

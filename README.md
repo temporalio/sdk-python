@@ -856,10 +856,44 @@ Some things to note about the above code:
 
 * A timer is represented by normal `asyncio.sleep()` or a `workflow.sleep()` call
 * Timers are also implicitly started on any `asyncio` calls with timeouts (e.g. `asyncio.wait_for`)
-* Timers are Temporal server timers, not local ones, so sub-second resolution rarely has value
+* Timers run on the Temporal server by default, so sub-second resolution rarely has value unless you opt in to
+  Local Execution.
 * Calls that use a specific point in time, e.g. `call_at` or `timeout_at`, should be based on the current loop time
   (i.e. `workflow.time()`) and not an actual point in time. This is because fixed times are translated to relative ones
   by subtracting the current loop time which may not be the actual current time.
+
+#### Local Execution and Activity CompletionWithStart
+
+On a server that supports Local Execution, set `allow_local_execution=True` on a regular Activity call or
+`workflow.sleep()` to let the Worker start it before the current Workflow Task commits. Use
+`@workflow.defn(local_execution=workflow.LocalExecutionOptions(...))` to customize checkpointing for a Workflow
+type. The registration options do not opt in any calls by themselves.
+
+```python
+@workflow.defn(
+    local_execution=workflow.LocalExecutionOptions(
+        max_local_execution_time=timedelta(milliseconds=500),
+    )
+)
+class CheckInventory:
+    @workflow.run
+    async def run(self, sku: str) -> bool:
+        await workflow.sleep(0.05, allow_local_execution=True)
+        return await workflow.execute_activity(
+            check_inventory,
+            sku,
+            start_to_close_timeout=timedelta(seconds=5),
+            allow_local_execution=True,
+        )
+```
+
+An Activity attempt that ran before its schedule committed can run again if the Workflow Task does not commit.
+Only opt in Activities that can tolerate that, and don't use Local Execution for Activities that complete
+asynchronously. This does not change the `workflow.execute_local_activity()` API.
+
+Separately, `Worker(..., activity_completion_with_start=True)` lets a Worker atomically commit a successful
+Activity result and the next commands from its cached Workflow. No Workflow code changes are needed. When the
+server doesn't support the option or can't accept the combined commit, the Worker reports the result normally.
 
 #### Conditions
 

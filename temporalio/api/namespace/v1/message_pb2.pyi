@@ -64,6 +64,7 @@ class NamespaceInfo(google.protobuf.message.Message):
         STANDALONE_ACTIVITY_OPERATOR_COMMANDS_FIELD_NUMBER: builtins.int
         STANDALONE_NEXUS_OPERATION_BATCH_OPERATIONS_FIELD_NUMBER: builtins.int
         STANDALONE_NEXUS_OPERATION_NEXUS_HANDLER_CALLBACKS_FIELD_NUMBER: builtins.int
+        ACTIVITY_COMPLETION_WITH_START_FIELD_NUMBER: builtins.int
         eager_workflow_start: builtins.bool
         """True if the namespace supports eager workflow start."""
         sync_update: builtins.bool
@@ -109,6 +110,12 @@ class NamespaceInfo(google.protobuf.message.Message):
         """True if the namespace supports attaching NexusHandler-variant callbacks
         to standalone Nexus operations.
         """
+        activity_completion_with_start: builtins.bool
+        """True when workers can atomically report an Activity result and its Workflow commands.
+
+        (-- api-linter: core::0140::prepositions=disabled
+            aip.dev/not-precedent: Uses the name of the operation. --)
+        """
         def __init__(
             self,
             *,
@@ -131,10 +138,13 @@ class NamespaceInfo(google.protobuf.message.Message):
             standalone_activity_operator_commands: builtins.bool = ...,
             standalone_nexus_operation_batch_operations: builtins.bool = ...,
             standalone_nexus_operation_nexus_handler_callbacks: builtins.bool = ...,
+            activity_completion_with_start: builtins.bool = ...,
         ) -> None: ...
         def ClearField(
             self,
             field_name: typing.Literal[
+                "activity_completion_with_start",
+                b"activity_completion_with_start",
                 "async_update",
                 b"async_update",
                 "eager_workflow_start",

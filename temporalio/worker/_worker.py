@@ -132,6 +132,7 @@ class Worker:
         max_activities_per_second: float | None = None,
         max_task_queue_activities_per_second: float | None = None,
         max_eager_activity_reservations_per_workflow_task: int = 3,
+        activity_completion_with_start: bool = False,
         graceful_shutdown_timeout: timedelta = timedelta(),
         plugin_shutdown_timeout: timedelta | None = timedelta(seconds=60),
         workflow_failure_exception_types: Sequence[type[BaseException]] = [],
@@ -271,6 +272,10 @@ class Worker:
                 completing a workflow task. The default is 3 and the value must
                 be positive. To disable eager activity execution, set
                 ``disable_eager_activity_execution`` to ``True``.
+            activity_completion_with_start: Opt in to atomically committing an
+                Activity result and its cached Workflow's next commands when
+                supported by the server. Ineligible completions use the normal
+                Activity completion path.
             graceful_shutdown_timeout: Amount of time after shutdown is called
                 that activities are given to complete before their tasks are
                 cancelled.
@@ -380,6 +385,7 @@ class Worker:
             max_activities_per_second=max_activities_per_second,
             max_task_queue_activities_per_second=max_task_queue_activities_per_second,
             max_eager_activity_reservations_per_workflow_task=max_eager_activity_reservations_per_workflow_task,
+            activity_completion_with_start=activity_completion_with_start,
             graceful_shutdown_timeout=graceful_shutdown_timeout,
             plugin_shutdown_timeout=plugin_shutdown_timeout,
             workflow_failure_exception_types=workflow_failure_exception_types,
@@ -729,6 +735,14 @@ class Worker:
                 # blocks can then run inside an activation of a different
                 # workflow and add commands to it.
                 evict_cached_workflows_on_shutdown=True,
+                workflow_types_to_local_execution_options=(
+                    self._workflow_worker.local_execution_options()
+                    if self._workflow_worker is not None
+                    else {}
+                ),
+                activity_completion_with_start=config.get(
+                    "activity_completion_with_start", False
+                ),
             ),
         )
 
@@ -1059,6 +1073,7 @@ class WorkerConfig(TypedDict, total=False):
     max_activities_per_second: float | None
     max_task_queue_activities_per_second: float | None
     max_eager_activity_reservations_per_workflow_task: int
+    activity_completion_with_start: bool
     graceful_shutdown_timeout: timedelta
     plugin_shutdown_timeout: timedelta | None
     workflow_failure_exception_types: Sequence[type[BaseException]]
