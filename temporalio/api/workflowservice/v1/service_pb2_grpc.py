@@ -108,6 +108,11 @@ class WorkflowServiceStub(object):
             request_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedRequest.SerializeToString,
             response_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedResponse.FromString,
         )
+        self.RespondActivityTaskCompletedWithStart = channel.unary_unary(
+            "/temporal.api.workflowservice.v1.WorkflowService/RespondActivityTaskCompletedWithStart",
+            request_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedWithStartRequest.SerializeToString,
+            response_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedWithStartResponse.FromString,
+        )
         self.RespondActivityTaskCompletedById = channel.unary_unary(
             "/temporal.api.workflowservice.v1.WorkflowService/RespondActivityTaskCompletedById",
             request_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedByIdRequest.SerializeToString,
@@ -855,6 +860,17 @@ class WorkflowServiceServicer(object):
         For workflow activities, this results in a new `ACTIVITY_TASK_COMPLETED` event being written to the workflow history
         and a new workflow task created for the workflow. Fails with `NotFound` if the task token is
         no longer valid due to activity timeout, already being completed, or never having existed.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details("Method not implemented!")
+        raise NotImplementedError("Method not implemented!")
+
+    def RespondActivityTaskCompletedWithStart(self, request, context):
+        """Atomically records an Activity result and the commands produced by the Workflow in response.
+        FailedPrecondition means neither was committed and the Activity can be completed normally.
+
+        (-- api-linter: core::0136::prepositions=disabled
+        aip.dev/not-precedent: "With" names the atomic operation. --)
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details("Method not implemented!")
@@ -2006,6 +2022,11 @@ def add_WorkflowServiceServicer_to_server(servicer, server):
             request_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedRequest.FromString,
             response_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedResponse.SerializeToString,
         ),
+        "RespondActivityTaskCompletedWithStart": grpc.unary_unary_rpc_method_handler(
+            servicer.RespondActivityTaskCompletedWithStart,
+            request_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedWithStartRequest.FromString,
+            response_serializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedWithStartResponse.SerializeToString,
+        ),
         "RespondActivityTaskCompletedById": grpc.unary_unary_rpc_method_handler(
             servicer.RespondActivityTaskCompletedById,
             request_deserializer=temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedByIdRequest.FromString,
@@ -3017,6 +3038,35 @@ class WorkflowService(object):
             "/temporal.api.workflowservice.v1.WorkflowService/RespondActivityTaskCompleted",
             temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedRequest.SerializeToString,
             temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+        )
+
+    @staticmethod
+    def RespondActivityTaskCompletedWithStart(
+        request,
+        target,
+        options=(),
+        channel_credentials=None,
+        call_credentials=None,
+        insecure=False,
+        compression=None,
+        wait_for_ready=None,
+        timeout=None,
+        metadata=None,
+    ):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            "/temporal.api.workflowservice.v1.WorkflowService/RespondActivityTaskCompletedWithStart",
+            temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedWithStartRequest.SerializeToString,
+            temporal_dot_api_dot_workflowservice_dot_v1_dot_request__response__pb2.RespondActivityTaskCompletedWithStartResponse.FromString,
             options,
             channel_credentials,
             insecure,

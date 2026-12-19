@@ -1,4 +1,5 @@
 from .request_response_pb2 import (
+    ActivityWorkflowContinuation,
     CountActivityExecutionsRequest,
     CountActivityExecutionsResponse,
     CountNexusOperationExecutionsRequest,
@@ -111,6 +112,7 @@ from .request_response_pb2 import (
     ListWorkflowExecutionsResponse,
     ListWorkflowRulesRequest,
     ListWorkflowRulesResponse,
+    LocalExecutionActivityHandoff,
     PatchScheduleRequest,
     PatchScheduleResponse,
     PauseActivityExecutionRequest,
@@ -165,6 +167,8 @@ from .request_response_pb2 import (
     RespondActivityTaskCompletedByIdResponse,
     RespondActivityTaskCompletedRequest,
     RespondActivityTaskCompletedResponse,
+    RespondActivityTaskCompletedWithStartRequest,
+    RespondActivityTaskCompletedWithStartResponse,
     RespondActivityTaskFailedByIdRequest,
     RespondActivityTaskFailedByIdResponse,
     RespondActivityTaskFailedRequest,
@@ -248,6 +252,7 @@ from .request_response_pb2 import (
 )
 
 __all__ = [
+    "ActivityWorkflowContinuation",
     "CountActivityExecutionsRequest",
     "CountActivityExecutionsResponse",
     "CountNexusOperationExecutionsRequest",
@@ -360,6 +365,7 @@ __all__ = [
     "ListWorkflowExecutionsResponse",
     "ListWorkflowRulesRequest",
     "ListWorkflowRulesResponse",
+    "LocalExecutionActivityHandoff",
     "PatchScheduleRequest",
     "PatchScheduleResponse",
     "PauseActivityExecutionRequest",
@@ -414,6 +420,8 @@ __all__ = [
     "RespondActivityTaskCompletedByIdResponse",
     "RespondActivityTaskCompletedRequest",
     "RespondActivityTaskCompletedResponse",
+    "RespondActivityTaskCompletedWithStartRequest",
+    "RespondActivityTaskCompletedWithStartResponse",
     "RespondActivityTaskFailedByIdRequest",
     "RespondActivityTaskFailedByIdResponse",
     "RespondActivityTaskFailedRequest",

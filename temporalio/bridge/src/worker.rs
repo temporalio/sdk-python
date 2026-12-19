@@ -5,7 +5,7 @@ use prost::Message;
 use pyo3::exceptions::{PyException, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyTuple};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -66,6 +66,31 @@ pub struct WorkerConfig {
     storage_drivers: HashSet<String>,
     disable_payload_error_limit: bool,
     evict_cached_workflows_on_shutdown: bool,
+    workflow_types_to_local_execution_options: HashMap<String, LocalExecutionOptions>,
+    activity_completion_with_start: bool,
+}
+
+#[derive(FromPyObject)]
+struct LocalExecutionOptions {
+    disable_command_buffering: bool,
+    max_buffered_events: Option<usize>,
+    max_local_execution_time_micros: Option<u64>,
+    omit_completed_activity_inputs: bool,
+}
+
+impl From<LocalExecutionOptions> for temporalio_sdk_core::LocalExecutionOptions {
+    fn from(options: LocalExecutionOptions) -> Self {
+        Self::builder()
+            .disable_command_buffering(options.disable_command_buffering)
+            .maybe_max_buffered_events(options.max_buffered_events)
+            .maybe_max_local_execution_time(
+                options
+                    .max_local_execution_time_micros
+                    .map(Duration::from_micros),
+            )
+            .omit_completed_activity_inputs(options.omit_completed_activity_inputs)
+            .build()
+    }
 }
 
 #[derive(FromPyObject)]
@@ -783,6 +808,13 @@ fn convert_worker_config(
         )
         .disable_payload_error_limit(conf.disable_payload_error_limit)
         .evict_cached_workflows_on_shutdown(conf.evict_cached_workflows_on_shutdown)
+        .workflow_types_to_local_execution_options(
+            conf.workflow_types_to_local_execution_options
+                .into_iter()
+                .map(|(name, options)| (name, options.into()))
+                .collect(),
+        )
+        .activity_completion_with_start(conf.activity_completion_with_start)
         .build()
         .map_err(|err| PyValueError::new_err(format!("Invalid worker config: {err}")))
 }

@@ -767,6 +767,15 @@ impl ClientRef {
                         respond_activity_task_completed_by_id
                     )
                 }
+                "respond_activity_task_completed_with_start" => {
+                    rpc_call!(
+                        connection,
+                        call,
+                        WorkflowService,
+                        workflow_service,
+                        respond_activity_task_completed_with_start
+                    )
+                }
                 "respond_activity_task_failed" => {
                     rpc_call!(
                         connection,

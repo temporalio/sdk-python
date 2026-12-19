@@ -10,6 +10,7 @@ import typing
 import google.protobuf.descriptor
 import google.protobuf.internal.containers
 import google.protobuf.message
+import google.protobuf.timestamp_pb2
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -17,10 +18,47 @@ DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    @typing.final
+    class LocalExecutionActivation(google.protobuf.message.Message):
+        DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+        WORKFLOW_TIME_FIELD_NUMBER: builtins.int
+        EVENT_IDS_FIELD_NUMBER: builtins.int
+        @property
+        def workflow_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
+            """Workflow time observed by workflow code during this activation, supplied by the SDK."""
+
+        @property
+        def event_ids(
+            self,
+        ) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[
+            builtins.int
+        ]:
+            """Outcome events delivered together, in delivery order. Populated by the server in history;
+            the SDK leaves this unset in the completion request.
+            """
+
+        def __init__(
+            self,
+            *,
+            workflow_time: google.protobuf.timestamp_pb2.Timestamp | None = ...,
+            event_ids: collections.abc.Iterable[builtins.int] | None = ...,
+        ) -> None: ...
+        def HasField(
+            self, field_name: typing.Literal["workflow_time", b"workflow_time"]
+        ) -> builtins.bool: ...
+        def ClearField(
+            self,
+            field_name: typing.Literal[
+                "event_ids", b"event_ids", "workflow_time", b"workflow_time"
+            ],
+        ) -> None: ...
+
     CORE_USED_FLAGS_FIELD_NUMBER: builtins.int
     LANG_USED_FLAGS_FIELD_NUMBER: builtins.int
     SDK_NAME_FIELD_NUMBER: builtins.int
     SDK_VERSION_FIELD_NUMBER: builtins.int
+    LOCAL_EXECUTION_ACTIVATIONS_FIELD_NUMBER: builtins.int
     sdk_name: builtins.str
     """Name of the SDK that processed the task. This is usually something like "temporal-go" and is
     usually the same as client-name gRPC header. This should only be set if its value changed
@@ -71,6 +109,17 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
             aip.dev/not-precedent: These really shouldn't have negative values. --)
         """
 
+    @property
+    def local_execution_activations(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___WorkflowTaskCompletedMetadata.LocalExecutionActivation
+    ]:
+        """In delivery order, the activations that resumed workflow code with outcomes from locally
+        executed Activities or timers inside this Workflow Task. The server writes the event IDs for
+        each activation by resolving the local_execution_activation_index on the outcome commands.
+        """
+
     def __init__(
         self,
         *,
@@ -78,6 +127,10 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
         lang_used_flags: collections.abc.Iterable[builtins.int] | None = ...,
         sdk_name: builtins.str = ...,
         sdk_version: builtins.str = ...,
+        local_execution_activations: collections.abc.Iterable[
+            global___WorkflowTaskCompletedMetadata.LocalExecutionActivation
+        ]
+        | None = ...,
     ) -> None: ...
     def ClearField(
         self,
@@ -86,6 +139,8 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
             b"core_used_flags",
             "lang_used_flags",
             b"lang_used_flags",
+            "local_execution_activations",
+            b"local_execution_activations",
             "sdk_name",
             b"sdk_name",
             "sdk_version",

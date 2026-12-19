@@ -6,7 +6,7 @@ Nothing in this module should be considered stable. The API may change.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import (
     TypeAlias,
 )
@@ -29,6 +29,16 @@ from temporalio.bridge.temporal_sdk_bridge import (
     PollShutdownError,  # type: ignore # noqa: F401
 )
 from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
+
+
+@dataclass
+class LocalExecutionOptions:
+    """Python representation of Core's Local Execution checkpoint policy."""
+
+    disable_command_buffering: bool
+    max_buffered_events: int | None
+    max_local_execution_time_micros: int | None
+    omit_completed_activity_inputs: bool
 
 
 @dataclass
@@ -60,6 +70,10 @@ class WorkerConfig:
     storage_drivers: set[str]
     disable_payload_error_limit: bool
     evict_cached_workflows_on_shutdown: bool
+    workflow_types_to_local_execution_options: dict[str, LocalExecutionOptions] = field(
+        default_factory=dict
+    )
+    activity_completion_with_start: bool = False
 
 
 @dataclass

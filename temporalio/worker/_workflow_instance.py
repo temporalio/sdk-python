@@ -1667,6 +1667,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         summary: str | None = None,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
         priority: temporalio.common.Priority = temporalio.common.Priority.default,
+        allow_local_execution: bool = False,
     ) -> temporalio.workflow.ActivityHandle[Any]:
         self._assert_not_read_only("start activity")
         # Get activity definition if it's callable
@@ -1705,6 +1706,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 summary=summary,
                 event_groups=event_groups,
                 priority=priority,
+                allow_local_execution=allow_local_execution,
             )
         )
 
@@ -2012,6 +2014,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         *,
         summary: str | None = None,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
+        allow_local_execution: bool = False,
     ) -> None:
         user_metadata = (
             temporalio.api.sdk.v1.UserMetadata(
@@ -2025,7 +2028,11 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         fut = self.create_future()
         timer_handle = self._timer_impl(
             duration,
-            _TimerOptions(user_metadata=user_metadata, event_group_markers=markers),
+            _TimerOptions(
+                user_metadata=user_metadata,
+                event_group_markers=markers,
+                allow_local_execution=allow_local_execution,
+            ),
             lambda: fut.set_result(None) if not fut.done() else None,
         )
         fut.add_done_callback(
@@ -3553,6 +3560,7 @@ class _WorkflowOutboundImpl(
 class _TimerOptions:
     user_metadata: temporalio.api.sdk.v1.UserMetadata | None = None
     event_group_markers: Sequence[temporalio.api.sdk.v1.EventGroupMarker] | None = None
+    allow_local_execution: bool = False
 
 
 _TimerOptionsCtxVar: contextvars.ContextVar[_TimerOptions] = contextvars.ContextVar(
@@ -3585,6 +3593,7 @@ class _TimerHandle(asyncio.TimerHandle):
             command.user_metadata.CopyFrom(self._options.user_metadata)
         command.event_group_markers.extend(self._options.event_group_markers or ())
         command.start_timer.start_to_fire_timeout.FromNanoseconds(int(delay * 1e9))
+        command.start_timer.allow_local_execution = self._options.allow_local_execution
 
     def _apply_cancel_command(
         self,
@@ -3740,11 +3749,19 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
             command.schedule_activity.do_not_eagerly_execute = (
                 self._input.disable_eager_execution
             )
+            command.schedule_activity.allow_local_execution = (
+                self._input.allow_local_execution
+            )
             if self._input.versioning_intent:
                 command.schedule_activity.versioning_intent = (
                     self._input.versioning_intent._to_proto()
                 )
-            if self._input.priority:
+            # An empty message counts as explicitly set priority in Core and
+            # would disqualify this Activity from Local Execution.
+            if (
+                self._input.priority
+                and self._input.priority != temporalio.common.Priority.default
+            ):
                 command.schedule_activity.priority.CopyFrom(
                     self._input.priority._to_proto()
                 )

@@ -366,8 +366,11 @@ class StartTimer(google.protobuf.message.Message):
 
     SEQ_FIELD_NUMBER: builtins.int
     START_TO_FIRE_TIMEOUT_FIELD_NUMBER: builtins.int
+    ALLOW_LOCAL_EXECUTION_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number, used as the operation identifier"""
+    allow_local_execution: builtins.bool
+    """Permission to arm this timer before the Workflow Task completion is recorded."""
     @property
     def start_to_fire_timeout(self) -> google.protobuf.duration_pb2.Duration: ...
     def __init__(
@@ -375,6 +378,7 @@ class StartTimer(google.protobuf.message.Message):
         *,
         seq: builtins.int = ...,
         start_to_fire_timeout: google.protobuf.duration_pb2.Duration | None = ...,
+        allow_local_execution: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -383,7 +387,12 @@ class StartTimer(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "seq", b"seq", "start_to_fire_timeout", b"start_to_fire_timeout"
+            "allow_local_execution",
+            b"allow_local_execution",
+            "seq",
+            b"seq",
+            "start_to_fire_timeout",
+            b"start_to_fire_timeout",
         ],
     ) -> None: ...
 
@@ -446,6 +455,7 @@ class ScheduleActivity(google.protobuf.message.Message):
     DO_NOT_EAGERLY_EXECUTE_FIELD_NUMBER: builtins.int
     VERSIONING_INTENT_FIELD_NUMBER: builtins.int
     PRIORITY_FIELD_NUMBER: builtins.int
+    ALLOW_LOCAL_EXECUTION_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number, used as the operation identifier"""
     activity_id: builtins.str
@@ -463,6 +473,10 @@ class ScheduleActivity(google.protobuf.message.Message):
         temporalio.bridge.proto.common.common_pb2.VersioningIntent.ValueType
     )
     """Whether this activity should run on a worker with a compatible build id or not."""
+    allow_local_execution: builtins.bool
+    """Permission to start this regular Activity before the Workflow Task completion is recorded.
+    Does not apply when the Activity requires server-side dispatch features.
+    """
     @property
     def headers(
         self,
@@ -536,6 +550,7 @@ class ScheduleActivity(google.protobuf.message.Message):
         do_not_eagerly_execute: builtins.bool = ...,
         versioning_intent: temporalio.bridge.proto.common.common_pb2.VersioningIntent.ValueType = ...,
         priority: temporalio.api.common.v1.message_pb2.Priority | None = ...,
+        allow_local_execution: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -561,6 +576,8 @@ class ScheduleActivity(google.protobuf.message.Message):
             b"activity_id",
             "activity_type",
             b"activity_type",
+            "allow_local_execution",
+            b"allow_local_execution",
             "arguments",
             b"arguments",
             "cancellation_type",

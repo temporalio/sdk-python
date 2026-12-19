@@ -99,6 +99,7 @@ from ._context import (
 )
 from ._definition import (
     DynamicWorkflowConfig,
+    LocalExecutionOptions,
     _Definition,
     _is_unbound_method_on_cls,
     _parameters_identical_up_to_naming,
@@ -233,6 +234,7 @@ __all__ = [
     "uuid7",
     "wait_condition",
     "DynamicWorkflowConfig",
+    "LocalExecutionOptions",
     "defn",
     "dynamic_config",
     "init",

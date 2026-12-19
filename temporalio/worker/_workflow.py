@@ -11,7 +11,7 @@ import sys
 import threading
 from collections.abc import Awaitable, Callable, MutableMapping, Sequence
 from dataclasses import dataclass
-from datetime import timezone
+from datetime import timedelta, timezone
 from types import TracebackType
 
 import temporalio.api.common.v1
@@ -856,6 +856,24 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 issubclass(temporalio.workflow.NondeterminismError, typ)
                 for typ in v.failure_exception_types
             )
+        }
+
+    def local_execution_options(
+        self,
+    ) -> dict[str, temporalio.bridge.worker.LocalExecutionOptions]:
+        return {
+            name: temporalio.bridge.worker.LocalExecutionOptions(
+                disable_command_buffering=options.disable_command_buffering,
+                max_buffered_events=options.max_buffered_events,
+                max_local_execution_time_micros=(
+                    options.max_local_execution_time // timedelta(microseconds=1)
+                    if options.max_local_execution_time is not None
+                    else None
+                ),
+                omit_completed_activity_inputs=options.omit_completed_activity_inputs,
+            )
+            for name, definition in self._workflows.items()
+            if (options := definition.local_execution) is not None
         }
 
 

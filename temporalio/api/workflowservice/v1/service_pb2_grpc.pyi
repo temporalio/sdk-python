@@ -240,6 +240,17 @@ class WorkflowServiceStub:
     no longer valid due to activity timeout, already being completed, or never having existed.
     """
 
+    RespondActivityTaskCompletedWithStart: grpc.UnaryUnaryMultiCallable[
+        temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartRequest,
+        temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartResponse,
+    ]
+    """Atomically records an Activity result and the commands produced by the Workflow in response.
+    FailedPrecondition means neither was committed and the Activity can be completed normally.
+
+    (-- api-linter: core::0136::prepositions=disabled
+        aip.dev/not-precedent: "With" names the atomic operation. --)
+    """
+
     RespondActivityTaskCompletedById: grpc.UnaryUnaryMultiCallable[
         temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedByIdRequest,
         temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedByIdResponse,
@@ -1516,6 +1527,17 @@ class WorkflowServiceAsyncStub:
     For workflow activities, this results in a new `ACTIVITY_TASK_COMPLETED` event being written to the workflow history
     and a new workflow task created for the workflow. Fails with `NotFound` if the task token is
     no longer valid due to activity timeout, already being completed, or never having existed.
+    """
+
+    RespondActivityTaskCompletedWithStart: grpc.aio.UnaryUnaryMultiCallable[
+        temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartRequest,
+        temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartResponse,
+    ]
+    """Atomically records an Activity result and the commands produced by the Workflow in response.
+    FailedPrecondition means neither was committed and the Activity can be completed normally.
+
+    (-- api-linter: core::0136::prepositions=disabled
+        aip.dev/not-precedent: "With" names the atomic operation. --)
     """
 
     RespondActivityTaskCompletedById: grpc.aio.UnaryUnaryMultiCallable[
@@ -2906,6 +2928,24 @@ class WorkflowServiceServicer(metaclass=abc.ABCMeta):
         For workflow activities, this results in a new `ACTIVITY_TASK_COMPLETED` event being written to the workflow history
         and a new workflow task created for the workflow. Fails with `NotFound` if the task token is
         no longer valid due to activity timeout, already being completed, or never having existed.
+        """
+
+    @abc.abstractmethod
+    def RespondActivityTaskCompletedWithStart(
+        self,
+        request: temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartRequest,
+        context: _ServicerContext,
+    ) -> typing.Union[
+        temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartResponse,
+        collections.abc.Awaitable[
+            temporalio.api.workflowservice.v1.request_response_pb2.RespondActivityTaskCompletedWithStartResponse
+        ],
+    ]:
+        """Atomically records an Activity result and the commands produced by the Workflow in response.
+        FailedPrecondition means neither was committed and the Activity can be completed normally.
+
+        (-- api-linter: core::0136::prepositions=disabled
+            aip.dev/not-precedent: "With" names the atomic operation. --)
         """
 
     @abc.abstractmethod
