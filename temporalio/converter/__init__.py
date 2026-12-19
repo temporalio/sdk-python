@@ -9,9 +9,11 @@ from temporalio.converter._extstore import (
     StorageDriver,
     StorageDriverActivityInfo,
     StorageDriverClaim,
+    StorageDriverNexusInfo,
     StorageDriverRetrieveContext,
     StorageDriverSelectContext,
     StorageDriverStoreContext,
+    StorageDriverTargetInfo,
     StorageDriverWorkflowInfo,
     StorageWarning,
 )
@@ -20,6 +22,7 @@ from temporalio.converter._failure_converter import (
     DefaultFailureConverterWithEncodedAttributes,
     FailureConverter,
 )
+from temporalio.converter._payload_cache import InMemoryPayloadCache, PayloadCache
 from temporalio.converter._payload_codec import PayloadCodec
 from temporalio.converter._payload_converter import (
     AdvancedJSONEncoder,
@@ -59,12 +62,16 @@ from temporalio.converter._serialization_context import (
 __all__ = [
     "ActivitySerializationContext",
     "ExternalStorage",
+    "InMemoryPayloadCache",
+    "PayloadCache",
     "StorageDriver",
     "StorageDriverActivityInfo",
     "StorageDriverClaim",
+    "StorageDriverNexusInfo",
     "StorageDriverRetrieveContext",
     "StorageDriverSelectContext",
     "StorageDriverStoreContext",
+    "StorageDriverTargetInfo",
     "StorageDriverWorkflowInfo",
     "StorageWarning",
     "AdvancedJSONEncoder",

@@ -74,6 +74,31 @@ class FailingEncodePayloadCodec(PayloadCodec):
         return list(payloads)
 
 
+class SlowToStopEncodePayloadCodec(PayloadCodec):
+    def __init__(self) -> None:
+        self.send_started = asyncio.Event()
+        self.close_started = asyncio.Event()
+
+    async def encode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        if self.send_started.is_set():
+            return list(payloads)
+
+        self.send_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.close_started.set()
+            await asyncio.Event().wait()
+        return list(payloads)
+
+    async def decode(
+        self, payloads: Sequence[temporalio.api.common.v1.Payload]
+    ) -> list[temporalio.api.common.v1.Payload]:
+        return list(payloads)
+
+
 # ---------------------------------------------------------------------------
 # Test workflows (must be module-level, not local classes)
 # ---------------------------------------------------------------------------
@@ -1226,6 +1251,76 @@ async def test_context_manager_flushes_on_exit(client: Client) -> None:
             assert items[i].data == f"item-{i}".encode()
 
         await handle.signal(FlushOnExitWorkflow.close)
+
+
+@pytest.mark.asyncio
+async def test_context_manager_exit_propagates_outer_cancellation(
+    client: Client,
+) -> None:
+    async with new_worker(client, BasicWorkflowStreamWorkflow) as worker:
+        handle = await client.start_workflow(
+            BasicWorkflowStreamWorkflow.run,
+            id=f"workflow-stream-exit-cancel-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        codec = SlowToStopEncodePayloadCodec()
+        config = client.config()
+        config["data_converter"] = DataConverter(payload_codec=codec)
+        stream = WorkflowStreamClient.create(Client(**config), handle.id)
+
+        async def publish_then_close() -> None:
+            async with stream:
+                stream.topic("events", type=bytes).publish(b"item", force_flush=True)
+                await codec.send_started.wait()
+
+        task = asyncio.create_task(publish_then_close())
+        await asyncio.wait_for(codec.close_started.wait(), timeout=5)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        await handle.signal(BasicWorkflowStreamWorkflow.close)
+
+
+@pytest.mark.asyncio
+async def test_context_manager_flushes_on_exit_after_cancellation(
+    client: Client,
+) -> None:
+    """A cancel in the body of ``async with`` still flushes the buffer on exit."""
+    count = 5
+    async with new_worker(client, BasicWorkflowStreamWorkflow) as worker:
+        handle = await client.start_workflow(
+            BasicWorkflowStreamWorkflow.run,
+            id=f"workflow-stream-exit-flush-cancel-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        stream = WorkflowStreamClient.create(
+            client, handle.id, batch_interval=timedelta(seconds=60)
+        )
+        published = asyncio.Event()
+
+        async def publish_then_wait() -> None:
+            async with stream:
+                topic = stream.topic("events", type=bytes)
+                for i in range(count):
+                    topic.publish(f"item-{i}".encode())
+                published.set()
+                await asyncio.Event().wait()
+
+        task = asyncio.create_task(publish_then_wait())
+        await asyncio.wait_for(published.wait(), timeout=5)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        items = await collect_items(client, handle, None, 0, count, timeout=15.0)
+        assert [item.data for item in items] == [
+            f"item-{i}".encode() for i in range(count)
+        ]
+
+        await handle.signal(BasicWorkflowStreamWorkflow.close)
 
 
 @pytest.mark.asyncio

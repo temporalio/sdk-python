@@ -14,6 +14,7 @@ import google.protobuf.timestamp_pb2
 import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.failed_cause_pb2
 import temporalio.api.failure.v1.message_pb2
+import temporalio.bridge.proto.common.common_pb2
 
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
@@ -253,6 +254,7 @@ class DoBackoff(google.protobuf.message.Message):
     ATTEMPT_FIELD_NUMBER: builtins.int
     BACKOFF_DURATION_FIELD_NUMBER: builtins.int
     ORIGINAL_SCHEDULE_TIME_FIELD_NUMBER: builtins.int
+    LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
     attempt: builtins.int
     """The attempt number that lang should provide when scheduling the retry. If the LA failed
     on attempt 4 and we told lang to back off with a timer, this number will be 5.
@@ -265,18 +267,30 @@ class DoBackoff(google.protobuf.message.Message):
         to the retry LA.
         """
 
+    @property
+    def local_activity_origin(
+        self,
+    ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
+        """The origin of this local activity. Lang must pass it to the retry that it schedules after
+        the backoff, so all attempts keep the same origin.
+        """
+
     def __init__(
         self,
         *,
         attempt: builtins.int = ...,
         backoff_duration: google.protobuf.duration_pb2.Duration | None = ...,
         original_schedule_time: google.protobuf.timestamp_pb2.Timestamp | None = ...,
+        local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
             "backoff_duration",
             b"backoff_duration",
+            "local_activity_origin",
+            b"local_activity_origin",
             "original_schedule_time",
             b"original_schedule_time",
         ],
@@ -288,6 +302,8 @@ class DoBackoff(google.protobuf.message.Message):
             b"attempt",
             "backoff_duration",
             b"backoff_duration",
+            "local_activity_origin",
+            b"local_activity_origin",
             "original_schedule_time",
             b"original_schedule_time",
         ],

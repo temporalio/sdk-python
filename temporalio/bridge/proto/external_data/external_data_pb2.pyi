@@ -11,6 +11,8 @@ import google.protobuf.duration_pb2
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
+import temporalio.bridge.proto.common.common_pb2
+
 DESCRIPTOR: google.protobuf.descriptor.FileDescriptor
 
 @typing.final
@@ -30,6 +32,8 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
     BACKOFF_FIELD_NUMBER: builtins.int
     ORIGINAL_SCHEDULE_TIME_FIELD_NUMBER: builtins.int
     ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
+    ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
     seq: builtins.int
     attempt: builtins.int
     """The number of attempts at execution before we recorded this result. Typically starts at 1,
@@ -41,6 +45,12 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
     """Position, within the workflow task, of the activation this resolution was delivered in.
     Replay must deliver resolutions in the same activations because workflow code can branch on
     which handles are ready. Absent in markers written by Core versions that predate this field.
+    """
+    activation_sub_index: builtins.int
+    """The position of this resolution among the Stream results and Local Activity resolutions of
+    its activation, counted from 0. A replay delivers the resolution at this position.
+    In a Workflow Task without any Stream marker, a replay ignores it and queues the resolutions
+    in marker order.
     """
     @property
     def complete_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
@@ -62,6 +72,12 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         schedule-to-close timeouts when timer-based backoffs are used
         """
 
+    @property
+    def local_activity_origin(
+        self,
+    ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
+        """Replay of a backoff must give the retry its original scheduling identity."""
+
     def __init__(
         self,
         *,
@@ -73,18 +89,27 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         backoff: google.protobuf.duration_pb2.Duration | None = ...,
         original_schedule_time: google.protobuf.timestamp_pb2.Timestamp | None = ...,
         activation_index: builtins.int | None = ...,
+        local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
+        | None = ...,
+        activation_sub_index: builtins.int | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
             "_activation_index",
             b"_activation_index",
+            "_activation_sub_index",
+            b"_activation_sub_index",
             "activation_index",
             b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
             "backoff",
             b"backoff",
             "complete_time",
             b"complete_time",
+            "local_activity_origin",
+            b"local_activity_origin",
             "original_schedule_time",
             b"original_schedule_time",
         ],
@@ -94,8 +119,12 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
         field_name: typing.Literal[
             "_activation_index",
             b"_activation_index",
+            "_activation_sub_index",
+            b"_activation_sub_index",
             "activation_index",
             b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
             "activity_id",
             b"activity_id",
             "activity_type",
@@ -106,15 +135,23 @@ class LocalActivityMarkerData(google.protobuf.message.Message):
             b"backoff",
             "complete_time",
             b"complete_time",
+            "local_activity_origin",
+            b"local_activity_origin",
             "original_schedule_time",
             b"original_schedule_time",
             "seq",
             b"seq",
         ],
     ) -> None: ...
+    @typing.overload
     def WhichOneof(
         self, oneof_group: typing.Literal["_activation_index", b"_activation_index"]
     ) -> typing.Literal["activation_index"] | None: ...
+    @typing.overload
+    def WhichOneof(
+        self,
+        oneof_group: typing.Literal["_activation_sub_index", b"_activation_sub_index"],
+    ) -> typing.Literal["activation_sub_index"] | None: ...
 
 global___LocalActivityMarkerData = LocalActivityMarkerData
 

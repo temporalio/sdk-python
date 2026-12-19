@@ -255,7 +255,11 @@ class ApplicationError(_FailureDetails, FailureError):
 
 
 class CancelledError(_FailureDetails, FailureError):
-    """Error raised on workflow/activity cancellation."""
+    """Error raised on workflow/activity cancellation.
+
+    A workflow that raises this after its cancellation was requested completes
+    as cancelled with this error's details.
+    """
 
     def __init__(self, message: str = "Cancelled", *details: Any) -> None:
         """Initialize a cancelled error."""

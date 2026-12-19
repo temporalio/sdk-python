@@ -912,7 +912,9 @@ The following tasks, when cancelled, perform a Temporal cancellation:
 * Timers - when the task executing a timer is cancelled (whether started via sleep or timeout), the timer is cancelled
 
 When the workflow itself is requested to cancel, `Task.cancel` is called on the main workflow task. Therefore,
-`asyncio.CancelledError` can be caught in order to handle the cancel gracefully.
+`asyncio.CancelledError` can be caught in order to handle the cancel gracefully. To complete as cancelled with details,
+such as what the workflow cleaned up, raise `temporalio.exceptions.CancelledError` with them. Clients read them from the
+`CancelledError` cause of the `WorkflowFailureError`.
 
 Workflows follow `asyncio` cancellation rules exactly which can cause confusion among Python developers. Cancelling a
 task doesn't always cancel the thing it created. For example, given
@@ -1624,7 +1626,7 @@ Standalone Nexus Operations are in [Public Preview](https://docs.temporal.io/eva
 We aim to preserve backward compatibility and avoid breaking changes. See https://docs.temporal.io/nexus.
 
 To get started quickly using Nexus with Temporal, see the Python Nexus sample:
-https://github.com/temporalio/samples-python/tree/nexus/hello_nexus.
+https://github.com/temporalio/samples-python/tree/main/hello_nexus.
 
 
 Two types of Nexus operation are supported, each using a decorator:
@@ -1637,7 +1639,7 @@ Two types of Nexus operation are supported, each using a decorator:
 may do network I/O, but it must respond within 10 seconds.
 
 The following steps are an overview of the [Python Nexus sample](
-https://github.com/temporalio/samples-python/tree/nexus/hello_nexus).
+https://github.com/temporalio/samples-python/tree/main/hello_nexus).
 
 1. Create the caller and handler namespaces, and the Nexus endpoint. For example,
     ```
@@ -2158,11 +2160,11 @@ It should output:
 > **not** a claim that the SDK has passed a FIPS compliance audit or certification.
 
 FIPS 140-3 compliant cryptography is available as an **opt-in source build**. The published wheels are
-**not** FIPS compliant — they use the [`ring`](https://github.com/briansmith/ring) backend, which is not
-FIPS-validated. Because the crypto backend is chosen at compile time, FIPS cannot be enabled on a
-precompiled wheel: you must build the native extension yourself with `TEMPORALIO_FIPS=1`. When set, the
-build selects [`aws-lc-rs`](https://github.com/aws/aws-lc-rs) in FIPS mode (AWS-LC's FIPS 140-3 module)
-for the gRPC client (and the OTLP metric exporter, when enabled), in place of `ring`.
+**not** FIPS compliant. They use [`aws-lc-rs`](https://github.com/aws/aws-lc-rs) with the standard
+AWS-LC module, which is not FIPS-validated. Because the crypto module is chosen at compile time, FIPS
+cannot be enabled on a precompiled wheel: you must build the native extension yourself with
+`TEMPORALIO_FIPS=1`. When set, the build puts `aws-lc-rs` in FIPS mode (AWS-LC's FIPS 140-3 module) for
+the gRPC client (and the OTLP metric exporter, when enabled).
 
 Building `aws-lc-rs` in FIPS mode compiles AWS-LC from source, so in addition to the
 [Prepare](#prepare) prerequisites it requires **Go**, **CMake**, **Perl**, and a **C compiler**.
@@ -2249,9 +2251,11 @@ poe test -s --log-cli-level=DEBUG -k test_sync_activity_thread_cancel_caught
 
 #### Proto Generation and Testing
 
-Generate protobuf code:
+`poe gen-protos` runs Nexgen to generate the system Nexus bindings, so install the
+version that CI uses first:
 
-```
+```bash
+cargo install --locked nexgen --version 0.2.15 --features advanced --force
 poe gen-protos
 ```
 

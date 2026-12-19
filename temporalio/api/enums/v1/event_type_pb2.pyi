@@ -216,7 +216,7 @@ class _EventTypeEnumTypeWrapper(
     """An event that indicates that the previously paused workflow execution has been unpaused."""
     EVENT_TYPE_WORKFLOW_EXECUTION_TIME_SKIPPING_TRANSITIONED: _EventType.ValueType  # 60
     """Experimental.
-    An event that indicates time skipping advanced time or was disabled automatically after a bound was reached.
+    An event that indicates time skipping advanced time or was disabled automatically when the fast-forward completed.
     """
 
 class EventType(_EventType, metaclass=_EventTypeEnumTypeWrapper):
@@ -410,6 +410,6 @@ EVENT_TYPE_WORKFLOW_EXECUTION_UNPAUSED: EventType.ValueType  # 59
 """An event that indicates that the previously paused workflow execution has been unpaused."""
 EVENT_TYPE_WORKFLOW_EXECUTION_TIME_SKIPPING_TRANSITIONED: EventType.ValueType  # 60
 """Experimental.
-An event that indicates time skipping advanced time or was disabled automatically after a bound was reached.
+An event that indicates time skipping advanced time or was disabled automatically when the fast-forward completed.
 """
 global___EventType = EventType

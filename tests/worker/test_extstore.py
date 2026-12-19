@@ -3,10 +3,11 @@ import contextlib
 import dataclasses
 import json
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -18,10 +19,14 @@ import temporalio.bridge.proto.workflow_completion
 import temporalio.bridge.worker
 import temporalio.client
 import temporalio.converter
+import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.api.common.v1 import Payload
+from temporalio.api.enums.v1 import WorkflowTaskFailedCause
+from temporalio.api.history.v1 import WorkflowTaskFailedEventAttributes
 from temporalio.client import (
     Client,
+    WorkflowExecutionStatus,
     WorkflowFailureError,
     WorkflowHandle,
     WorkflowHistory,
@@ -30,6 +35,7 @@ from temporalio.common import RetryPolicy
 from temporalio.converter import (
     ActivitySerializationContext,
     ExternalStorage,
+    InMemoryPayloadCache,
     PayloadCodec,
     SerializationContext,
     StorageDriver,
@@ -42,11 +48,17 @@ from temporalio.converter import (
     WithSerializationContext,
     WorkflowSerializationContext,
 )
+from temporalio.converter._payload_cache import _PayloadCacheWithMetrics
 from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.runtime import MetricBuffer, Runtime, TelemetryConfig
 from temporalio.testing._workflow import WorkflowEnvironment
 from temporalio.worker import Replayer
-from tests.helpers import assert_task_fail_eventually, new_worker
-from tests.test_extstore import InMemoryTestDriver, RecordingPayloadCodec
+from tests.helpers import assert_eventually, new_worker
+from tests.test_extstore import (
+    InMemoryTestDriver,
+    RecordingPayloadCodec,
+    ReferenceFailingCodec,
+)
 
 
 @dataclass(frozen=True)
@@ -187,6 +199,31 @@ class BadTestDriver(InMemoryTestDriver):
         return await super().retrieve(context, claims)
 
 
+def _metric_buffer_runtime() -> tuple[MetricBuffer, Runtime]:
+    buffer = MetricBuffer(10000)
+    return buffer, Runtime(telemetry=TelemetryConfig(metrics=buffer))
+
+
+def _failure_reasons(buffer: MetricBuffer, metric_name: str) -> list[str]:
+    return [
+        str(update.attributes.get("failure_reason"))
+        for update in buffer.retrieve_updates()
+        if update.metric.name == metric_name
+    ]
+
+
+async def _first_workflow_task_failure(
+    handle: WorkflowHandle,
+) -> WorkflowTaskFailedEventAttributes:
+    async def check() -> WorkflowTaskFailedEventAttributes:
+        async for event in handle.fetch_history_events():
+            if event.HasField("workflow_task_failed_event_attributes"):
+                return event.workflow_task_failed_event_attributes
+        assert False, "Task failure not present"
+
+    return await assert_eventually(check)
+
+
 async def test_extstore_activity_input_no_retrieve(
     env: WorkflowEnvironment,
 ):
@@ -194,8 +231,10 @@ async def test_extstore_activity_input_no_retrieve(
     activity input, the activity fails and the workflow terminates with a
     WorkflowFailureError wrapping an ActivityError."""
     driver = BadTestDriver(no_retrieve=True)
+    buffer, runtime = _metric_buffer_runtime()
 
     client = await env.connect_client(
+        runtime=runtime,
         data_converter=dataclasses.replace(
             temporalio.converter.default(),
             external_storage=ExternalStorage(
@@ -226,7 +265,16 @@ async def test_extstore_activity_input_no_retrieve(
 
         assert isinstance(err.value.cause, ActivityError)
         assert isinstance(err.value.cause.cause, ApplicationError)
-        assert err.value.cause.cause.message == "Failed decoding arguments"
+        assert err.value.cause.cause.type == "ExternalStorageError"
+        assert err.value.cause.cause.message == "External storage retrieve failed"
+        assert isinstance(err.value.cause.cause.cause, ApplicationError)
+        assert (
+            err.value.cause.cause.cause.message
+            == "Driver 'bad-driver' returned 0 payloads, expected 1"
+        )
+    assert _failure_reasons(buffer, "temporal_activity_execution_failed") == [
+        "ExternalStorageError"
+    ]
 
 
 async def test_extstore_activity_result_no_store(
@@ -236,8 +284,10 @@ async def test_extstore_activity_result_no_store(
     exceeds the size threshold, the activity fails to complete and the workflow
     terminates with a WorkflowFailureError wrapping an ActivityError."""
     driver = BadTestDriver(no_store=True)
+    buffer, runtime = _metric_buffer_runtime()
 
     client = await env.connect_client(
+        runtime=runtime,
         data_converter=dataclasses.replace(
             temporalio.converter.default(),
             external_storage=ExternalStorage(
@@ -268,11 +318,17 @@ async def test_extstore_activity_result_no_store(
 
         assert isinstance(err.value.cause, ActivityError)
         assert isinstance(err.value.cause.cause, ApplicationError)
+        assert err.value.cause.cause.type == "ExternalStorageError"
+        assert err.value.cause.cause.message == "External storage store failed"
+        assert isinstance(err.value.cause.cause.cause, ApplicationError)
         assert (
-            err.value.cause.cause.message
+            err.value.cause.cause.cause.message
             == "Driver 'bad-driver' returned 0 claims, expected 1"
         )
-        assert err.value.cause.cause.type == "ValueError"
+        assert err.value.cause.cause.cause.type == "ValueError"
+    assert _failure_reasons(buffer, "temporal_activity_execution_failed") == [
+        "ExternalStorageError"
+    ]
 
 
 async def test_extstore_worker_missing_driver(
@@ -294,7 +350,8 @@ async def test_extstore_worker_missing_driver(
         ),
     )
 
-    worker_client = await env.connect_client()
+    buffer, runtime = _metric_buffer_runtime()
+    worker_client = await env.connect_client(runtime=runtime)
 
     async with new_worker(
         worker_client, ExtStoreWorkflow, activities=[ext_store_activity]
@@ -311,14 +368,185 @@ async def test_extstore_worker_missing_driver(
             task_queue=worker.task_queue,
         )
 
-        await assert_task_fail_eventually(handle)
+        failure = await _first_workflow_task_failure(handle)
+        assert (
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+        )
+        assert failure.failure.application_failure_info.type == "ExternalStorageError"
+        assert failure.failure.message.startswith("[TMPRL1105]")
+        await handle.terminate()
+    assert "ExternalStorageError" in _failure_reasons(
+        buffer, "temporal_workflow_task_execution_failed"
+    )
 
 
-async def test_extstore_payload_not_found_fails_workflow(
+async def test_extstore_workflow_result_no_store(
     env: WorkflowEnvironment,
 ):
-    """When a non-retryable ApplicationError is raised while retrieving workflow input,
-    the workflow must fail terminally (not retry as a task failure).
+    """When the driver's store returns no claims for a workflow result, the
+    workflow task fails because of external storage."""
+    buffer, runtime = _metric_buffer_runtime()
+    client = await env.connect_client(
+        runtime=runtime,
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            external_storage=ExternalStorage(
+                drivers=[BadTestDriver(no_store=True)],
+                payload_size_threshold=1024,
+            ),
+        ),
+    )
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="workflow input",
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=2000,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        failure = await _first_workflow_task_failure(handle)
+        assert (
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+        )
+        assert failure.failure.application_failure_info.type == "ExternalStorageError"
+        assert failure.failure.message == "External storage store failed"
+        assert (
+            failure.failure.cause.message
+            == "Driver 'bad-driver' returned 0 claims, expected 1"
+        )
+        await handle.terminate()
+    assert "ExternalStorageError" in _failure_reasons(
+        buffer, "temporal_workflow_task_execution_failed"
+    )
+
+
+async def _reference_codec_failure_client(
+    env: WorkflowEnvironment, runtime: Runtime, codec: PayloadCodec
+) -> temporalio.client.Client:
+    return await env.connect_client(
+        runtime=runtime,
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            payload_codec=codec,
+            external_storage=ExternalStorage(
+                drivers=[InMemoryTestDriver()], payload_size_threshold=1024
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "codec, workflow_input",
+    [
+        pytest.param(
+            ReferenceFailingCodec(),
+            ExtStoreWorkflowInput(
+                input_data="wi" * 1024,
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=10,
+            ),
+            id="input decode",
+        ),
+        pytest.param(
+            ReferenceFailingCodec(fail_encode=True),
+            ExtStoreWorkflowInput(
+                input_data="workflow input",
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=2000,
+            ),
+            id="result encode",
+        ),
+    ],
+)
+async def test_extstore_reference_codec_failure_fails_workflow_task(
+    env: WorkflowEnvironment,
+    codec: PayloadCodec,
+    workflow_input: ExtStoreWorkflowInput,
+):
+    """A codec failing on a reference fails the workflow task like a codec
+    failing on any other payload, not because of external storage."""
+    buffer, runtime = _metric_buffer_runtime()
+    client = await _reference_codec_failure_client(env, runtime, codec)
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            workflow_input,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        failure = await _first_workflow_task_failure(handle)
+        assert (
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_WORKFLOW_WORKER_UNHANDLED_FAILURE
+        )
+        assert "codec unavailable" in failure.failure.message
+        assert failure.failure.application_failure_info.type != "ExternalStorageError"
+        await handle.terminate()
+    assert set(_failure_reasons(buffer, "temporal_workflow_task_execution_failed")) == {
+        "WorkflowError"
+    }
+
+
+async def test_extstore_reference_codec_failure_fails_activity(
+    env: WorkflowEnvironment,
+):
+    """A codec failing on a reference in activity input fails the activity like
+    a codec failing on any other argument."""
+    buffer, runtime = _metric_buffer_runtime()
+    client = await _reference_codec_failure_client(
+        env, runtime, ReferenceFailingCodec()
+    )
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="workflow input",
+                activity_input_size=2000,
+                activity_output_size=10,
+                output_size=10,
+                max_activity_attempts=1,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+
+        assert isinstance(err.value.cause, ActivityError)
+        assert isinstance(err.value.cause.cause, ApplicationError)
+        assert err.value.cause.cause.message == "Failed decoding arguments"
+        assert isinstance(err.value.cause.cause.cause, ApplicationError)
+        assert err.value.cause.cause.cause.message == "codec unavailable"
+    assert _failure_reasons(buffer, "temporal_activity_execution_failed") == [
+        "ActivityError"
+    ]
+
+
+async def test_extstore_non_retryable_driver_error_fails_task(
+    env: WorkflowEnvironment,
+):
+    """A non-retryable ApplicationError raised while retrieving workflow input
+    fails the workflow task because of external storage, like any driver error.
     """
     client = await env.connect_client(
         data_converter=dataclasses.replace(
@@ -346,16 +574,20 @@ async def test_extstore_payload_not_found_fails_workflow(
             execution_timeout=timedelta(seconds=10),
         )
 
-        with pytest.raises(WorkflowFailureError) as exc_info:
-            await handle.result()
-
-        assert isinstance(exc_info.value.cause, ApplicationError)
+        failure = await _first_workflow_task_failure(handle)
         assert (
-            exc_info.value.cause.message
+            failure.cause
+            == WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+        )
+        assert failure.failure.message == "External storage retrieve failed"
+        assert (
+            failure.failure.cause.message
             == "Payload not found because the bucket does not exist."
         )
-        assert exc_info.value.cause.type == "BucketNotFoundError"
-        assert exc_info.value.cause.non_retryable is True
+        assert (
+            failure.failure.cause.application_failure_info.type == "BucketNotFoundError"
+        )
+        await handle.terminate()
 
 
 async def _run_extstore_workflow_and_fetch_history(
@@ -444,13 +676,18 @@ async def test_replay_extstore_history_succeeds_with_correct_extstore(
     ).replay_workflow(history)
 
 
-@pytest.mark.usefixtures("encode_storage_references")
-async def test_extstore_reference_payloads_codec_encoded_in_history(
+@pytest.mark.parametrize("encoded_references", [True, False])
+async def test_extstore_reference_payloads_in_history(
     env: WorkflowEnvironment,
+    request: pytest.FixtureRequest,
+    encoded_references: bool,
 ) -> None:
     """Every reference payload written to history by the client, workflow
     worker, and activity worker is codec-encoded and marked, and the history
-    replays."""
+    replays. With encoded writes off, each is a plain reference, as in histories
+    written before references were encoded, and is still resolved."""
+    if not encoded_references:
+        request.getfixturevalue("plain_storage_references")
     data_converter = dataclasses.replace(
         temporalio.converter.default(),
         payload_codec=RecordingPayloadCodec("binary/test-encoded"),
@@ -497,13 +734,282 @@ async def test_extstore_reference_payloads_codec_encoded_in_history(
             )
     assert len(reference_payloads) == 4
     for payload in reference_payloads:
-        assert payload.metadata["encoding"] == b"binary/test-encoded"
-        assert payload.metadata["__temporal_external_storage_reference"] == b"true"
+        if encoded_references:
+            assert payload.metadata["encoding"] == b"binary/test-encoded"
+            assert payload.metadata["__temporal_external_storage_reference"] == b"true"
+        else:
+            assert payload.metadata["encoding"] == b"json/protobuf"
+            assert "__temporal_external_storage_reference" not in payload.metadata
         assert payload.external_payloads[0].size_bytes > 0
 
     await Replayer(
         workflows=[ExtStoreWorkflow], data_converter=data_converter
     ).replay_workflow(history)
+
+
+class ContextKeyedCodec(PayloadCodec, WithSerializationContext):
+    """Only decodes a payload under the serialization context it was encoded
+    with, as a codec keyed by context does. Other payloads pass through, so a
+    reference decoded with the wrong context is not a reference."""
+
+    def __init__(self, context: SerializationContext | None = None) -> None:
+        # A workflow schedules an activity before it has an ID.
+        if isinstance(context, ActivitySerializationContext):
+            context = dataclasses.replace(context, activity_id=None)
+        self._context = repr(context).encode()
+
+    def with_context(self, context: SerializationContext) -> "ContextKeyedCodec":
+        return ContextKeyedCodec(context)
+
+    async def encode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        return [
+            Payload(
+                metadata={
+                    "encoding": b"binary/context-keyed",
+                    "context": self._context,
+                },
+                data=p.SerializeToString(),
+            )
+            for p in payloads
+        ]
+
+    async def decode(self, payloads: Sequence[Payload]) -> list[Payload]:
+        results = []
+        for p in payloads:
+            if (
+                p.metadata.get("encoding") != b"binary/context-keyed"
+                or p.metadata.get("context") != self._context
+            ):
+                results.append(p)
+                continue
+            inner = Payload()
+            inner.ParseFromString(p.data)
+            results.append(inner)
+        return results
+
+
+CONTEXT_KEYED_HEADER = "header-value"
+
+
+def _context_keyed_header() -> dict[str, Payload]:
+    return {
+        "h": temporalio.converter.default().payload_converter.to_payload(
+            CONTEXT_KEYED_HEADER
+        )
+    }
+
+
+def _assert_context_keyed_header(headers: Mapping[str, Payload]) -> None:
+    assert (
+        temporalio.converter.default().payload_converter.from_payload(headers["h"])
+        == CONTEXT_KEYED_HEADER
+    )
+
+
+@activity.defn
+async def context_keyed_activity(value: str) -> str:
+    return value
+
+
+@workflow.defn
+class ContextKeyedChildWorkflow:
+    @workflow.run
+    async def run(self, value: str) -> str:
+        return value
+
+
+@workflow.defn
+class ContextKeyedWorkflow:
+    def __init__(self) -> None:
+        self._signal: str | None = None
+
+    @workflow.run
+    async def run(self, value: str) -> list[str]:
+        activity_result = await workflow.execute_activity(
+            context_keyed_activity, value, start_to_close_timeout=timedelta(seconds=10)
+        )
+        local_activity_result = await workflow.execute_local_activity(
+            context_keyed_activity, value, start_to_close_timeout=timedelta(seconds=10)
+        )
+        child_result = await workflow.execute_child_workflow(
+            ContextKeyedChildWorkflow.run, value
+        )
+        await workflow.wait_condition(lambda: self._signal is not None)
+        assert self._signal is not None
+        return [activity_result, local_activity_result, child_result, self._signal]
+
+    @workflow.signal
+    def finish(self, value: str) -> None:
+        self._signal = value
+
+    @workflow.query
+    def echo(self, value: str) -> str:
+        return value
+
+    @workflow.update
+    def echo_update(self, value: str) -> str:
+        return value
+
+
+class ContextKeyedHeaderClientInterceptor(temporalio.client.Interceptor):
+    def intercept_client(
+        self, next: temporalio.client.OutboundInterceptor
+    ) -> temporalio.client.OutboundInterceptor:
+        return ContextKeyedHeaderClientOutboundInterceptor(next)
+
+
+class ContextKeyedHeaderClientOutboundInterceptor(
+    temporalio.client.OutboundInterceptor
+):
+    async def start_workflow(
+        self, input: temporalio.client.StartWorkflowInput
+    ) -> WorkflowHandle:
+        input.headers = _context_keyed_header()
+        return await super().start_workflow(input)
+
+    async def signal_workflow(
+        self, input: temporalio.client.SignalWorkflowInput
+    ) -> None:
+        input.headers = _context_keyed_header()
+        await super().signal_workflow(input)
+
+    async def query_workflow(self, input: temporalio.client.QueryWorkflowInput) -> Any:
+        input.headers = _context_keyed_header()
+        return await super().query_workflow(input)
+
+    async def start_workflow_update(
+        self, input: temporalio.client.StartWorkflowUpdateInput
+    ) -> temporalio.client.WorkflowUpdateHandle[Any]:
+        input.headers = _context_keyed_header()
+        return await super().start_workflow_update(input)
+
+
+class ContextKeyedHeaderWorkerInterceptor(temporalio.worker.Interceptor):
+    """Puts a header on every scheduled activity and child workflow, and checks
+    that each header arrives intact."""
+
+    def intercept_activity(
+        self, next: temporalio.worker.ActivityInboundInterceptor
+    ) -> temporalio.worker.ActivityInboundInterceptor:
+        return ContextKeyedHeaderActivityInboundInterceptor(
+            super().intercept_activity(next)
+        )
+
+    def workflow_interceptor_class(
+        self, input: temporalio.worker.WorkflowInterceptorClassInput
+    ) -> type[temporalio.worker.WorkflowInboundInterceptor] | None:
+        return ContextKeyedHeaderWorkflowInboundInterceptor
+
+
+class ContextKeyedHeaderActivityInboundInterceptor(
+    temporalio.worker.ActivityInboundInterceptor
+):
+    async def execute_activity(
+        self, input: temporalio.worker.ExecuteActivityInput
+    ) -> object:
+        _assert_context_keyed_header(input.headers)
+        return await super().execute_activity(input)
+
+
+class ContextKeyedHeaderWorkflowInboundInterceptor(
+    temporalio.worker.WorkflowInboundInterceptor
+):
+    def init(self, outbound: temporalio.worker.WorkflowOutboundInterceptor) -> None:
+        super().init(ContextKeyedHeaderWorkflowOutboundInterceptor(outbound))
+
+    async def execute_workflow(
+        self, input: temporalio.worker.ExecuteWorkflowInput
+    ) -> object:
+        _assert_context_keyed_header(input.headers)
+        return await super().execute_workflow(input)
+
+    async def handle_signal(self, input: temporalio.worker.HandleSignalInput) -> None:
+        _assert_context_keyed_header(input.headers)
+        await super().handle_signal(input)
+
+    async def handle_query(self, input: temporalio.worker.HandleQueryInput) -> Any:
+        _assert_context_keyed_header(input.headers)
+        return await super().handle_query(input)
+
+    async def handle_update_handler(
+        self, input: temporalio.worker.HandleUpdateInput
+    ) -> Any:
+        _assert_context_keyed_header(input.headers)
+        return await super().handle_update_handler(input)
+
+
+class ContextKeyedHeaderWorkflowOutboundInterceptor(
+    temporalio.worker.WorkflowOutboundInterceptor
+):
+    def start_activity(
+        self, input: temporalio.worker.StartActivityInput
+    ) -> workflow.ActivityHandle:
+        input.headers = _context_keyed_header()
+        return super().start_activity(input)
+
+    def start_local_activity(
+        self, input: temporalio.worker.StartLocalActivityInput
+    ) -> workflow.ActivityHandle:
+        input.headers = _context_keyed_header()
+        return super().start_local_activity(input)
+
+    async def start_child_workflow(
+        self, input: temporalio.worker.StartChildWorkflowInput
+    ) -> workflow.ChildWorkflowHandle:
+        input.headers = _context_keyed_header()
+        return await super().start_child_workflow(input)
+
+
+async def test_extstore_references_decode_with_the_context_they_were_encoded_with(
+    env: WorkflowEnvironment,
+) -> None:
+    """Every payload, headers included, is stored, and its reference is encoded
+    by a codec that only decodes under the context it encoded with, so the
+    workflow only completes if each reference is encoded and decoded with the
+    context of the request or event that carries it. Nothing is cached, so each
+    task replays the whole history."""
+    data_converter = dataclasses.replace(
+        temporalio.converter.default(),
+        payload_codec=ContextKeyedCodec(),
+        external_storage=ExternalStorage(
+            drivers=[InMemoryTestDriver()], payload_size_threshold=1
+        ),
+    )
+    client = await env.connect_client(
+        data_converter=data_converter,
+        interceptors=[ContextKeyedHeaderClientInterceptor()],
+    )
+    async with new_worker(
+        client,
+        ContextKeyedWorkflow,
+        ContextKeyedChildWorkflow,
+        activities=[context_keyed_activity],
+        interceptors=[ContextKeyedHeaderWorkerInterceptor()],
+        max_cached_workflows=0,
+    ) as worker:
+        handle = await client.start_workflow(
+            ContextKeyedWorkflow.run,
+            "value",
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            # A reference decoded with the wrong context fails the task until
+            # the run times out.
+            run_timeout=timedelta(seconds=30),
+        )
+        assert await handle.query(ContextKeyedWorkflow.echo, "query") == "query"
+        assert (
+            await handle.execute_update(ContextKeyedWorkflow.echo_update, "update")
+            == "update"
+        )
+        await handle.signal(ContextKeyedWorkflow.finish, "signal")
+        assert await handle.result() == ["value", "value", "value", "signal"]
+
+    history = await handle.fetch_history()
+    header = history.events[0].workflow_execution_started_event_attributes.header
+    assert header.fields["h"].metadata["encoding"] == b"binary/context-keyed"
+    assert (
+        header.fields["h"].metadata["__temporal_external_storage_reference"] == b"true"
+    )
 
 
 class ReferenceContextRecordingCodec(PayloadCodec, WithSerializationContext):
@@ -537,7 +1043,6 @@ class ReferenceContextRecordingCodec(PayloadCodec, WithSerializationContext):
         return await self._codec.decode(payloads)
 
 
-@pytest.mark.usefixtures("encode_storage_references")
 async def test_extstore_reference_payloads_use_payload_serialization_context(
     env: WorkflowEnvironment,
 ) -> None:
@@ -670,10 +1175,8 @@ async def test_replay_decodes_unencoded_references() -> None:
     await _replay_recorded_history(history, driver)
 
 
-async def test_replay_decodes_encoded_references_while_writing_them_is_off() -> None:
-    """A history whose references were codec-encoded and marked replays while
-    writing encoded references is off. It was recorded from this branch with
-    writing turned on, as a later release will write them."""
+async def test_replay_decodes_encoded_references() -> None:
+    """A history recorded with references codec-encoded and marked replays."""
     history, driver, references = _load_recorded_history("encoded_references")
     for reference in references:
         assert reference.metadata["encoding"] == b"binary/test-encoded"
@@ -705,12 +1208,9 @@ async def test_replay_extstore_history_fails_with_empty_driver(
             ),
         ),
     ).replay_workflow(history, raise_on_replay_failure=False)
-    # InMemoryTestDriver raises ApplicationError for absent keys.
-    # ApplicationError is re-raised without wrapping, so it propagates
-    # through decode_activation (before the workflow task runs).  The core SDK
-    # receives an activation failure, issues a FailWorkflow command, but the
-    # next history event is ActivityTaskScheduled — causing a NondeterminismError.
-    assert isinstance(result.replay_failure, workflow.NondeterminismError)
+    assert isinstance(result.replay_failure, RuntimeError)
+    assert not isinstance(result.replay_failure, workflow.NondeterminismError)
+    assert "External storage retrieve failed" in result.replay_failure.args[0]
 
 
 async def test_replay_extstore_activity_result_fails_without_extstore(
@@ -1063,6 +1563,7 @@ class ContextTrackingStorageDriver(StorageDriver):
     def __init__(self) -> None:
         self._storage: dict[str, bytes] = {}
         self.store_contexts: list[StorageDriverStoreContext] = []
+        self.stored_targets: dict[bytes, list[Any]] = {}
 
     def name(self) -> str:
         return "context-tracking"
@@ -1073,6 +1574,8 @@ class ContextTrackingStorageDriver(StorageDriver):
         payloads: Sequence[Payload],
     ) -> list[StorageDriverClaim]:
         self.store_contexts.append(context)
+        for payload in payloads:
+            self.stored_targets.setdefault(payload.data, []).append(context.target)
         claims: list[StorageDriverClaim] = []
         for payload in payloads:
             key = f"payload-{len(self._storage)}"
@@ -1123,6 +1626,18 @@ class ChildWorkflowStoreMetadataTestWorkflow:
             EchoWorkflow.run,
             data,
             id=f"{workflow.info().workflow_id}-child",
+        )
+
+
+@workflow.defn
+class ChildWorkflowSummaryTestWorkflow:
+    @workflow.run
+    async def run(self, data: str) -> str:
+        return await workflow.execute_child_workflow(
+            EchoWorkflow.run,
+            data,
+            id=f"{workflow.info().workflow_id}-child",
+            static_summary="child-summary",
         )
 
 
@@ -1344,6 +1859,30 @@ async def test_store_metadata_child_workflow(env: WorkflowEnvironment) -> None:
     assert parent_result_ctx.target.run_id is not None
 
 
+async def test_store_metadata_child_workflow_summary(
+    env: WorkflowEnvironment,
+) -> None:
+    """A child start's summary is stored with the child, which keeps it as its own."""
+    client, driver = await _make_tracking_client(env)
+    workflow_id = f"workflow-{uuid.uuid4()}"
+
+    async with new_worker(
+        client, ChildWorkflowSummaryTestWorkflow, EchoWorkflow
+    ) as worker:
+        await client.execute_workflow(
+            ChildWorkflowSummaryTestWorkflow.run,
+            "hello",
+            id=workflow_id,
+            task_queue=worker.task_queue,
+        )
+
+    assert driver.stored_targets[b'"child-summary"'] == [
+        StorageDriverWorkflowInfo(
+            namespace=client.namespace, id=f"{workflow_id}-child", type="EchoWorkflow"
+        )
+    ]
+
+
 # Workflow definitions for gap tests
 
 
@@ -1376,6 +1915,19 @@ class SignalExternalMetadataWorkflow:
         await workflow.get_external_workflow_handle(target_workflow_id).signal(
             SignalWaitWorkflow.my_signal, "signal-from-workflow"
         )
+
+
+@workflow.defn
+class ContinueAsNewStoreMetadataWorkflow:
+    @workflow.run
+    async def run(self, data: str) -> str:
+        if data == "first":
+            workflow.continue_as_new(
+                "second",
+                memo={"key": "memo"},
+                event_groups=[workflow.create_event_group("group", label="marker")],
+            )
+        workflow.continue_as_new("third", workflow=EchoWorkflow.run)
 
 
 async def test_store_metadata_activity_scheduling(env: WorkflowEnvironment) -> None:
@@ -1501,6 +2053,47 @@ async def test_store_metadata_signal_external_workflow(
     assert target_result_ctx.target.run_id is not None
 
 
+async def test_store_metadata_continue_as_new(env: WorkflowEnvironment) -> None:
+    """Continue-as-new payloads should target the next run, and its Event Group
+    markers the run that continued."""
+    client, driver = await _make_tracking_client(env)
+    workflow_id = f"workflow-{uuid.uuid4()}"
+
+    async with new_worker(
+        client, ContinueAsNewStoreMetadataWorkflow, EchoWorkflow
+    ) as worker:
+        handle = await client.start_workflow(
+            ContinueAsNewStoreMetadataWorkflow.run,
+            "first",
+            id=workflow_id,
+            task_queue=worker.task_queue,
+        )
+        assert await handle.result() == "third"
+        last_run_id = (await handle.describe()).run_id
+
+    def target(workflow_type: str, run_id: str | None) -> StorageDriverWorkflowInfo:
+        return StorageDriverWorkflowInfo(
+            namespace=client.namespace,
+            id=workflow_id,
+            type=workflow_type,
+            run_id=run_id,
+        )
+
+    assert driver.stored_targets == {
+        b'"first"': [target("ContinueAsNewStoreMetadataWorkflow", None)],
+        b'"marker"': [
+            target("ContinueAsNewStoreMetadataWorkflow", handle.first_execution_run_id)
+        ],
+        b'"second"': [target("ContinueAsNewStoreMetadataWorkflow", None)],
+        b'"memo"': [target("ContinueAsNewStoreMetadataWorkflow", None)],
+        # The last run returns its input
+        b'"third"': [
+            target("EchoWorkflow", None),
+            target("EchoWorkflow", last_run_id),
+        ],
+    }
+
+
 async def test_store_metadata_standalone_activity(env: WorkflowEnvironment) -> None:
     """Standalone activity worker should use StorageDriverActivityInfo as target."""
     if env.supports_time_skipping_v1:
@@ -1610,63 +2203,295 @@ async def test_store_and_select_contexts_carry_ambient_namespace(
     assert isinstance(worker_complete.target, StorageDriverWorkflowInfo)
 
 
+LARGE_HEADER = "h" * 1024
+
+
+@activity.defn
+async def header_echo_activity(data: str) -> str:
+    return data
+
+
 @workflow.defn
-class ContinueAsNewExtStoreWorkflow:
-    """Workflow that continues-as-new once with a large payload.
-
-    Run 1: called with large_payload, waits for signal, calls continue_as_new with same payload.
-    Run 2: called with large_payload again (from CaN), returns immediately.
-    """
-
-    def __init__(self) -> None:
-        self._proceed = False
-
+class HeaderEchoWorkflow:
     @workflow.run
-    async def run(self, large_payload: str) -> str:
-        if workflow.info().continued_run_id is None:
-            await workflow.wait_condition(lambda: self._proceed)
-            workflow.continue_as_new(large_payload)
-        return "done"
-
-    @workflow.signal
-    def proceed(self) -> None:
-        self._proceed = True
+    async def run(self, header: str = "") -> list[str]:
+        activity_header = await workflow.execute_activity(
+            header_echo_activity,
+            "replaced by the header",
+            start_to_close_timeout=timedelta(seconds=10),
+        )
+        return [header, activity_header]
 
 
-async def test_extstore_continue_as_new_result_stored_under_current_run(
+class LargeHeaderClientInterceptor(temporalio.client.Interceptor):
+    def intercept_client(
+        self, next: temporalio.client.OutboundInterceptor
+    ) -> temporalio.client.OutboundInterceptor:
+        return LargeHeaderClientOutboundInterceptor(next)
+
+
+class LargeHeaderClientOutboundInterceptor(temporalio.client.OutboundInterceptor):
+    async def start_workflow(
+        self, input: temporalio.client.StartWorkflowInput
+    ) -> WorkflowHandle:
+        input.headers = {
+            "large": temporalio.converter.default().payload_converter.to_payload(
+                LARGE_HEADER
+            )
+        }
+        return await super().start_workflow(input)
+
+
+class HeaderAsArgWorkerInterceptor(temporalio.worker.Interceptor):
+    """Replaces workflow and activity args with the received header, and sends a
+    large header with each scheduled activity."""
+
+    def intercept_activity(
+        self, next: temporalio.worker.ActivityInboundInterceptor
+    ) -> temporalio.worker.ActivityInboundInterceptor:
+        return HeaderAsArgActivityInboundInterceptor(super().intercept_activity(next))
+
+    def workflow_interceptor_class(
+        self, input: temporalio.worker.WorkflowInterceptorClassInput
+    ) -> type[temporalio.worker.WorkflowInboundInterceptor] | None:
+        return HeaderAsArgWorkflowInboundInterceptor
+
+
+class HeaderAsArgActivityInboundInterceptor(
+    temporalio.worker.ActivityInboundInterceptor
+):
+    async def execute_activity(
+        self, input: temporalio.worker.ExecuteActivityInput
+    ) -> object:
+        input.args = [
+            temporalio.converter.default().payload_converter.from_payload(
+                input.headers["large"]
+            )
+        ]
+        return await super().execute_activity(input)
+
+
+class HeaderAsArgWorkflowInboundInterceptor(
+    temporalio.worker.WorkflowInboundInterceptor
+):
+    def init(self, outbound: temporalio.worker.WorkflowOutboundInterceptor) -> None:
+        super().init(LargeHeaderWorkflowOutboundInterceptor(outbound))
+
+    async def execute_workflow(
+        self, input: temporalio.worker.ExecuteWorkflowInput
+    ) -> object:
+        input.args = [workflow.payload_converter().from_payload(input.headers["large"])]
+        return await super().execute_workflow(input)
+
+
+class LargeHeaderWorkflowOutboundInterceptor(
+    temporalio.worker.WorkflowOutboundInterceptor
+):
+    def start_activity(
+        self, input: temporalio.worker.StartActivityInput
+    ) -> workflow.ActivityHandle:
+        input.headers = {"large": workflow.payload_converter().to_payload(LARGE_HEADER)}
+        return super().start_activity(input)
+
+
+async def test_extstore_headers_stored_without_header_codec(
     env: WorkflowEnvironment,
 ) -> None:
-    """A CaN continuation's result payloads are stored under the continuation's
-    own run_id, not under the originating run's run_id.
-    """
-    client, driver = await _make_tracking_client(env)
+    driver = InMemoryTestDriver()
+    client = await env.connect_client(
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            payload_codec=RecordingPayloadCodec("binary/test-encoded"),
+            external_storage=ExternalStorage(
+                drivers=[driver], payload_size_threshold=512
+            ),
+        ),
+        interceptors=[LargeHeaderClientInterceptor()],
+    )
 
-    async with new_worker(client, ContinueAsNewExtStoreWorkflow) as worker:
+    async with new_worker(
+        client,
+        HeaderEchoWorkflow,
+        activities=[header_echo_activity],
+        interceptors=[HeaderAsArgWorkerInterceptor()],
+    ) as worker:
         handle = await client.start_workflow(
-            ContinueAsNewExtStoreWorkflow.run,
-            "x" * 1024,
+            "HeaderEchoWorkflow",
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            result_type=list[str],
+        )
+        assert await handle.result() == [LARGE_HEADER, LARGE_HEADER]
+
+    history = await handle.fetch_history()
+    started = history.events[0].workflow_execution_started_event_attributes
+    scheduled = next(
+        e.activity_task_scheduled_event_attributes
+        for e in history.events
+        if e.HasField("activity_task_scheduled_event_attributes")
+    )
+    for header in [started.header.fields["large"], scheduled.header.fields["large"]]:
+        assert header.external_payloads
+        assert header.metadata["encoding"] == b"binary/test-encoded"
+        assert header.metadata["__temporal_external_storage_reference"] == b"true"
+        [reference] = await client.data_converter._decode_reference_payload_sequence(
+            [header]
+        )
+        [stored] = await client.data_converter._external_retrieve_payload_sequence(
+            [reference]
+        )
+        assert stored.metadata["encoding"] != b"binary/test-encoded"
+
+
+async def _connect_client_with_payload_cache(
+    env: WorkflowEnvironment,
+    driver: InMemoryTestDriver,
+    cache: InMemoryPayloadCache,
+    **kwargs: Any,
+) -> Client:
+    return await env.connect_client(
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            external_storage=ExternalStorage(
+                drivers=[driver],
+                payload_size_threshold=512,
+            ),
+        ),
+        payload_cache=cache,
+        **kwargs,
+    )
+
+
+@pytest.mark.parametrize(
+    ("metric_prefix", "hit_metric_name"),
+    [
+        (None, "temporal_payload_cache_lookup_hit"),
+        ("custom_", "custom_payload_cache_lookup_hit"),
+    ],
+)
+async def test_extstore_worker_uses_client_payload_cache_with_metrics(
+    env: WorkflowEnvironment, metric_prefix: str | None, hit_metric_name: str
+):
+    """The worker reads payloads that the client and the worker itself stored from
+    the client's cache, and each cache hit is recorded once, by the worker or the
+    client that looked it up."""
+    buffer = MetricBuffer(10000)
+    runtime = Runtime(
+        telemetry=TelemetryConfig(metrics=buffer, metric_prefix=metric_prefix)
+    )
+    driver = InMemoryTestDriver()
+    cache = InMemoryPayloadCache()
+    client = await _connect_client_with_payload_cache(
+        env, driver, cache, runtime=runtime
+    )
+
+    async with new_worker(
+        client, ExtStoreWorkflow, activities=[ext_store_activity]
+    ) as worker:
+        assert worker._workflow_worker
+        worker_storage = worker._workflow_worker._data_converter.external_storage
+        assert worker_storage
+        worker_cache = worker_storage._payload_cache
+        assert isinstance(worker_cache, _PayloadCacheWithMetrics)
+        assert worker_cache._cache is cache
+
+        result = await client.execute_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="wi" * 512,
+                activity_input_size=1024,
+                activity_output_size=1024,
+                output_size=1024,
+            ),
             id=f"workflow-{uuid.uuid4()}",
             task_queue=worker.task_queue,
         )
-        # Capture the first run_id before signalling the workflow to proceed.
-        first_run_id = (await handle.describe()).run_id
-        await handle.signal(ContinueAsNewExtStoreWorkflow.proceed)
-        await handle.result()
-        last_run_id = (await handle.describe()).run_id
-    assert len(driver.store_contexts) == 3
 
-    # [0] Client starts workflow
-    client_ctx = driver.store_contexts[0]
-    assert isinstance(client_ctx.target, StorageDriverWorkflowInfo)
-    assert client_ctx.target.run_id is None
+    assert result == "wo" * 512
+    assert driver._retrieve_calls == 0
+    hits = [
+        update
+        for update in buffer.retrieve_updates()
+        if update.metric.name == hit_metric_name
+    ]
+    worker_hits = [update for update in hits if "task_queue" in update.attributes]
+    client_hits = [update for update in hits if "task_queue" not in update.attributes]
+    assert sum(update.value for update in worker_hits) == 3
+    for update in worker_hits:
+        assert update.attributes["namespace"] == client.namespace
+        assert update.attributes["task_queue"] == worker.task_queue
+    assert sum(update.value for update in client_hits) == 1
+    for update in client_hits:
+        assert update.attributes["namespace"] == client.namespace
 
-    # [1] Workflow 1 encodes CaN args
-    can_args_ctx = driver.store_contexts[1]
-    assert isinstance(can_args_ctx.target, StorageDriverWorkflowInfo)
-    assert can_args_ctx.target.run_id == first_run_id
 
-    # [2] Workflow 2 encodes result in its own context
-    result_ctx = driver.store_contexts[2]
-    assert isinstance(result_ctx.target, StorageDriverWorkflowInfo)
-    assert result_ctx.target.run_id is not None
-    assert result_ctx.target.run_id == last_run_id
+@activity.defn
+async def fetch_result_with_activity_client(workflow_id: str) -> int:
+    """Activity that fetches a workflow result with the activity's client."""
+    result = await activity.client().get_workflow_handle(workflow_id).result()
+    return len(result)
+
+
+@workflow.defn
+class FetchResultWithActivityClientWorkflow:
+    """Workflow that runs an activity which fetches another workflow's result."""
+
+    @workflow.run
+    async def run(self, workflow_id: str) -> int:
+        return await workflow.execute_activity(
+            fetch_result_with_activity_client,
+            workflow_id,
+            schedule_to_close_timeout=timedelta(seconds=10),
+        )
+
+
+async def test_extstore_activity_client_records_payload_cache_metrics(
+    env: WorkflowEnvironment,
+):
+    """A client used inside an activity records cache hits tagged with the
+    namespace only."""
+    buffer = MetricBuffer(10000)
+    runtime = Runtime(telemetry=TelemetryConfig(metrics=buffer))
+    driver = InMemoryTestDriver()
+    client = await _connect_client_with_payload_cache(
+        env, driver, InMemoryPayloadCache(), runtime=runtime
+    )
+
+    async with new_worker(
+        client,
+        ExtStoreWorkflow,
+        FetchResultWithActivityClientWorkflow,
+        activities=[ext_store_activity, fetch_result_with_activity_client],
+    ) as worker:
+        handle = await client.start_workflow(
+            ExtStoreWorkflow.run,
+            ExtStoreWorkflowInput(
+                input_data="wi" * 512,
+                activity_input_size=10,
+                activity_output_size=10,
+                output_size=1024,
+            ),
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        while (await handle.describe()).status != WorkflowExecutionStatus.COMPLETED:
+            await asyncio.sleep(0.1)
+        buffer.retrieve_updates()
+
+        length = await client.execute_workflow(
+            FetchResultWithActivityClientWorkflow.run,
+            handle.id,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+    assert length == 1024
+    assert driver._retrieve_calls == 0
+    hits = [
+        update
+        for update in buffer.retrieve_updates()
+        if update.metric.name == "temporal_payload_cache_lookup_hit"
+    ]
+    assert sum(update.value for update in hits) == 1
+    assert hits[0].attributes["namespace"] == client.namespace
+    assert "task_queue" not in hits[0].attributes

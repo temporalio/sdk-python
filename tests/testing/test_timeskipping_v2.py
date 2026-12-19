@@ -5,15 +5,28 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from time import monotonic
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from temporalio import workflow
 from temporalio.api.enums.v1 import event_type_pb2 as _event_type
-from temporalio.client import WithStartWorkflowOperation
+from temporalio.api.enums.v1.time_skipping_pb2 import FastForwardPollingResult
+from temporalio.api.workflowservice.v1 import (
+    PollWorkflowExecutionTimeSkippingResponse,
+)
+from temporalio.client import Client, WithStartWorkflowOperation
 from temporalio.common import RetryPolicy, WorkflowIDConflictPolicy
 from temporalio.exceptions import ApplicationError
-from temporalio.testing import TimeSkipper, TimeSkippingConfig, WorkflowEnvironment
+from temporalio.service import ServiceClient
+from temporalio.testing import (
+    FastForwardConfig,
+    FastForwardInterruptedError,
+    TimeSkipper,
+    TimeSkippingConfig,
+    WorkflowEnvironment,
+)
+from temporalio.testing._timeskipping import _EXECUTION_ENDED_REASON
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import (
     assert_duration_same,
@@ -321,10 +334,10 @@ async def test_timeskipper_wrapping_local_env_client() -> None:
         await assert_time_was_skipped(handle)
 
 
-async def test_fast_forward_returns_false_when_workflow_terminates_first(
+async def test_fast_forward_raises_when_workflow_terminates_first(
     ts_env: WorkflowEnvironment,
 ) -> None:
-    """Workflow's own 1h timer fires before FF's 2h target → FF returns False."""
+    """Workflow's own 1h timer fires before FF's 2h target → interrupted."""
 
     async with new_worker(ts_env.client, SleepWorkflow) as worker:
         with ts_env.with_time_skipping_disabled():
@@ -334,7 +347,40 @@ async def test_fast_forward_returns_false_when_workflow_terminates_first(
                 id=f"wf-{uuid.uuid4()}",
                 task_queue=worker.task_queue,
             )
-        assert (await ts_env.fast_forward(handle, timedelta(hours=2))) is False
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await ts_env.fast_forward(handle, timedelta(hours=2))
+        assert "was interrupted" in str(err.value)
+        assert handle.id in str(err.value)
+
+
+async def test_poll_raises_on_incomplete_polling_result() -> None:
+    """Mocked test for FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE.
+    Replace with an integration test once the server supports it.
+    """
+
+    async def poll(failed_reason: str) -> str:
+        service_client = Mock(spec=ServiceClient)
+        service_client.config = Mock(identity="test-identity")
+        service_client.workflow_service = Mock()
+        service_client.workflow_service.poll_workflow_execution_time_skipping = AsyncMock(
+            return_value=PollWorkflowExecutionTimeSkippingResponse(
+                fast_forward_polling_result=FastForwardPollingResult.FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE,
+                failed_reason=failed_reason,
+            )
+        )
+        skipper = TimeSkipper(
+            Client(service_client=service_client, namespace="test-namespace")
+        )
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await skipper._poll_fast_forward_completion(Mock(id="wf-1"), "ff-1")
+        return str(err.value)
+
+    message = await poll("the workflow completed")
+    assert "ff-1" in message
+    assert "wf-1" in message
+    assert "the workflow completed" in message
+
+    assert _EXECUTION_ENDED_REASON in await poll("")
 
 
 async def test_fast_forward_accepts_float_duration(
@@ -736,7 +782,9 @@ async def test_fast_forward_exceeds_execution_timeout(
                 task_queue=worker.task_queue,
                 execution_timeout=timedelta(minutes=30),
             )
-        assert (await ts_env.fast_forward(handle, timedelta(hours=1))) is False
+        with pytest.raises(FastForwardInterruptedError) as err:
+            await ts_env.fast_forward(handle, timedelta(hours=1))
+        assert "was interrupted" in str(err.value)
 
         timed_out = await find_history_event(
             handle,
@@ -799,3 +847,129 @@ async def test_overriding_fast_forward_raises_on_original(
         await ts_env.fast_forward(handle)
         await handle.result()
         await assert_time_was_skipped(handle)
+
+
+def test_fast_forward_config_round_trips_propagation_flag() -> None:
+    """The flag survives the dataclass -> proto -> dataclass round trip."""
+    config = TimeSkippingConfig(
+        fast_forward_config=FastForwardConfig(
+            id="ff-1", duration=timedelta(hours=1), enable_propagation=True
+        )
+    )
+    proto = config._to_proto()
+    assert proto.fast_forward_config.enable_fast_forward_propagation
+
+    back = TimeSkippingConfig._from_proto(proto)
+    assert back.fast_forward_config is not None
+    assert back.fast_forward_config.enable_propagation
+
+
+def test_fast_forward_config_does_not_propagate_by_default() -> None:
+    proto = FastForwardConfig(id="ff-1", duration=timedelta(hours=1))._to_proto()
+    assert not proto.enable_fast_forward_propagation
+
+
+async def test_fast_forward_propagation_requires_duration(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """Unbounded skipping sends no fast-forward for the flag to live on."""
+    handle = ts_env.client.get_workflow_handle(f"wf-{uuid.uuid4()}")
+    with pytest.raises(ValueError) as err:
+        await ts_env.fast_forward(handle, None, enable_propagation=True)
+    assert "enable_propagation needs a duration" in str(err.value)
+
+
+async def test_fast_forward_rejects_a_non_positive_duration(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """The server requires a positive duration; fail before the round trip."""
+    handle = ts_env.client.get_workflow_handle(f"wf-{uuid.uuid4()}")
+    with pytest.raises(ValueError, match="needs a positive duration"):
+        await ts_env.fast_forward(handle, timedelta(0))
+    with pytest.raises(ValueError, match="needs a positive duration"):
+        await ts_env.fast_forward(handle, timedelta(seconds=-1))
+
+
+async def test_fast_forward_propagation_is_stamped_on_the_config(
+    ts_env: WorkflowEnvironment,
+) -> None:
+    """The fast-forward the server reports back carries the propagation flag."""
+    async with new_worker(ts_env.client, SleepWorkflow) as worker:
+        with ts_env.with_time_skipping_disabled():
+            handle = await ts_env.client.start_workflow(
+                SleepWorkflow.run,
+                100000.0,
+                id=f"wf-{uuid.uuid4()}",
+                task_queue=worker.task_queue,
+            )
+        assert await ts_env.fast_forward(
+            handle, timedelta(seconds=1000), enable_propagation=True
+        )
+
+        tsi = await ts_env.get_time_skipping_info(handle)
+        assert tsi is not None
+        assert tsi.effective_config.fast_forward_config.enable_fast_forward_propagation
+
+        await assert_time_was_skipped(handle)
+        await handle.cancel()
+
+
+async def _child_state_propagation(propagate: bool) -> Any:
+    """Run a parent that spawns a child under a fast-forward, and return the
+    child's inherited TimeSkippingStatePropagation."""
+    async with await WorkflowEnvironment.start_time_skipping_v2(
+        dev_server_download_version=DEV_SERVER_DOWNLOAD_VERSION,
+        dev_server_extra_args=[
+            "--dynamic-config-value",
+            "system.workflowTimeSkippingEnabled=true",
+        ],
+        ts_config=TimeSkippingConfig(
+            enabled=True,
+            fast_forward_config=FastForwardConfig(
+                id=f"ff-{uuid.uuid4()}",
+                duration=timedelta(hours=3),
+                enable_propagation=propagate,
+            ),
+        ),
+    ) as env:
+        async with new_worker(
+            env.client, ParentTimeSkippingWorkflow, SleepWorkflow
+        ) as worker:
+            child_id = f"child-{uuid.uuid4()}"
+            handle = await env.client.start_workflow(
+                ParentTimeSkippingWorkflow.run,
+                args=[child_id, worker.task_queue, 1.0],
+                id=f"parent-{uuid.uuid4()}",
+                task_queue=worker.task_queue,
+            )
+            await handle.result()
+
+            child_handle = env.client.get_workflow_handle(child_id)
+            started = await find_history_event(
+                child_handle,
+                lambda e: (
+                    e.event_type == _event_type.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED
+                ),
+            )
+            assert started is not None
+            await assert_time_was_skipped(handle)
+            return started.workflow_execution_started_event_attributes.time_skipping_state_propagation
+
+
+async def test_fast_forward_propagation_reaches_child() -> None:
+    """With the flag set, the child inherits the parent's absolute target time."""
+    tsp = await _child_state_propagation(propagate=True)
+    assert tsp.HasField("fast_forward_target_time"), (
+        "child's TimeSkippingStatePropagation carries no fast_forward_target_time"
+    )
+
+
+async def test_fast_forward_does_not_reach_child_by_default() -> None:
+    """Without the flag, the child still inherits virtual time but no target."""
+    tsp = await _child_state_propagation(propagate=False)
+    assert not tsp.HasField("fast_forward_target_time"), (
+        "child inherited a fast_forward_target_time without enable_propagation"
+    )
+    assert tsp.initial_skipped_duration.ToTimedelta() > timedelta(0), (
+        "child should still inherit the parent's skipped duration"
+    )

@@ -12,6 +12,8 @@ from .message_pb2 import (
     WorkerListInfo,
     WorkerPollerInfo,
     WorkerSlotsInfo,
+    WorkflowHeartbeatNotificationCommand,
+    WorkflowHeartbeatNotificationResult,
 )
 
 __all__ = [
@@ -28,4 +30,6 @@ __all__ = [
     "WorkerListInfo",
     "WorkerPollerInfo",
     "WorkerSlotsInfo",
+    "WorkflowHeartbeatNotificationCommand",
+    "WorkflowHeartbeatNotificationResult",
 ]

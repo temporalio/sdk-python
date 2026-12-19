@@ -37,6 +37,7 @@ from temporalio.converter import (
     PayloadCodec,
     PayloadConverter,
     SerializationContext,
+    StorageDriverWorkflowInfo,
     WithSerializationContext,
     WorkflowSerializationContext,
 )
@@ -171,6 +172,32 @@ def test_signal_with_start_serialization_context() -> None:
     assert isinstance(context, WorkflowSerializationContext)
     assert context.namespace == "target-namespace"
     assert context.workflow_id == "target-workflow-id"
+
+
+def test_signal_with_start_storage_target() -> None:
+    request = workflow_service_models.SignalWithStartWorkflowRequest(
+        workflow="test-workflow",
+        id="target-workflow-id",
+        task_queue="target-task-queue",
+        signal="test-signal",
+        namespace="target-namespace",
+        id_reuse_policy=temporalio.common.WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+    )
+    operation_info = workflow_service.__nexus_operation_registry__[
+        (
+            "temporal.api.workflowservice.v1.WorkflowService",
+            "SignalWithStartWorkflowExecution",
+        )
+    ]
+
+    assert operation_info.storage_target is not None
+    assert operation_info.storage_target(
+        request
+    ) == temporalio.converter.StorageDriverWorkflowInfo(
+        namespace="target-namespace",
+        id="target-workflow-id",
+        type="test-workflow",
+    )
 
 
 class RejectOuterSystemNexusCodec(PayloadCodec):
@@ -803,13 +830,22 @@ async def test_external_workflow_handle_signal_with_start_workflow_uses_system_n
 
     codec = RejectOuterSystemNexusCodec()
     interceptor_traces.clear()
-    driver = InMemoryTestDriver()
+    caller_driver = InMemoryTestDriver("caller")
+    target_driver = InMemoryTestDriver("target")
+    target = StorageDriverWorkflowInfo(
+        namespace=env.client.namespace,
+        id="system-nexus-workflow-id",
+        type="test-workflow",
+    )
     caller_config = env.client.config()
     caller_config["data_converter"] = dataclasses.replace(
         temporalio.converter.default(),
         payload_codec=codec,
         external_storage=ExternalStorage(
-            drivers=[driver],
+            drivers=[caller_driver, target_driver],
+            driver_selector=lambda context, _: (
+                target_driver if context.target == target else caller_driver
+            ),
             payload_size_threshold=1,
         ),
     )
@@ -837,7 +873,7 @@ async def test_external_workflow_handle_signal_with_start_workflow_uses_system_n
     assert result == "system-nexus-workflow-id"
     assert codec.encode_count >= 5
     _assert_stored_payloads_include(
-        driver,
+        target_driver,
         {
             b'"workflow-input"',
             b'"signal-input"',

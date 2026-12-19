@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import dataclasses
+import gc
 import json
 import logging
 import logging.handlers
@@ -15,6 +16,7 @@ import threading
 import time
 import typing
 import uuid
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
@@ -117,7 +119,7 @@ from temporalio.runtime import (
     TelemetryConfig,
 )
 from temporalio.service import RPCError, RPCStatusCode, __version__
-from temporalio.testing import WorkflowEnvironment
+from temporalio.testing import FastForwardInterruptedError, WorkflowEnvironment
 from temporalio.worker import (
     ExecuteWorkflowInput,
     HandleSignalInput,
@@ -1372,6 +1374,74 @@ async def test_workflow_simple_cancel(client: Client):
             await handle.result()
         assert isinstance(err.value.cause, CancelledError)
         assert (await handle.describe()).status == WorkflowExecutionStatus.CANCELED
+
+
+@workflow.defn
+class CancelDetailsWorkflow:
+    def __init__(self) -> None:
+        self._started = False
+
+    @workflow.run
+    async def run(
+        self,
+        outcome: Literal["details", "propagated", "wrapped", "unconvertible"],
+    ) -> None:
+        self._started = True
+        try:
+            await workflow.wait_condition(lambda: False)
+        except asyncio.CancelledError as err:
+            if outcome == "details":
+                raise CancelledError("cleaned up", "cleaned up", 42) from err
+            if outcome == "unconvertible":
+                raise CancelledError("cleaned up", object()) from err
+            if outcome == "wrapped":
+                raise ActivityError(
+                    "activity cancelled",
+                    scheduled_event_id=0,
+                    started_event_id=0,
+                    identity="",
+                    activity_type="",
+                    activity_id="",
+                    retry_state=None,
+                ) from CancelledError("activity cancelled", "activity details")
+            raise
+
+    @workflow.query
+    def started(self) -> bool:
+        return self._started
+
+
+@pytest.mark.parametrize(
+    "outcome", ["details", "propagated", "wrapped", "unconvertible"]
+)
+async def test_workflow_cancel_details(
+    client: Client,
+    outcome: Literal["details", "propagated", "wrapped", "unconvertible"],
+):
+    async with new_worker(client, CancelDetailsWorkflow) as worker:
+        handle = await client.start_workflow(
+            CancelDetailsWorkflow.run,
+            outcome,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        async def started() -> bool:
+            return await handle.query(CancelDetailsWorkflow.started)
+
+        await assert_eq_eventually(True, started)
+        await handle.cancel()
+        if outcome == "unconvertible":
+            await assert_task_fail_eventually(
+                handle, message_contains="not JSON serializable"
+            )
+            return
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+        assert isinstance(err.value.cause, CancelledError)
+        assert err.value.cause.details == (
+            ("cleaned up", 42) if outcome == "details" else ()
+        )
 
 
 @workflow.defn
@@ -2977,6 +3047,133 @@ async def test_workflow_no_initial_search_attributes(client: Client, env_type: s
             # importantly, no initial search attributes
         )
         await handle.result()
+
+
+@workflow.defn
+class UpsertSearchAttributesEncodeFailureWorkflow:
+    @workflow.run
+    async def run(self, typed: bool) -> dict[str, Any]:
+        # The datetime is naive, so encoding it fails after the keyword
+        naive_datetime = datetime(2001, 2, 3, 4, 5, 6)
+        try:
+            if typed:
+                workflow.upsert_search_attributes(
+                    [
+                        SearchAttributeWorkflow.keyword_attribute.value_set("keyword2"),
+                        SearchAttributeWorkflow.datetime_attribute.value_set(
+                            naive_datetime
+                        ),
+                    ]
+                )
+            else:
+                workflow.upsert_search_attributes(
+                    {
+                        SearchAttributeWorkflow.keyword_attribute.name: ["keyword2"],
+                        SearchAttributeWorkflow.datetime_attribute.name: [
+                            naive_datetime
+                        ],
+                    }
+                )
+            error = None
+        except ValueError as err:
+            error = str(err)
+        after_failure = self._serializable_search_attributes()
+
+        # A valid upsert after the failed one must still be applied
+        valid_datetime = datetime(2001, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+        if typed:
+            workflow.upsert_search_attributes(
+                [SearchAttributeWorkflow.datetime_attribute.value_set(valid_datetime)]
+            )
+        else:
+            workflow.upsert_search_attributes(
+                {SearchAttributeWorkflow.datetime_attribute.name: [valid_datetime]}
+            )
+        return {
+            "error": error,
+            "after_failure": after_failure,
+            "after_update": self._serializable_search_attributes(),
+        }
+
+    def _serializable_search_attributes(self) -> dict[str, Any]:
+        return {
+            "untyped": search_attributes_to_serializable(
+                workflow.info().search_attributes
+            ),
+            "typed": search_attributes_to_serializable(
+                workflow.info().typed_search_attributes
+            ),
+        }
+
+
+@pytest.mark.parametrize("typed", [True, False])
+@pytest.mark.requires_local_server
+async def test_workflow_upsert_search_attributes_encode_failure(
+    client: Client, env_type: str, typed: bool
+):
+    if env_type != "local":
+        pytest.skip("Only testing search attributes on local which disables cache")
+    await ensure_search_attributes_present(
+        client,
+        SearchAttributeWorkflow.keyword_attribute,
+        SearchAttributeWorkflow.datetime_attribute,
+    )
+    keyword_name = SearchAttributeWorkflow.keyword_attribute.name
+    datetime_name = SearchAttributeWorkflow.datetime_attribute.name
+    valid_datetime = datetime(2001, 2, 3, 4, 5, 6, tzinfo=timezone.utc)
+    async with new_worker(
+        client, UpsertSearchAttributesEncodeFailureWorkflow
+    ) as worker:
+        handle = await client.start_workflow(
+            UpsertSearchAttributesEncodeFailureWorkflow.run,
+            typed,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+            search_attributes=TypedSearchAttributes(
+                [
+                    SearchAttributePair(
+                        SearchAttributeWorkflow.keyword_attribute, "keyword1"
+                    )
+                ]
+            ),
+        )
+        # A failed upsert must not partially update info, and a later valid
+        # upsert must apply on top of the existing attributes
+        assert {
+            "error": "Timezone must be present on all search attribute dates",
+            "after_failure": {
+                "untyped": {keyword_name: ["keyword1"]},
+                "typed": {keyword_name: "keyword1"},
+            },
+            "after_update": {
+                "untyped": {
+                    keyword_name: ["keyword1"],
+                    datetime_name: [str(valid_datetime)],
+                },
+                "typed": {
+                    keyword_name: "keyword1",
+                    datetime_name: str(valid_datetime),
+                },
+            },
+        } == await handle.result()
+
+        # Only the valid upsert sends a command, and it only has its own key
+        history = await handle.fetch_history()
+        upserted_keys = [
+            set(
+                event.upsert_workflow_search_attributes_event_attributes.search_attributes.indexed_fields
+            )
+            for event in history.events
+            if event.HasField("upsert_workflow_search_attributes_event_attributes")
+        ]
+        assert [{datetime_name}] == upserted_keys
+
+        # The server has the existing keyword and the valid datetime
+        attrs = (await handle.describe()).typed_search_attributes
+        assert {
+            keyword_name: "keyword1",
+            datetime_name: valid_datetime,
+        } == {p.key.name: p.value for p in attrs if p.key.name.startswith(sa_prefix)}
 
 
 @workflow.defn
@@ -4961,7 +5158,10 @@ async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v2(
         # If the ordering had been reversed (timer-fire delivered in its own
         # task before the signal), the workflow would reach `assert False`
         # and `handle.result()` would raise.
-        await env.fast_forward(handle, timedelta(hours=2))
+        #
+        # The workflow ends before the fast forward is done.
+        with pytest.raises(FastForwardInterruptedError):
+            await env.fast_forward(handle, timedelta(hours=2))
         await handle.result()
 
 
@@ -5407,6 +5607,120 @@ async def test_workflow_eviction_exception(client: Client):
         type(captured_eviction_exceptions[0].exception).__name__
         == "_WorkflowBeingEvictedError"
     )
+
+
+@workflow.defn
+class ShutdownEvictionWorkflow:
+    def __init__(self) -> None:
+        self._started = False
+
+    @workflow.run
+    async def run(self) -> None:
+        self._started = True
+        try:
+            await workflow.wait_condition(lambda: False)
+        finally:
+            # If the garbage collector closes this coroutine, this call runs
+            # outside the workflow event loop and raises an error.
+            await workflow.sleep(1)
+
+    @workflow.query
+    def started(self) -> bool:
+        return self._started
+
+
+@pytest.mark.parametrize("mode", ["default", "caller_executor", "debug_mode"])
+async def test_workflow_shutdown_evicts_cached_workflows(client: Client, mode: str):
+    unraisable: list[sys.UnraisableHookArgs] = []
+    old_hook = sys.unraisablehook
+    sys.unraisablehook = unraisable.append
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:
+            async with new_worker(
+                client,
+                ShutdownEvictionWorkflow,
+                workflow_task_executor=(
+                    executor if mode == "caller_executor" else None
+                ),
+                debug_mode=mode == "debug_mode",
+            ) as worker:
+                handles = [
+                    await client.start_workflow(
+                        ShutdownEvictionWorkflow.run,
+                        id=f"workflow-{uuid.uuid4()}",
+                        task_queue=worker.task_queue,
+                    )
+                    for _ in range(3)
+                ]
+
+                async def all_started() -> bool:
+                    return all(
+                        [
+                            await handle.query(ShutdownEvictionWorkflow.started)
+                            for handle in handles
+                        ]
+                    )
+
+                await assert_eq_eventually(True, all_started)
+
+            # The worker does not shut down an executor that the caller owns
+            if mode == "caller_executor":
+                assert executor.submit(lambda: True).result()
+
+        # Without the shutdown eviction, this collection closes the coroutines
+        # of the cached runs, and each finally block raises an unraisable error.
+        worker_ref = weakref.ref(worker)
+        del worker
+        gc.collect()
+        assert worker_ref() is None
+    finally:
+        sys.unraisablehook = old_hook
+    assert not unraisable
+
+
+@workflow.defn
+class ShutdownEvictionRetryWorkflow:
+    def __init__(self) -> None:
+        self._started = False
+
+    @workflow.run
+    async def run(self) -> None:
+        self._started = True
+        try:
+            await workflow.wait_condition(lambda: False)
+        except asyncio.CancelledError:
+            # Ignore the first eviction and wait on a future that nothing
+            # resolves. The first eviction attempt fails because this task
+            # stays pending. The next attempt cancels this wait.
+            await asyncio.Future()
+
+    @workflow.query
+    def started(self) -> bool:
+        return self._started
+
+
+async def test_workflow_shutdown_eviction_retries(client: Client):
+    with LogCapturer().logs_captured(
+        logging.getLogger("temporalio.worker._workflow")
+    ) as capturer:
+        async with new_worker(client, ShutdownEvictionRetryWorkflow) as worker:
+            handle = await client.start_workflow(
+                ShutdownEvictionRetryWorkflow.run,
+                id=f"workflow-{uuid.uuid4()}",
+                task_queue=worker.task_queue,
+            )
+            await assert_eq_eventually(
+                True, lambda: handle.query(ShutdownEvictionRetryWorkflow.started)
+            )
+    # The first attempt failed
+    record = capturer.find_log(
+        f"Failed running eviction job for run ID {handle.result_run_id}"
+    )
+    assert record
+    assert "Eviction processed, but 1 tasks remain" in record.message
+    # A later attempt succeeded
+    assert worker._workflow_worker
+    assert worker._workflow_worker._could_not_evict_count == 0
 
 
 @dataclass
