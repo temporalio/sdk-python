@@ -650,7 +650,8 @@ async def test_sync_activity_process_cancel(
             picklable_activity_wait_cancel,
             cancel_after_ms=100,
             wait_for_cancellation=True,
-            heartbeat_timeout_ms=5000,
+            # Let pytest bound a slow ProcessPool startup instead of racing it
+            # against an unrelated server-side heartbeat timeout.
             worker_config={"activity_executor": executor},
             shared_state_manager=shared_state_manager,
         )
@@ -678,7 +679,8 @@ async def test_sync_activity_process_cancel_uncaught(
                 picklable_activity_raise_cancel,
                 cancel_after_ms=100,
                 wait_for_cancellation=True,
-                heartbeat_timeout_ms=5000,
+                # Let pytest bound a slow ProcessPool startup instead of racing it
+                # against an unrelated server-side heartbeat timeout.
                 worker_config={"activity_executor": executor},
                 shared_state_manager=shared_state_manager,
             )
