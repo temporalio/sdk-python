@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import operator
+import os
 import pathlib
 import sys
 from collections.abc import Callable
@@ -178,6 +179,23 @@ def test_workflow_sandbox_restricted_proxy():
 
     # Unfortunately, we can't intercept the type() call
     assert type(obj.foo) is _RestrictedProxy
+
+
+def test_restricted_proxy_logging_does_not_reenter_restrictions(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    context = RestrictionContext()
+    context.is_runtime = True
+    basename = _RestrictedProxy(
+        "os.path.basename",
+        os.path.basename,
+        context,
+        SandboxMatcher(match_self=True),
+    )
+    monkeypatch.setattr(os.path, "basename", basename)
+
+    with pytest.raises(RestrictedWorkflowAccessError):
+        basename("workflow.py")
 
 
 def test_os_path_is_allowed_where_traceback_formatting_needs_it():
