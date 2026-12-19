@@ -275,12 +275,18 @@ class WorkflowHandle(Generic[SelfType, ReturnType]):
                     )
                 elif event.HasField("workflow_execution_canceled_event_attributes"):
                     cancel_attr = event.workflow_execution_canceled_event_attributes
-                    raise WorkflowFailureError(
-                        cause=temporalio.exceptions.CancelledError(
-                            "Workflow cancelled",
-                            *(await data_converter.decode_wrapper(cancel_attr.details)),
+                    # Codec and storage run now; details are converted when read
+                    if cancel_attr.details.payloads:
+                        await data_converter._transform_inbound_payloads(
+                            cancel_attr.details
                         )
+                    cancelled = temporalio.exceptions.CancelledError(
+                        "Workflow cancelled"
                     )
+                    cancelled._set_raw_details(
+                        cancel_attr.details.payloads, data_converter.payload_converter
+                    )
+                    raise WorkflowFailureError(cause=cancelled)
                 elif event.HasField("workflow_execution_terminated_event_attributes"):
                     term_attr = event.workflow_execution_terminated_event_attributes
                     raise WorkflowFailureError(
