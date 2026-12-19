@@ -52,7 +52,7 @@ from temporalio._workflow_context import (
     _WorkflowLogicFlag,
 )
 from temporalio.api.common.v1 import Payload, Payloads, WorkflowExecution
-from temporalio.api.enums.v1 import EventType
+from temporalio.api.enums.v1 import EventType, PendingActivityState
 from temporalio.api.failure.v1 import Failure
 from temporalio.api.sdk.v1 import EnhancedStackTrace
 from temporalio.api.workflowservice.v1 import (
@@ -1441,6 +1441,79 @@ async def test_workflow_cancel_details(
         assert isinstance(err.value.cause, CancelledError)
         assert err.value.cause.details == (
             ("cleaned up", 42) if outcome == "details" else ()
+        )
+
+
+@dataclass
+class CancelDetails:
+    step: str
+    count: int
+
+
+@activity.defn
+async def complete_cancel_details_async() -> None:
+    activity.raise_complete_async()
+
+
+@workflow.defn
+class ReraiseActivityCancelDetailsWorkflow:
+    @workflow.run
+    async def run(self, activity_id: str) -> None:
+        try:
+            await workflow.execute_activity(
+                complete_cancel_details_async,
+                activity_id=activity_id,
+                start_to_close_timeout=timedelta(minutes=1),
+                cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+            )
+        except ActivityError as err:
+            # A cause received from Temporal has details that are not decoded yet
+            assert isinstance(err.cause, CancelledError)
+            assert err.cause.raw_details is not None
+            assert err.cause.detail(0, CancelDetails) == CancelDetails(
+                step="cleanup", count=42
+            )
+            raise err.cause
+
+
+async def test_workflow_cancel_reraises_received_cancel_details(client: Client):
+    activity_id = f"activity-{uuid.uuid4()}"
+    # A failed assertion in the workflow fails it instead of retrying its task
+    async with new_worker(
+        client,
+        ReraiseActivityCancelDetailsWorkflow,
+        activities=[complete_cancel_details_async],
+        workflow_failure_exception_types=[AssertionError],
+    ) as worker:
+        handle = await client.start_workflow(
+            ReraiseActivityCancelDetailsWorkflow.run,
+            activity_id,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        async def activity_state() -> PendingActivityState.ValueType:
+            info = await assert_pending_activity_exists_eventually(handle, activity_id)
+            return info.state
+
+        await assert_eq_eventually(
+            PendingActivityState.PENDING_ACTIVITY_STATE_STARTED, activity_state
+        )
+        await handle.cancel()
+        await assert_eq_eventually(
+            PendingActivityState.PENDING_ACTIVITY_STATE_CANCEL_REQUESTED,
+            activity_state,
+        )
+        await client.get_async_activity_handle(
+            workflow_id=handle.id, run_id=handle.run_id, activity_id=activity_id
+        ).report_cancellation(CancelDetails(step="cleanup", count=42))
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+        assert isinstance(err.value.cause, CancelledError)
+        assert err.value.cause.details == ({"step": "cleanup", "count": 42},)
+        assert err.value.cause.raw_details is not None
+        assert err.value.cause.detail(0, CancelDetails) == CancelDetails(
+            step="cleanup", count=42
         )
 
 
