@@ -37,9 +37,9 @@ class _Writer:
     workflow: bool
     kept: dict[tuple[_Attempt, str], _Batch] = field(default_factory=dict)
     """The batches besides the window, in write order. A Workflow Producer keeps
-    those since its newest attempt first wrote, since a new Worker can send any
-    append of that attempt again after it replays. Any other Producer keeps those
-    of the resend time, since many of its appends can be in flight at once."""
+    all of them unless the Store fences, since a new Worker can send any append
+    again after it replays. Any other Producer keeps those of the resend time,
+    since many of its appends can be in flight at once."""
 
     newest: _Attempt = ()
 
@@ -96,11 +96,13 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
             resend_window: Number of recent batches per Producer whose request
                 ids the Store remembers, so that it writes a resend only once.
                 Defaults to 16 and must be at least 1. The Store also remembers
-                every request id of the latest attempt of a Workflow Producer, and
-                each request id of any other Producer for 10 seconds.
+                every request id of every attempt of a Workflow Producer, and each
+                request id of any other Producer for 10 seconds.
             fence: Whether the Store fences. If true, an append fails with
                 ``STREAM_ERROR_REASON_FENCED`` once a later attempt of its
-                Producer has written to the Stream.
+                Producer has written to the Stream. The Store then forgets the
+                request ids of the earlier attempts of a Workflow Producer, except
+                those in the window.
         """
         if resend_window is not None and resend_window < 1:
             raise ValueError("resend_window must be greater than zero.")
@@ -179,7 +181,9 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
             first_offset=first.to_bytes(8, "big"), last_offset=stream.last_offset
         )
         batch = _Batch(attempt, request_id, response, now)
-        if writer.workflow and attempt > writer.newest:
+        # A Store that fences refuses an earlier attempt anyway, so it can forget the
+        # batches of that attempt.
+        if self._fence and writer.workflow and attempt > writer.newest:
             writer.kept.clear()
         # An append with no request id bypasses resend detection, so no resend can
         # match its batch.

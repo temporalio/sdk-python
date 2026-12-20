@@ -166,12 +166,13 @@ class _Model:
             return _NOT_FOUND
         own = [batch for batch in stream.batches if batch.writer.ids == writer.ids]
         remembered = own[len(own) - min(len(own), self.resend_window) :]
-        if writer.ids[0] == "workflow" and own:
-            # A Workflow writer keeps every batch since its newest attempt first wrote.
-            ranks = [batch.writer.rank for batch in own]
-            remembered += own[ranks.index(max(ranks)) :]
-        elif writer.ids[0] != "workflow":
+        if writer.ids[0] != "workflow":
             remembered += [b for b in own if now - b.written < _RESEND_TIME]
+        elif self.fence and own:
+            newest = max(batch.writer.rank for batch in own)
+            remembered += [b for b in own if b.writer.rank == newest]
+        else:
+            remembered += own
         for batch in remembered:
             if request_id and (batch.writer.rank, batch.request_id) == (
                 writer.rank,
@@ -248,6 +249,48 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
     # second task doesn't fence it.
     await append(0, 11, 2)
     assert await _answer(append(0, 3, 1)) == _FENCED
+
+
+@pytest.mark.parametrize("fence", [False, True])
+async def test_a_resend_of_an_earlier_workflow_attempt_writes_nothing_or_is_fenced(
+    fence: bool,
+) -> None:
+    describe = temporalio.api.streamservice.v1.DescribeStreamRequest(stream_id=_S)
+    for seed in range(100):
+        rng = random.Random(seed)
+        with failure_note(f"seed {seed}"):
+            # A window of one batch holds only a batch of the newest attempt.
+            store = temporalio.testing.MemoryStreamStore(resend_window=1, fence=fence)
+            await store.create_stream(
+                temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
+                request_id="",
+                context=_CALL,
+            )
+            # The attempts write in their order, so the fence refuses no first write.
+            # They reuse request ids, so the Store has to tell the attempts apart.
+            ranks = sorted(rng.choices(range(len(_TASKS)), k=rng.randrange(2, 9)))
+            sent = []
+            for at, rank in enumerate(ranks):
+                producer = temporalio.api.stream.v1.WorkflowProducer(
+                    namespace="ns", workflow_id="wf", run_id="run", attempt=_TASKS[rank]
+                )
+                request = temporalio.api.streamservice.v1.AppendRecordsRequest(
+                    stream_id=_S,
+                    producer=temporalio.api.stream.v1.Producer(workflow=producer),
+                    records=[temporalio.api.stream.v1.AppendRecord()],
+                )
+                request_id = f"r{ranks[:at].count(rank)}"
+                response = await store.append_records(
+                    request, request_id=request_id, context=_CALL
+                )
+                sent.append((rank, request, request_id, response))
+            last = await store.describe_stream(describe, context=_CALL)
+            for rank, request, request_id, response in rng.sample(sent, len(sent)):
+                answer = await _answer(
+                    store.append_records(request, request_id=request_id, context=_CALL)
+                )
+                assert answer == (_FENCED if fence and rank < ranks[-1] else response)
+            assert await store.describe_stream(describe, context=_CALL) == last
 
 
 def test_the_memory_store_keeps_the_rules_of_the_redis_store() -> None:
