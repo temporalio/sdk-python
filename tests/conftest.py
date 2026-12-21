@@ -4,8 +4,8 @@ import multiprocessing.context
 import os
 import sys
 from collections.abc import AsyncGenerator, Iterator
+from importlib import import_module
 
-import opentelemetry._logs._internal
 import opentelemetry.metrics
 import opentelemetry.metrics._internal
 import opentelemetry.trace
@@ -317,7 +317,7 @@ def reset_otel_meter_provider():
 
 
 @pytest.fixture
-def reset_otel_logger_provider():
+def reset_otel_logger_provider(monkeypatch: pytest.MonkeyPatch):
     """Isolate global OpenTelemetry logger provider state around a test.
 
     Unlike proxy meters, proxy loggers cache their real logger on first use
@@ -325,11 +325,12 @@ def reset_otel_logger_provider():
     exercising a library's module-level logger must clear that cache
     themselves (e.g. Google ADK's telemetry logger).
     """
-    opentelemetry._logs._internal._LOGGER_PROVIDER_SET_ONCE = Once()
-    opentelemetry._logs._internal._LOGGER_PROVIDER = None
-    yield
-    opentelemetry._logs._internal._LOGGER_PROVIDER_SET_ONCE = Once()
-    opentelemetry._logs._internal._LOGGER_PROVIDER = None
+    try:
+        otel_log_globals = import_module("opentelemetry.logs._internal")
+    except ModuleNotFoundError:
+        otel_log_globals = import_module("opentelemetry._logs._internal")
+    monkeypatch.setattr(otel_log_globals, "_LOGGER_PROVIDER_SET_ONCE", Once())
+    monkeypatch.setattr(otel_log_globals, "_LOGGER_PROVIDER", None)
 
 
 @pytest.fixture
