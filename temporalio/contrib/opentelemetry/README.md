@@ -301,9 +301,9 @@ wraps your logger provider so records emitted from workflow code are dropped
 while the workflow is replaying history events:
 
 ```python
-import opentelemetry._logs
-from opentelemetry.sdk._logs import LoggerProvider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.logs import set_logger_provider
+from opentelemetry.sdk.logs import LoggerProvider
+from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 from temporalio.contrib.opentelemetry import ReplaySafeLoggerProvider
 
 # set_logger_provider only takes effect once per process, so this wrapper
@@ -311,8 +311,11 @@ from temporalio.contrib.opentelemetry import ReplaySafeLoggerProvider
 # any library emits log records.
 logger_provider = LoggerProvider()
 logger_provider.add_log_record_processor(BatchLogRecordProcessor(my_log_exporter))
-opentelemetry._logs.set_logger_provider(ReplaySafeLoggerProvider(logger_provider))
+set_logger_provider(ReplaySafeLoggerProvider(logger_provider))
 ```
+
+For OpenTelemetry before 1.46, use `opentelemetry._logs` and
+`opentelemetry.sdk._logs` instead of their public `logs` namespaces.
 
 Emissions are first-execution-only: a retried workflow task re-executes live
 and can emit again. Queries and update validators are live, once-per-request
