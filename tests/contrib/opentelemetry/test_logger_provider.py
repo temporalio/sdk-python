@@ -60,12 +60,22 @@ def test_replay_safe_logger_provider_delegates_get_logger_arguments(
         def get_logger(
             self,
             name: str,
+            *args: object,
             version: str | None = None,
             schema_url: str | None = None,
             attributes: Mapping[str, Any] | None = None,
+            **kwargs: Any,
         ) -> Logger:
+            # OTel 1.46.0 makes its optional logger arguments keyword-only.
+            assert not args, "Optional logger arguments must be passed by keyword"
             self.calls.append((name, version, schema_url, attributes))
-            return self._inner.get_logger(name, version, schema_url, attributes)
+            return self._inner.get_logger(
+                name,
+                version=version,
+                schema_url=schema_url,
+                attributes=attributes,
+                **kwargs,
+            )
 
     inner_provider = RecordingLoggerProvider()
     provider = ReplaySafeLoggerProvider(inner_provider)
