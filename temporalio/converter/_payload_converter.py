@@ -8,11 +8,12 @@ import dataclasses
 import functools
 import inspect
 import json
+import sys
 import typing
 import uuid
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from enum import Enum
 from itertools import zip_longest
@@ -822,6 +823,21 @@ def _get_iso_datetime_parser() -> Callable[[str], datetime]:
     return datetime.fromisoformat
 
 
+def _type_alias_chain(hint: type) -> Iterator[type]:
+    seen: set[int] = set()
+    while (
+        sys.version_info >= (3, 12)
+        and isinstance(hint, typing.TypeAliasType)
+        and not hint.__type_params__
+    ):
+        if id(hint) in seen:
+            raise TypeError(f"Cyclic type alias during conversion: {hint}")
+        seen.add(id(hint))
+        yield hint
+        hint = hint.__value__
+    yield hint
+
+
 def value_to_type(
     hint: type,
     value: Any,
@@ -830,7 +846,8 @@ def value_to_type(
     """Convert a given value to the given type hint.
 
     This is used internally to convert a raw JSON loaded value to a specific
-    type hint.
+    type hint. Concrete Python 3.12 type aliases are resolved to their underlying
+    types; generic aliases with type parameters are not supported.
 
     Args:
         hint: Type hint to convert the value to.
@@ -846,11 +863,11 @@ def value_to_type(
     Raises:
         TypeError: Unable to convert to the given hint.
     """
-    # Try custom converters
-    for conv in custom_converters:
-        ret = conv.to_typed_value(hint, value)
-        if ret is not JSONTypeConverter.Unhandled:
-            return ret
+    for hint in _type_alias_chain(hint):
+        for conv in custom_converters:
+            ret = conv.to_typed_value(hint, value)
+            if ret is not JSONTypeConverter.Unhandled:
+                return ret
 
     # Any or primitives
     if hint is Any:
@@ -943,6 +960,7 @@ def value_to_type(
             and not isinstance(type_args[1], TypeVar)
             else None
         )
+        resolved_key_type = tuple(_type_alias_chain(key_type))[-1] if key_type else None
         # Convert each key/value
         for key, value in value.items():
             this_value_type = value_type
@@ -958,18 +976,18 @@ def value_to_type(
                 # original type.
                 try:
                     if isinstance(key, str):
-                        if key_type is int or key_type is float:
-                            key = key_type(key)
+                        if resolved_key_type is int or resolved_key_type is float:
+                            key = resolved_key_type(key)
                         elif (
-                            inspect.isclass(key_type)
-                            and issubclass(key_type, Enum)
-                            and issubclass(key_type, int)
+                            inspect.isclass(resolved_key_type)
+                            and issubclass(resolved_key_type, Enum)
+                            and issubclass(resolved_key_type, int)
                         ):
                             # JSON serializes int enum keys as their number
                             key = int(key)
-                        elif key_type is bool:
+                        elif resolved_key_type is bool:
                             key = {"true": True, "false": False}[key]
-                        elif key_type is type(None):
+                        elif resolved_key_type is type(None):
                             key = {"null": None}[key]
 
                     if not isinstance(key_type, type) or not isinstance(key, key_type):

@@ -605,6 +605,131 @@ def test_json_nested_frozenset_round_trip():
     assert converter.from_payload(payload, set[frozenset[int]]) == value
 
 
+_type_alias_type: Any = getattr(typing, "TypeAliasType", None)
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+@pytest.mark.parametrize(
+    "hint,value",
+    [
+        (int, 7),
+        (dict[str, int], {"queued": 2}),
+        (list[dict[str, int]], [{"queued": 2}]),
+        (int | None, None),
+        (tuple[int, str], (7, "queued")),
+        (MyDataClass, MyDataClass("foo", 5, SerializableEnum.FOO)),
+    ],
+)
+def test_json_concrete_type_alias(hint: Any, value: Any):
+    alias = _type_alias_type("Alias", hint)
+    converter = JSONPlainPayloadConverter()
+    payload = converter.to_payload(value)
+    assert payload is not None
+    assert converter.from_payload(payload, alias) == value
+    nested_alias = _type_alias_type("NestedAlias", alias)
+    assert converter.from_payload(payload, nested_alias) == value
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+async def test_data_converter_dataclass_type_alias():
+    alias = _type_alias_type("Labels", dict[str, int])
+    batch = dataclasses.make_dataclass("AliasedBatch", [("labels", alias)])
+    value = batch({"queued": 2})
+    converter = DataConverter.default
+    payloads = await converter.encode([value])
+    assert await converter.decode(payloads, [batch]) == [value]
+    with pytest.raises(TypeError, match="Failed converting field labels"):
+        invalid_payloads = await converter.encode([batch({"queued": "invalid"})])
+        await converter.decode(invalid_payloads, [batch])
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+def test_json_type_alias_custom_converter():
+    alias = _type_alias_type("Count", int)
+
+    class AliasConverter(JSONTypeConverter):
+        def to_typed_value(self, hint: type, value: Any) -> Any:
+            if hint is alias:
+                return int(value)
+            return JSONTypeConverter.Unhandled
+
+    assert value_to_type(alias, "7", [AliasConverter()]) == 7
+    nested_alias = _type_alias_type("NestedCount", alias)
+    assert value_to_type(nested_alias, "7", [AliasConverter()]) == 7
+    with pytest.raises(TypeError):
+        value_to_type(alias, "7")
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+def test_json_generic_type_alias_remains_unsupported():
+    param = TypeVar("param")
+    alias = _type_alias_type(
+        "GenericAlias", list.__class_getitem__(param), type_params=(param,)
+    )
+    for hint in (alias, alias[int]):
+        with pytest.raises(TypeError, match="Unserializable type"):
+            value_to_type(hint, [7])
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+@pytest.mark.parametrize(
+    "hint,value",
+    [
+        (int, {7: "value"}),
+        (float, {1.5: "value"}),
+        (bool, {True: "value", False: "other"}),
+        (type(None), {None: "value"}),
+        (str, {"queued": "value"}),
+        (SerializableEnum, {SerializableEnum.FOO: "value"}),
+    ],
+)
+def test_json_type_alias_mapping_keys(hint: Any, value: Any):
+    alias = _type_alias_type("Key", hint)
+    alias = _type_alias_type("NestedKey", alias)
+    converter = JSONPlainPayloadConverter()
+    payload = converter.to_payload(value)
+    assert payload is not None
+    mapping_hint: Any = dict.__class_getitem__((alias, str))
+    result = converter.from_payload(payload, mapping_hint)
+    assert result == value
+    assert [type(key) for key in result] == [type(key) for key in value]
+    if hint is int:
+        with pytest.raises(TypeError, match="Failed converting key"):
+            value_to_type(mapping_hint, {"invalid": "value"})
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+@pytest.mark.parametrize(
+    "definition", ["type Loop = Loop", "type Loop = Other\ntype Other = Loop"]
+)
+def test_json_cyclic_type_alias(definition: str):
+    namespace: dict[str, Any] = {}
+    exec(definition, namespace)
+    with pytest.raises(TypeError, match="Cyclic type alias"):
+        value_to_type(namespace["Loop"], 7)
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="Requires Python 3.12 type aliases"
+)
+def test_json_recursive_type_alias():
+    namespace: dict[str, Any] = {}
+    exec("type Tree = int | list[Tree]", namespace)
+    assert value_to_type(namespace["Tree"], [1, [2, 3]]) == [1, [2, 3]]
+
+
 def test_json_type_hints():
     converter = JSONPlainPayloadConverter()
 
