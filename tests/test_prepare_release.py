@@ -35,6 +35,33 @@ def _release_verify_module() -> ModuleType:
     return module
 
 
+def test_verify_dist_requires_each_wheel_tag_per_platform(
+    tmp_path: pathlib.Path,
+) -> None:
+    release_verify = _release_verify_module()
+    args = argparse.Namespace(dist_dir=tmp_path, version="1.38.0")
+    (tmp_path / "temporalio-1.38.0.tar.gz").touch()
+    for platform in (
+        "manylinux_2_28_x86_64",
+        "manylinux_2_28_aarch64",
+        "musllinux_1_2_x86_64",
+        "musllinux_1_2_aarch64",
+        "macosx_10_12_x86_64",
+        "macosx_11_0_arm64",
+        "win_amd64",
+    ):
+        for tag in ("cp311-abi3", "cp314-cp314t", "cp315-cp315t"):
+            (tmp_path / f"temporalio-1.38.0-{tag}-{platform}.whl").touch()
+    release_verify.verify_dist(args)
+
+    # A regular CPython wheel must not count as a free-threaded wheel.
+    (tmp_path / "temporalio-1.38.0-cp315-cp315t-win_amd64.whl").rename(
+        tmp_path / "temporalio-1.38.0-cp315-cp315-win_amd64.whl"
+    )
+    with pytest.raises(RuntimeError, match="cp315-cp315t-windows-amd64"):
+        release_verify.verify_dist(args)
+
+
 def test_published_notes_use_shared_file_output(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:

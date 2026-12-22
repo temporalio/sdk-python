@@ -78,10 +78,6 @@ def verify_dist(args: argparse.Namespace) -> None:
     expected_sdist = f"temporalio-{args.version}.tar.gz"
     if sdists != [expected_sdist]:
         raise RuntimeError(f"Expected only sdist {expected_sdist!r}, found {sdists!r}")
-    if len(wheels) != 7:
-        raise RuntimeError(
-            f"Expected 7 platform wheels, found {len(wheels)}: {wheels!r}"
-        )
 
     for name in files:
         if not name.startswith(f"temporalio-{args.version}"):
@@ -99,10 +95,18 @@ def verify_dist(args: argparse.Namespace) -> None:
         "macos-arm64": lambda name: "macosx" in name and "arm64" in name,
         "windows-amd64": lambda name: "win_amd64" in name,
     }
+    tags = ("cp311-abi3", "cp314-cp314t", "cp315-cp315t")
+    expected_count = len(tags) * len(expected_platforms)
+    if len(wheels) != expected_count:
+        raise RuntimeError(f"Expected {expected_count} wheels, found {len(wheels)}")
     missing = [
-        platform
+        f"{tag}-{platform}"
+        for tag in tags
         for platform, predicate in expected_platforms.items()
-        if not any(predicate(name) for name in wheels)
+        if not any(
+            name.startswith(f"temporalio-{args.version}-{tag}-") and predicate(name)
+            for name in wheels
+        )
     ]
     if missing:
         raise RuntimeError(

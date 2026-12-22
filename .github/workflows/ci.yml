@@ -84,6 +84,33 @@ jobs:
           npx doctoc README.md
           [[ -z $(git status --porcelain README.md) ]] || (git diff README.md; echo "README changed"; exit 1)
 
+  free-threading:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14t", "3.15t"]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+      - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3
+        with:
+          version: "23.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8
+      - run: uv sync --locked --python ${{ matrix.python }} --extra grpc --extra pydantic --extra opentelemetry
+      - run: uv run --no-sync maturin develop --skip-install
+      - name: Test the SDK without the GIL
+        env:
+          # Child processes need the in-place build too.
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          .venv/bin/python -c 'import sys, temporalio.client, temporalio.worker, temporalio.testing; assert not sys._is_gil_enabled()'
+          .venv/bin/python -m pytest -n auto --dist=worksteal --timeout=120 tests/api/test_protobuf.py tests/worker tests/test_runtime.py tests/nexus tests/test_client.py
+
   # Verify the optional FIPS build: the Rust core must link aws-lc-fips-sys
   # (aws-lc-rs FIPS mode) and must NOT link `ring` (the cargo-tree guard, ported
   # from sdk-ruby PR #466's `fips_tree` guard); then run the test suite against the
