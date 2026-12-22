@@ -573,6 +573,9 @@ class _WorkflowTaskProducerWorkflow:
         stream.append(1)
         await workflow.wait_condition(lambda: self._go_on)
         stream.append(2)
+        # A failed Workflow Task drops its pending appends, and the test reads Record 2
+        # of both attempts.
+        await stream.flush()
         await temporalio.streams.workflow.create_stream(
             id="after append", body_type=int
         )
@@ -677,7 +680,8 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
     )
     client = stream_client(Client(**config), FaultStore())
     options = RunOptions(
-        _CallsWorkflow, [[["create", "bodies"], ["append", "bodies", [1, 2]]]]
+        _CallsWorkflow,
+        [[["create", "bodies"], ["append", "bodies", [1, 2]], ["flush", "bodies"]]],
     )
     ran = await run(client, options)
     assert ran.result[0] == ["memory", True]
@@ -820,6 +824,8 @@ class _AppendFlushWorkflow:
         stream.append(2, 3)
         flushed = await stream.flush()
         stream.append(4)
+        # Core drops a pending append when the Workflow ends, and the test reads Record 4.
+        await stream.flush()
         return (flushed.last_offset or b"").hex()
 
 
