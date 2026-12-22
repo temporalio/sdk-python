@@ -4,10 +4,12 @@ isort:skip_file
 """
 
 import builtins
+import collections.abc
 import typing
 
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
+import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
@@ -176,3 +178,232 @@ class PatchedMarkerData(google.protobuf.message.Message):
     ) -> None: ...
 
 global___PatchedMarkerData = PatchedMarkerData
+
+@typing.final
+class StreamFlushMarkerData(google.protobuf.message.Message):
+    """The data of a `core_stream_flush` marker. Core stores it as a JSON payload in the marker's
+    `data` detail, like `LocalActivityMarkerData`, so the Temporal UI can show it.
+
+    Core records this marker in two cases:
+
+    * For the result of a `FlushStream`. The marker has the `seq` and the result of the
+      `FlushStream`, and replay delivers the result from it.
+    * For a Workflow Task completion. The marker has `seq` 0, and lang receives no job for it. It
+      records the watermark of one Stream, which is the `seq` up to which every append to the Stream
+      has a result. Its result is `flushed`. Core records one for each Stream that has an append or
+      an append result that no earlier marker records.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_ID_FIELD_NUMBER: builtins.int
+    STORE_FIELD_NUMBER: builtins.int
+    ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
+    FLUSHED_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    APPENDED_THROUGH_FIELD_NUMBER: builtins.int
+    REFUSALS_FIELD_NUMBER: builtins.int
+    COUNT_FIELD_NUMBER: builtins.int
+    SEQ_HASH_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `FlushStream` command, or 0 for the marker of a Workflow Task completion."""
+    stream_id: builtins.str
+    store: builtins.str
+    """The Store name in the command's `stream`, empty if it has none. Replay checks it and
+    `stream_id` against the command.
+    """
+    activation_index: builtins.int
+    """The index of the activation that delivers the result, counted from 0 within its Workflow
+    Task. Replay delivers the result in the activation with this index.
+    """
+    activation_sub_index: builtins.int
+    """The position of this result among the Stream flush results and Local Activity resolutions of
+    its activation, counted from 0. Replay delivers the result at this position, so Workflow code
+    that races a flush and a Local Activity takes the same branch.
+    """
+    appended_through: builtins.int
+    """In the marker of a `FlushStream`, the `seq` of the last `AppendToStream` to the Stream before
+    the `FlushStream`, or 0 if there is none. Replay fails as nondeterministic if the replayed
+    `FlushStream` comes after a different append.
+
+    In a marker with `seq` 0, the watermark of the Stream.
+
+    If the result is `flushed`, every append to the Stream up to this `seq` has a result, so Core
+    doesn't send those appends again after a replay.
+    """
+    count: builtins.int
+    """The number of appends to the Stream that no earlier marker counts. The marker of a
+    `FlushStream` counts them up to `appended_through`, and a marker with `seq` 0 counts them up
+    to the completion.
+
+    Replay fails as nondeterministic if Workflow code issued a different number of appends.
+    """
+    seq_hash: builtins.bytes
+    """A 64-bit FNV-1a hash of the `seq` of each append that `count` counts, in issue order. Each
+    `seq` is hashed as 4 little-endian bytes, and the hash is stored as 8 bytes, most significant
+    first.
+
+    Replay fails as nondeterministic if Workflow code issued different appends to the Stream.
+    """
+    @property
+    def flushed(self) -> global___StreamFlushOffset:
+        """The last offset that the Store returned for the run's appends to the Stream. Empty if the
+        Store returned none.
+        """
+
+    @property
+    def failure(self) -> global___StreamFailure: ...
+    @property
+    def refusals(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___StreamRefusal
+    ]:
+        """The first refused append of the Stream that no `FlushStream` reported yet. Only a marker with
+        `seq` 0 sets it. Replay restores the refusal, and the next `FlushStream` of the Stream reports
+        it.
+        """
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream_id: builtins.str = ...,
+        store: builtins.str = ...,
+        activation_index: builtins.int = ...,
+        activation_sub_index: builtins.int = ...,
+        flushed: global___StreamFlushOffset | None = ...,
+        failure: global___StreamFailure | None = ...,
+        appended_through: builtins.int = ...,
+        refusals: collections.abc.Iterable[global___StreamRefusal] | None = ...,
+        count: builtins.int | None = ...,
+        seq_hash: builtins.bytes = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "_count",
+            b"_count",
+            "count",
+            b"count",
+            "failure",
+            b"failure",
+            "flushed",
+            b"flushed",
+            "result",
+            b"result",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "_count",
+            b"_count",
+            "activation_index",
+            b"activation_index",
+            "activation_sub_index",
+            b"activation_sub_index",
+            "appended_through",
+            b"appended_through",
+            "count",
+            b"count",
+            "failure",
+            b"failure",
+            "flushed",
+            b"flushed",
+            "refusals",
+            b"refusals",
+            "result",
+            b"result",
+            "seq",
+            b"seq",
+            "seq_hash",
+            b"seq_hash",
+            "store",
+            b"store",
+            "stream_id",
+            b"stream_id",
+        ],
+    ) -> None: ...
+    @typing.overload
+    def WhichOneof(
+        self, oneof_group: typing.Literal["_count", b"_count"]
+    ) -> typing.Literal["count"] | None: ...
+    @typing.overload
+    def WhichOneof(
+        self, oneof_group: typing.Literal["result", b"result"]
+    ) -> typing.Literal["flushed", "failure"] | None: ...
+
+global___StreamFlushMarkerData = StreamFlushMarkerData
+
+@typing.final
+class StreamRefusal(google.protobuf.message.Message):
+    """One refused append."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the refused `AppendToStream`."""
+    @property
+    def failure(self) -> global___StreamFailure: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        failure: global___StreamFailure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["failure", b"failure"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["failure", b"failure", "seq", b"seq"]
+    ) -> None: ...
+
+global___StreamRefusal = StreamRefusal
+
+@typing.final
+class StreamFlushOffset(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    last_offset: builtins.bytes
+    def __init__(
+        self,
+        *,
+        last_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
+    ) -> None: ...
+
+global___StreamFlushOffset = StreamFlushOffset
+
+@typing.final
+class StreamFailure(google.protobuf.message.Message):
+    """The reason and message of a failed Stream call. Lang receives both in a `StreamFlushFailure`."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    REASON_FIELD_NUMBER: builtins.int
+    MESSAGE_FIELD_NUMBER: builtins.int
+    reason: builtins.str
+    """The name of a `temporalio.api.enums.v1.StreamErrorReason` value, such as
+    `STREAM_ERROR_REASON_FENCED`. History keeps the name, so the enum can't rename a value.
+    """
+    message: builtins.str
+    """The error message, truncated to 4096 bytes."""
+    def __init__(
+        self,
+        *,
+        reason: builtins.str = ...,
+        message: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["message", b"message", "reason", b"reason"]
+    ) -> None: ...
+
+global___StreamFailure = StreamFailure

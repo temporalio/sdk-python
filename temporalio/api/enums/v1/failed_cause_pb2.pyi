@@ -188,6 +188,12 @@ class _WorkflowTaskFailedCauseEnumTypeWrapper(
         _WorkflowTaskFailedCause.ValueType
     )  # 40
     """A workflow task failed because the request exceeded a size limit."""
+    WORKFLOW_TASK_FAILED_CAUSE_PENDING_STREAM_APPENDS_LIMIT_EXCEEDED: (
+        _WorkflowTaskFailedCause.ValueType
+    )  # 41
+    """The SDK failed a workflow task because the workflow's pending Stream appends to a Store were
+    over its limit. The SDK sent none of the task's appends, so a later attempt writes them once.
+    """
 
 class WorkflowTaskFailedCause(
     _WorkflowTaskFailedCause, metaclass=_WorkflowTaskFailedCauseEnumTypeWrapper
@@ -346,6 +352,12 @@ WORKFLOW_TASK_FAILED_CAUSE_WORKFLOW_PAUSE_REQUESTED_BEFORE_TASK_STARTED: (
 """A workflow task is failed because the workflow is paused before the task is started."""
 WORKFLOW_TASK_FAILED_CAUSE_REQUEST_TOO_LARGE: WorkflowTaskFailedCause.ValueType  # 40
 """A workflow task failed because the request exceeded a size limit."""
+WORKFLOW_TASK_FAILED_CAUSE_PENDING_STREAM_APPENDS_LIMIT_EXCEEDED: (
+    WorkflowTaskFailedCause.ValueType
+)  # 41
+"""The SDK failed a workflow task because the workflow's pending Stream appends to a Store were
+over its limit. The SDK sent none of the task's appends, so a later attempt writes them once.
+"""
 global___WorkflowTaskFailedCause = WorkflowTaskFailedCause
 
 class _ActivityTaskFailedCause:

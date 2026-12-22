@@ -20,6 +20,7 @@ import google.protobuf.timestamp_pb2
 
 import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.failed_cause_pb2
+import temporalio.api.enums.v1.stream_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.nexus.v1.message_pb2
@@ -49,7 +50,7 @@ class WorkflowActivation(google.protobuf.message.Message):
     3. random-seed-updates
     4. signals/updates
     5. all others
-    6. local activity resolutions
+    6. Stream flush results and local activity resolutions
     7. queries
     8. evictions
 
@@ -65,6 +66,10 @@ class WorkflowActivation(google.protobuf.message.Message):
      in that same activation (prime example: cancelling not-wait-for-cancel activities). So, we do
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
+    * Stream flush results go in the local activity slot, for the same reason. Within the slot,
+     results of both kinds are in the order Core receives them. Each result's marker records the
+     index of its activation (counted from 0 within its workflow task) and its position in the slot.
+     Replay delivers the result in the activation with that index, at that position.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -250,6 +255,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
     DO_UPDATE_FIELD_NUMBER: builtins.int
     RESOLVE_NEXUS_OPERATION_START_FIELD_NUMBER: builtins.int
     RESOLVE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
+    RESOLVE_STREAM_FLUSH_FIELD_NUMBER: builtins.int
     REMOVE_FROM_CACHE_FIELD_NUMBER: builtins.int
     @property
     def initialize_workflow(self) -> global___InitializeWorkflow:
@@ -325,6 +331,10 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         """A nexus operation resolved."""
 
     @property
+    def resolve_stream_flush(self) -> global___ResolveStreamFlush:
+        """A Stream flush resolved."""
+
+    @property
     def remove_from_cache(self) -> global___RemoveFromCache:
         """Remove the workflow identified by the [WorkflowActivation] containing this job from the
         cache after performing the activation. It is guaranteed that this will be the only job
@@ -353,6 +363,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         do_update: global___DoUpdate | None = ...,
         resolve_nexus_operation_start: global___ResolveNexusOperationStart | None = ...,
         resolve_nexus_operation: global___ResolveNexusOperation | None = ...,
+        resolve_stream_flush: global___ResolveStreamFlush | None = ...,
         remove_from_cache: global___RemoveFromCache | None = ...,
     ) -> None: ...
     def HasField(
@@ -386,6 +397,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_request_cancel_external_workflow",
             "resolve_signal_external_workflow",
             b"resolve_signal_external_workflow",
+            "resolve_stream_flush",
+            b"resolve_stream_flush",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -425,6 +438,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_request_cancel_external_workflow",
             "resolve_signal_external_workflow",
             b"resolve_signal_external_workflow",
+            "resolve_stream_flush",
+            b"resolve_stream_flush",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -452,6 +467,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             "do_update",
             "resolve_nexus_operation_start",
             "resolve_nexus_operation",
+            "resolve_stream_flush",
             "remove_from_cache",
         ]
         | None
@@ -1653,3 +1669,103 @@ class RemoveFromCache(google.protobuf.message.Message):
     ) -> None: ...
 
 global___RemoveFromCache = RemoveFromCache
+
+@typing.final
+class ResolveStreamFlush(google.protobuf.message.Message):
+    """The result of a `FlushStream` command."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    FLUSHED_FIELD_NUMBER: builtins.int
+    FAILED_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `FlushStream` command."""
+    @property
+    def flushed(self) -> global___StreamFlushed: ...
+    @property
+    def failed(self) -> global___StreamFlushFailure:
+        """The `FlushStream` failed, for one of these reasons:
+
+        * The Store refused one of the appends whose results this `FlushStream` reports. The
+          failure is the first of those refusals.
+        * The Store refused none of them, and an append has been the oldest pending one of the
+          Stream for the `outage_deadline` of the Store. The reason is `STORE_UNAVAILABLE`.
+        """
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        flushed: global___StreamFlushed | None = ...,
+        failed: global___StreamFlushFailure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "failed", b"failed", "flushed", b"flushed", "status", b"status"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "failed",
+            b"failed",
+            "flushed",
+            b"flushed",
+            "seq",
+            b"seq",
+            "status",
+            b"status",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["status", b"status"]
+    ) -> typing.Literal["flushed", "failed"] | None: ...
+
+global___ResolveStreamFlush = ResolveStreamFlush
+
+@typing.final
+class StreamFlushed(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    last_offset: builtins.bytes
+    """The last offset that the Store returned for the run's appends to the Stream before the flush.
+    Empty if the Store returned none.
+    """
+    def __init__(
+        self,
+        *,
+        last_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
+    ) -> None: ...
+
+global___StreamFlushed = StreamFlushed
+
+@typing.final
+class StreamFlushFailure(google.protobuf.message.Message):
+    """The reason and message of a failed `FlushStream`. Lang builds its Stream error from these two
+    fields.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    REASON_FIELD_NUMBER: builtins.int
+    MESSAGE_FIELD_NUMBER: builtins.int
+    reason: temporalio.api.enums.v1.stream_pb2.StreamErrorReason.ValueType
+    message: builtins.str
+    """The error message, truncated to 4096 bytes."""
+    def __init__(
+        self,
+        *,
+        reason: temporalio.api.enums.v1.stream_pb2.StreamErrorReason.ValueType = ...,
+        message: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["message", b"message", "reason", b"reason"]
+    ) -> None: ...
+
+global___StreamFlushFailure = StreamFlushFailure

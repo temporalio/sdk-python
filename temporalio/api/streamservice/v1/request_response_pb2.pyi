@@ -76,9 +76,16 @@ global___CreateStreamResponse = CreateStreamResponse
 @typing.final
 class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Retries must use the same Producer, attempt, request id and batch. A remembered request id
-    returns the original offsets without duplicating Records. The Store sets its resend window per
-    Producer. An empty or forgotten request id permits a second write.
+    A batch of Records to append to a Stream.
+
+    A retry repeats the same Producer, attempt, request id and batch. If the Store still remembers
+    the request id, it returns the original response and does not write the batch again.
+
+    How long the Store remembers depends on the Producer. For a `workflow` Producer, it remembers
+    the request ids of every attempt on the Stream until it drops the idle Producer. A Store that
+    fences may forget the request ids of an older attempt once a later attempt writes. For other
+    Producers, it remembers a recent window of request ids. An empty or forgotten request id lets the
+    batch be written twice.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -125,28 +132,23 @@ global___AppendRecordsRequest = AppendRecordsRequest
 @typing.final
 class AppendRecordsResponse(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The offsets of the first and the last Record of the batch.
+    The offset of the last Record of the batch.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    FIRST_OFFSET_FIELD_NUMBER: builtins.int
     LAST_OFFSET_FIELD_NUMBER: builtins.int
-    first_offset: builtins.bytes
-    """Required and nonempty."""
     last_offset: builtins.bytes
-    """Required and nonempty."""
+    """Optional. Empty if the Store writes the batch without learning its offset. A flush returns
+    the last one to user code.
+    """
     def __init__(
         self,
         *,
-        first_offset: builtins.bytes = ...,
         last_offset: builtins.bytes = ...,
     ) -> None: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "first_offset", b"first_offset", "last_offset", b"last_offset"
-        ],
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
     ) -> None: ...
 
 global___AppendRecordsResponse = AppendRecordsResponse

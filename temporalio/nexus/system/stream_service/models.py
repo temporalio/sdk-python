@@ -197,7 +197,7 @@ temporalio.converter.transfer_type_convertible(
 
 @dataclasses.dataclass(slots=True)
 class AppendRecordsRequest(typing.Generic[BodyT]):
-    """Append one batch. Retries are deduplicated within the Store resend window."""
+    """A batch of Records to append to a Stream."""
 
     stream_ref: StreamRef[BodyT]
     records: list[AppendRecord[BodyT]]
@@ -997,7 +997,6 @@ temporalio.converter.transfer_type_convertible(_ClientProducerTransferTypeConver
 
 @dataclasses.dataclass(slots=True)
 class AppendRecordsResponse:
-    first_offset: bytes | None = None
     last_offset: bytes | None = None
 
 
@@ -1019,7 +1018,6 @@ class _AppendRecordsResponseTransferTypeConverter(
         type_hint: type[AppendRecordsResponse],
     ) -> AppendRecordsResponse:
         return AppendRecordsResponse(
-            first_offset=value.first_offset if bool(value.first_offset) else None,
             last_offset=value.last_offset if bool(value.last_offset) else None,
         )
 
@@ -1031,8 +1029,6 @@ class _AppendRecordsResponseTransferTypeConverter(
         message = (
             temporalio.api.streamservice.v1.request_response_pb2.AppendRecordsResponse()
         )
-        if value.first_offset is not None:
-            message.first_offset = value.first_offset
         if value.last_offset is not None:
             message.last_offset = value.last_offset
         return message
@@ -1044,8 +1040,112 @@ temporalio.converter.transfer_type_convertible(
 
 
 @dataclasses.dataclass(slots=True)
+class FlushStreamRequest(typing.Generic[BodyT]):
+    """A flush waits for every earlier append to the Stream from this client or Workflow
+    run.
+    """
+
+    stream_ref: StreamRef[BodyT]
+    producer: Producer
+
+
+class _FlushStreamRequestTransferTypeConverter(
+    temporalio.converter.TransferTypeConverter[
+        FlushStreamRequest[BodyT], temporalio.api.sdk.v1.stream_pb2.FlushStreamRequest
+    ]
+):
+    transfer_type: type[temporalio.api.sdk.v1.stream_pb2.FlushStreamRequest] | None = (
+        temporalio.api.sdk.v1.stream_pb2.FlushStreamRequest
+    )
+
+    @typing_extensions.override
+    def from_transfer_type(
+        self,
+        value: temporalio.api.sdk.v1.stream_pb2.FlushStreamRequest,
+        type_hint: type[FlushStreamRequest[BodyT]],
+    ) -> FlushStreamRequest[BodyT]:
+        (body_type,) = typing.get_args(type_hint) or (typing.Any,)
+        if not value.HasField("stream_ref"):
+            raise ValueError("missing required field FlushStreamRequest.stream_ref")
+        stream_ref = typing.cast(
+            StreamRef[BodyT],
+            _StreamRefTransferTypeConverter().from_transfer_type(
+                value.stream_ref, StreamRef[body_type]
+            ),
+        )
+        if not value.HasField("producer"):
+            raise ValueError("missing required field FlushStreamRequest.producer")
+        producer = _ProducerTransferTypeConverter().from_transfer_type(
+            value.producer, Producer
+        )
+        return FlushStreamRequest(
+            stream_ref=stream_ref,
+            producer=producer,
+        )
+
+    @typing_extensions.override
+    def to_transfer_type(
+        self,
+        value: FlushStreamRequest[BodyT],
+    ) -> temporalio.api.sdk.v1.stream_pb2.FlushStreamRequest:
+        message = temporalio.api.sdk.v1.stream_pb2.FlushStreamRequest()
+        message.stream_ref.CopyFrom(
+            _StreamRefTransferTypeConverter().to_transfer_type(value.stream_ref)
+        )
+        message.producer.CopyFrom(
+            _ProducerTransferTypeConverter().to_transfer_type(value.producer)
+        )
+        return message
+
+
+temporalio.converter.transfer_type_convertible(
+    _FlushStreamRequestTransferTypeConverter[typing.Any]
+)(FlushStreamRequest)  # pyright: ignore[reportUnusedCallResult]
+
+
+@dataclasses.dataclass(slots=True)
+class FlushStreamResponse:
+    last_offset: bytes | None = None
+
+
+class _FlushStreamResponseTransferTypeConverter(
+    temporalio.converter.TransferTypeConverter[
+        FlushStreamResponse, temporalio.api.sdk.v1.stream_pb2.FlushStreamResponse
+    ]
+):
+    transfer_type: type[temporalio.api.sdk.v1.stream_pb2.FlushStreamResponse] | None = (
+        temporalio.api.sdk.v1.stream_pb2.FlushStreamResponse
+    )
+
+    @typing_extensions.override
+    def from_transfer_type(
+        self,
+        value: temporalio.api.sdk.v1.stream_pb2.FlushStreamResponse,
+        type_hint: type[FlushStreamResponse],
+    ) -> FlushStreamResponse:
+        return FlushStreamResponse(
+            last_offset=value.last_offset if bool(value.last_offset) else None,
+        )
+
+    @typing_extensions.override
+    def to_transfer_type(
+        self,
+        value: FlushStreamResponse,
+    ) -> temporalio.api.sdk.v1.stream_pb2.FlushStreamResponse:
+        message = temporalio.api.sdk.v1.stream_pb2.FlushStreamResponse()
+        if value.last_offset is not None:
+            message.last_offset = value.last_offset
+        return message
+
+
+temporalio.converter.transfer_type_convertible(
+    _FlushStreamResponseTransferTypeConverter
+)(FlushStreamResponse)  # pyright: ignore[reportUnusedCallResult]
+
+
+@dataclasses.dataclass(slots=True)
 class ReadRecordsRequest(typing.Generic[BodyT]):
-    """Read Records after an offset."""
+    """A request for the Records after an offset."""
 
     stream_ref: StreamRef[BodyT]
     after_offset: bytes | None = None

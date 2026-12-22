@@ -123,7 +123,8 @@ global___CreateStreamResponse = CreateStreamResponse
 @typing.final
 class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Uses the Store request contract, with a `StreamRef` for SDK routing.
+    A batch of Records to append to a Stream. Uses the Store request contract, with a `StreamRef`
+    for SDK routing.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -169,9 +170,73 @@ class AppendRecordsRequest(google.protobuf.message.Message):
 global___AppendRecordsRequest = AppendRecordsRequest
 
 @typing.final
+class FlushStreamRequest(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    A flush waits for every earlier append to the Stream from this client or Workflow run. It fails
+    with the first refused append that no earlier flush reported. The SDK handles a flush itself
+    and doesn't send it to a Store or the server.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    STREAM_REF_FIELD_NUMBER: builtins.int
+    PRODUCER_FIELD_NUMBER: builtins.int
+    @property
+    def stream_ref(self) -> global___StreamRef:
+        """Required."""
+
+    @property
+    def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
+        """Required. Each Workflow Task is its own Producer, but a flush covers every append from the run."""
+
+    def __init__(
+        self,
+        *,
+        stream_ref: global___StreamRef | None = ...,
+        producer: temporalio.api.stream.v1.message_pb2.Producer | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "producer", b"producer", "stream_ref", b"stream_ref"
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "producer", b"producer", "stream_ref", b"stream_ref"
+        ],
+    ) -> None: ...
+
+global___FlushStreamRequest = FlushStreamRequest
+
+@typing.final
+class FlushStreamResponse(google.protobuf.message.Message):
+    """Experimental. Might change in the future."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    LAST_OFFSET_FIELD_NUMBER: builtins.int
+    last_offset: builtins.bytes
+    """Optional. The last offset that the Store returned for the appends before the flush, or empty
+    if none. A reader can start after this offset.
+    """
+    def __init__(
+        self,
+        *,
+        last_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
+    ) -> None: ...
+
+global___FlushStreamResponse = FlushStreamResponse
+
+@typing.final
 class ReadRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Uses the Store request contract, with a `StreamRef` for SDK routing.
+    A request for the Records after an offset. Uses the Store request contract, with a `StreamRef`
+    for SDK routing.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
