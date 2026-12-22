@@ -903,7 +903,9 @@ async def test_failure_encoded_attributes():
 
 def test_application_error_next_retry_delay_round_trip():
     converter = DataConverter.default
-    for next_retry_delay in [None, timedelta(seconds=3)]:
+    # An explicit zero asks the server to retry right away, so it must be
+    # kept rather than dropped like an unset delay.
+    for next_retry_delay in [None, timedelta(0), timedelta(seconds=3)]:
         failure = Failure()
         converter.failure_converter.to_failure(
             ApplicationError("boom", next_retry_delay=next_retry_delay),
@@ -912,6 +914,9 @@ def test_application_error_next_retry_delay_round_trip():
         )
         err = converter.failure_converter.from_failure(
             failure, converter.payload_converter
+        )
+        assert failure.application_failure_info.HasField("next_retry_delay") == (
+            next_retry_delay is not None
         )
         assert isinstance(err, ApplicationError)
         assert err.next_retry_delay == next_retry_delay
