@@ -862,18 +862,21 @@ class _RestrictionState:
         if not matcher:
             return
 
-        logger.warning("%s on %s restricted", name, self.name)
-        # Issue warning instead of error if configured to do so
-        if matcher.leaf_warning:
-            warnings.warn(
-                matcher.leaf_message
-                or RestrictedWorkflowAccessError.default_message(f"{self.name}.{name}"),
-                matcher.leaf_warning,
-            )
-        else:
-            raise RestrictedWorkflowAccessError(
-                f"{self.name}.{name}", override_message=matcher.leaf_message
-            )
+        # Reporting a restriction may itself use restricted stdlib members.
+        with temporalio.workflow.unsafe.sandbox_unrestricted():
+            logger.warning("%s on %s restricted", name, self.name)
+            if matcher.leaf_warning:
+                warnings.warn(
+                    matcher.leaf_message
+                    or RestrictedWorkflowAccessError.default_message(
+                        f"{self.name}.{name}"
+                    ),
+                    matcher.leaf_warning,
+                )
+            else:
+                raise RestrictedWorkflowAccessError(
+                    f"{self.name}.{name}", override_message=matcher.leaf_message
+                )
 
     def set_on_proxy(self, v: _RestrictedProxy) -> None:
         # To prevent recursion, must use __setattr__ on object to set the
