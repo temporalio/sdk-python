@@ -1,23 +1,30 @@
 """Send the Stream calls of client and Activity code to a Store.
 
-The server doesn't run Stream calls. The generated Stream client starts each call
-as a system Nexus operation, and the end of the client's interceptor chain sends it
-here instead, to a Store of the client's ``StreamConfig``. This module checks each
-request, and the answer to a create and to a describe, the way the Stream runtime in
-Core's ``temporalio-streams`` crate does.
+The server doesn't run Stream calls. A create, read, describe, append or flush reaches
+the end of the client's interceptor chain, which sends it to a Store of the client's
+``StreamConfig`` rather than to the server. An append calls the Store immediately,
+and a flush waits for the appends before it. This module checks each request, and the
+response to a create and to a describe, the way the Stream runtime in Core's
+``temporalio-streams`` crate does.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import collections
+import contextlib
+import contextvars
+import dataclasses
+import logging
+import uuid
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping
 from datetime import timedelta
 from typing import Any, TypeVar
 
 import google.protobuf.message
-import nexusrpc
 
 import temporalio.api.sdk.v1 as sdk
+import temporalio.bridge.streams
 
 # Worker modules import this module, so pydoctor can read it before the client package.
 # A `from` import of a sibling here would then lose the package's re-exports.
@@ -28,6 +35,7 @@ import temporalio.streams._store
 from temporalio.api.enums.v1 import StreamErrorReason, StreamIdConflictPolicy
 from temporalio.api.stream.v1 import (
     LocalActivityProducer,
+    Producer,
     StandaloneActivityProducer,
     WorkflowActivityProducer,
     WorkflowProducer,
@@ -46,22 +54,18 @@ from temporalio.api.streamservice.v1 import (
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import PayloadTransformVisitor
 from temporalio.converter import (
-    DataConverter,
     FailureConverter,
     PayloadCodec,
     PayloadConverter,
 )
 from temporalio.converter._payload_converter import _get_transfer_type_converter
-from temporalio.nexus.system.stream_service import StreamService, models
+from temporalio.nexus.system.stream_service import models
 from temporalio.streams import StreamError
-from temporalio.types import ReturnType
 
 _ModelT = TypeVar("_ModelT")
 _ResponseT = TypeVar("_ResponseT", bound=google.protobuf.message.Message)
 
-_definition = nexusrpc.get_service_definition(StreamService)
-assert _definition
-_STREAM_SERVICE: nexusrpc.ServiceDefinition = _definition
+logger = logging.getLogger(__name__)
 
 _READ_ANSWER_MARGIN = timedelta(seconds=1)
 """The longest time that a Store gets to answer a client read after the read's wait
@@ -302,9 +306,13 @@ async def _call_method(
 ) -> _ResponseT:
     """Call one Store method, and turn what goes wrong into a ``StreamError``.
 
-    An Activity's retry policy goes by the reason. So an unknown exception, or no
-    answer within ``timeout``, becomes ``STORE_UNAVAILABLE``, which the policy
-    retries. A response of the wrong type becomes ``STORE_CORRUPT``, which it doesn't.
+    An unknown exception, or no answer within ``timeout``, becomes
+    ``STORE_UNAVAILABLE``. A response of the wrong type becomes ``STORE_CORRUPT``.
+
+    The Store retries an append through an outage, so no caller resends one. A
+    create or describe of Workflow code runs as a Local Activity with one attempt.
+    Its outage raises an error that fails the Workflow Task by default, and the
+    task's next attempt calls the Store again.
     """
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
@@ -315,7 +323,14 @@ async def _call_method(
                 response = await call()
             except StreamError:
                 raise
-            except Exception as err:
+            except (Exception, asyncio.CancelledError) as err:
+                # A Store that cancels its own call, as a cancelled gRPC call does,
+                # didn't serve it. A cancel of the caller stays a cancel.
+                task = asyncio.current_task()
+                if isinstance(err, asyncio.CancelledError) and (
+                    task is None or task.cancelling()
+                ):
+                    raise
                 raise StreamError(
                     f"The Stream Store '{store.name()}' failed the {operation} call "
                     f"with {type(err).__name__}: {err}",
@@ -363,47 +378,6 @@ async def _create_stream(
     return sdk.CreateStreamResponse(
         stream_ref=sdk.StreamRef(id=stream_id, store=store.name()),
         created=response.created,
-    )
-
-
-async def _append_records(
-    store: temporalio.streams.StreamStore,
-    limits: temporalio.streams._store._StreamLimits,
-    converter: DataConverter,
-    request: models.AppendRecordsRequest[Any],
-    request_id: str,
-    context: temporalio.streams.StreamStoreCallContext,
-    timeout: timedelta | None,
-) -> AppendRecordsResponse:
-    """Append the Records of ``request`` to ``store``.
-
-    Records have no serialization context, because any client or Workflow can read
-    them. The codec gets one Record body per call.
-    """
-    # The generated converter makes the Records and the Producer, and it encodes
-    # each Record body with the payload converter, as a Nexus call does.
-    message = _model_to_proto(
-        request, converter.payload_converter, converter.failure_converter
-    )
-    assert isinstance(message, sdk.AppendRecordsRequest)
-    # The visitor finds each payload of the request, so the codec can't miss one.
-    if converter.payload_codec:
-        await PayloadVisitor().visit(
-            PayloadTransformVisitor(converter.payload_codec.encode), message
-        )
-    append = AppendRecordsRequest(
-        stream_id=request.stream_ref.id,
-        records=message.records,
-        producer=message.producer,
-    )
-    # The limits count the encoded bytes of each Record.
-    _check_append(append, limits)
-    return await _call_method(
-        store,
-        "AppendRecords",
-        lambda: store.append_records(append, request_id=request_id, context=context),
-        AppendRecordsResponse,
-        timeout,
     )
 
 
@@ -477,9 +451,9 @@ def _model_to_proto(
 ) -> google.protobuf.message.Message:
     """Convert a system Nexus model straight to its proto message.
 
-    A Nexus call would wrap the model in a payload first. A Store takes the proto
-    itself, so this skips the payload. The converters still encode the user values
-    inside the model, such as Record bodies.
+    A Nexus call would wrap the model in a payload first. A Store and a Core command
+    of Workflow code take the proto itself, so this skips the payload. The converters
+    still encode the user values inside the model, such as Record bodies.
     """
     converter = _get_transfer_type_converter(type(model))
     if converter is None:
@@ -510,68 +484,584 @@ def _model_from_proto(
         return converter.from_transfer_type(proto, model_type)
 
 
-async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
-    client: temporalio.client.Client,
-    input: temporalio.client.StartNexusOperationInput[Any, ReturnType],
-) -> temporalio.client.NexusOperationHandle[ReturnType]:
-    """Run one Stream call of client or Activity code against a Store of the
-    client's Stream config.
-    """
+def _stream_config(client: temporalio.client.Client) -> temporalio.streams.StreamConfig:
     stream_config = client._config["stream_config"]
     if stream_config is None:
         raise ValueError(
             "Client has no stream_config, which every Stream call requires."
         )
-    converter = client.data_converter
-    request = input.arg
-    request_id = str(input._stream_request_id)
-    context = temporalio.streams.StreamStoreCallContext(rpc_metadata=input.rpc_metadata)
-    timeout = input.rpc_timeout
-    response: google.protobuf.message.Message
-    if isinstance(request, models.CreateStreamRequest):
-        store = stream_config._store_for(request.new_stream_ref, client.namespace)
-        response = await _create_stream(store, request, request_id, context, timeout)
-    elif isinstance(request, models.AppendRecordsRequest):
-        store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _append_records(
-            store,
-            stream_config._limits(),
-            converter,
-            request,
-            request_id,
-            context,
-            timeout,
-        )
-    elif isinstance(request, models.ReadRecordsRequest):
-        store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _read_records(
-            store, converter.payload_codec, request, context, timeout
-        )
-    elif isinstance(request, models.DescribeStreamRequest):
-        store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _describe_stream(store, request, context, timeout)
-    else:
-        raise TypeError(f"{type(request).__name__} is not a Stream request")
-    result_type = (
-        input.result_type
-        or _STREAM_SERVICE.operation_definitions[input.operation].output_type
+    return stream_config
+
+
+_create_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "_create_request_id", default=None
+)
+
+
+@contextlib.contextmanager
+def _create_call() -> Iterator[None]:  # pyright: ignore[reportUnusedFunction]
+    """Give one create call one request id, so the Store writes a resend of an
+    interceptor once.
+    """
+    token = _create_request_id.set(str(uuid.uuid4()))
+    try:
+        yield
+    finally:
+        _create_request_id.reset(token)
+
+
+def _client_call(
+    client: temporalio.client.Client,
+    ref: models.StreamRef[Any],
+    rpc_metadata: Mapping[str, str | bytes] | None,
+) -> tuple[temporalio.streams.StreamStore, temporalio.streams.StreamStoreCallContext]:
+    store = _stream_config(client)._store_for(ref, client.namespace)
+    return store, temporalio.streams.StreamStoreCallContext(
+        rpc_metadata=rpc_metadata or {}
     )
-    handle: temporalio.client.NexusOperationHandle[ReturnType] = (
-        temporalio.client.NexusOperationHandle(
-            client,
-            input.id,
-            result_type=result_type,
-            endpoint=input.endpoint,
-            service=input.service,
-            operation=input.operation,
-        )
-    )
+
+
+def _client_model(
+    client: temporalio.client.Client,
+    response: google.protobuf.message.Message,
+    model_type: type[_ModelT],
+) -> _ModelT:
     # Each response is the proto of its result model, which the generated converter
     # reads. It decodes the Record bodies with the client's payload converter.
-    handle._known_outcome = _model_from_proto(
-        response,
-        result_type,
-        converter.payload_converter,
-        converter.failure_converter,
+    converter = client.data_converter
+    return _model_from_proto(
+        response, model_type, converter.payload_converter, converter.failure_converter
     )
-    return handle
+
+
+async def _client_create_stream(  # pyright: ignore[reportUnusedFunction]
+    client: temporalio.client.Client,
+    request: models.CreateStreamRequest[Any],
+    output_type: type[models.CreateStreamResult[Any]] | None,
+    rpc_metadata: Mapping[str, str | bytes] | None,
+    rpc_timeout: timedelta | None,
+) -> models.CreateStreamResult[Any]:
+    store, context = _client_call(client, request.new_stream_ref, rpc_metadata)
+    request_id = _create_request_id.get() or str(uuid.uuid4())
+    response = await _create_stream(store, request, request_id, context, rpc_timeout)
+    return _client_model(client, response, output_type or models.CreateStreamResult)
+
+
+async def _client_read_records(  # pyright: ignore[reportUnusedFunction]
+    client: temporalio.client.Client,
+    request: models.ReadRecordsRequest[Any],
+    output_type: type[models.ReadRecordsResponse[Any]] | None,
+    rpc_metadata: Mapping[str, str | bytes] | None,
+    rpc_timeout: timedelta | None,
+) -> models.ReadRecordsResponse[Any]:
+    store, context = _client_call(client, request.stream_ref, rpc_metadata)
+    response = await _read_records(
+        store, client.data_converter.payload_codec, request, context, rpc_timeout
+    )
+    return _client_model(client, response, output_type or models.ReadRecordsResponse)
+
+
+async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]
+    client: temporalio.client.Client,
+    request: models.DescribeStreamRequest[Any],
+    rpc_metadata: Mapping[str, str | bytes] | None,
+    rpc_timeout: timedelta | None,
+) -> models.DescribeStreamResponse:
+    store, context = _client_call(client, request.stream_ref, rpc_metadata)
+    response = await _describe_stream(store, request, context, rpc_timeout)
+    return _client_model(client, response, models.DescribeStreamResponse)
+
+
+_MAX_LINES = 1024
+"""Most append lines that one client keeps. A line holds the appends of one Producer
+to one Stream, and each Activity attempt is its own Producer. Once the client has
+more, it drops the least recently used lines that have nothing pending, so a later
+flush of a dropped line with no new append returns an empty offset."""
+
+
+class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
+    """The appends of one client or its Activities, with one line for each Store,
+    Stream and Producer.
+    """
+
+    def __init__(self, client: temporalio.client.Client) -> None:
+        self._client = client
+        self._lines: collections.OrderedDict[tuple[str, str, bytes], _Line] = (
+            collections.OrderedDict()
+        )
+
+    def append(
+        self,
+        request: models.AppendRecordsRequest[Any],
+        rpc_metadata: Mapping[str, str | bytes] | None,
+        rpc_timeout: timedelta | None,
+    ) -> None:
+        """Call the Store for the append immediately. The next flush of its
+        Producer reports the result.
+
+        ``rpc_timeout`` bounds the Store call of the append. When it runs out, the
+        SDK drops this append and each later pending append of its Producer to the
+        Stream, the newest first, as for a cancelled flush. The next flush
+        reports the drop.
+        """
+        stream_config = _stream_config(self._client)
+        store = stream_config._store_for(request.stream_ref, self._client.namespace)
+        converter = self._client.data_converter
+        # This runs at the call, so a later change to a body doesn't reach the Store.
+        message = _model_to_proto(
+            request, converter.payload_converter, converter.failure_converter
+        )
+        assert isinstance(message, sdk.AppendRecordsRequest)
+        limits, codec = stream_config._limits(), converter.payload_codec
+        context = temporalio.streams.StreamStoreCallContext(
+            rpc_metadata=dict(rpc_metadata or {})
+        )
+        request_id, stream_id = str(uuid.uuid4()), request.stream_ref.id
+
+        async def encode() -> AppendRecordsRequest:
+            # Records have no serialization context, because any client or Workflow
+            # can read them. The visitor gives the codec one Record body per call.
+            if codec:
+                await PayloadVisitor().visit(
+                    PayloadTransformVisitor(codec.encode), message
+                )
+            append = AppendRecordsRequest(
+                stream_id=stream_id, records=message.records, producer=message.producer
+            )
+            # The limits count the encoded bytes of each Record.
+            _check_append(append, limits)
+            return append
+
+        def write(append: AppendRecordsRequest) -> Awaitable[AppendRecordsResponse]:
+            return _call_method(
+                store,
+                "AppendRecords",
+                lambda: store.append_records(
+                    append, request_id=request_id, context=context
+                ),
+                AppendRecordsResponse,
+                None,
+            )
+
+        self._line(store, stream_id, message.producer).append(
+            encode,
+            write,
+            # A timeout of zero is no timeout, as for an RPC of the client.
+            rpc_timeout.total_seconds() if rpc_timeout else None,
+            _unavailable(
+                f"The Stream Store '{store.name()}' didn't answer the AppendRecords "
+                "call within its rpc_timeout"
+            ),
+        )
+
+    async def flush(
+        self, request: models.FlushStreamRequest[Any]
+    ) -> models.FlushStreamResponse:
+        store = _stream_config(self._client)._store_for(
+            request.stream_ref, self._client.namespace
+        )
+        converter = self._client.data_converter
+        message = _model_to_proto(
+            request, converter.payload_converter, converter.failure_converter
+        )
+        assert isinstance(message, sdk.FlushStreamRequest)
+        line = self._line(store, request.stream_ref.id, message.producer)
+        return _model_from_proto(
+            await line.flush(),
+            models.FlushStreamResponse,
+            converter.payload_converter,
+            converter.failure_converter,
+        )
+
+    def _line(
+        self,
+        store: temporalio.streams.StreamStore,
+        stream_id: str,
+        producer: Producer,
+    ) -> _Line:
+        key = (store.name(), stream_id, _producer_key(producer))
+        line = self._lines.get(key)
+        if line is None:
+            line = self._lines[key] = _Line()
+            self._evict_idle(key)
+        else:
+            self._lines.move_to_end(key)
+        return line
+
+    def _evict_idle(self, keep: tuple[str, str, bytes]) -> None:
+        # Drop the least recently used lines that have nothing pending, so a client
+        # that appends from many Producers or to many Streams stays bounded.
+        for key in list(self._lines):
+            if len(self._lines) <= _MAX_LINES:
+                break
+            if key != keep and self._lines[key]._is_idle():
+                del self._lines[key]
+
+
+@dataclasses.dataclass(eq=False)
+class _Call:
+    """One append of a line, from its call until a flush takes its result."""
+
+    seq: int
+    encode: Callable[[], Coroutine[Any, Any, AppendRecordsRequest]]
+    """Runs the codec and the checks, and returns the request for the Store."""
+    write: Callable[[AppendRecordsRequest], Awaitable[AppendRecordsResponse]]
+    timeout: float | None
+    """The seconds that the Store call may take, or ``None`` for no bound."""
+    timed_out: StreamError
+    caller: contextvars.Context
+    """The context of the caller. The codec and the Store call run in it, as for a
+    create."""
+    task: asyncio.Task[None] | None = None
+    result: AppendRecordsResponse | BaseException | None = None
+
+
+@dataclasses.dataclass(eq=False)
+class _Flush:
+    answer: asyncio.Future[sdk.FlushStreamResponse]
+    through: int
+    """The seq of the last append before the flush."""
+    failure: BaseException | None
+    """The first failure among the appends that the flush reports."""
+
+
+class _Line:
+    """The appends of one Producer to one Stream of a Store, from a client or its
+    Activities.
+
+    The Store gets each append immediately, in call order, and no append waits for
+    an earlier one. A flush waits until each append before it has a result. It reports
+    the first failure among the appends that no flush reported, or else the last
+    offset of the line. A refusal doesn't stop the later appends.
+
+    The appends wait for the Store until it answers. A caller gives up when it
+    cancels a flush, or when the timeout of an append runs out. A flush drops each
+    pending append, and an append drops itself and each later pending append. The
+    line drops them the newest first, so the Store doesn't write an append without
+    the earlier ones. The next flush reports the drop.
+    """
+
+    def __init__(self) -> None:
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._next_seq = 1
+        # The appends that no flush took the result of, in call order. Results leave
+        # from the front only, so the flushes get them in call order.
+        self._calls: collections.deque[_Call] = collections.deque()
+        # The appends that wait for the codec before their Store call.
+        self._unstarted: collections.deque[_Call] = collections.deque()
+        self._starter: asyncio.Task[None] | None = None
+        self._flushes: collections.deque[_Flush] = collections.deque()
+        # The first failure among the appends after the last flush.
+        self._failure: BaseException | None = None
+        self._last_offset = b""
+
+    def _is_idle(self) -> bool:
+        return not self._calls and not self._flushes and self._failure is None
+
+    def append(
+        self,
+        encode: Callable[[], Coroutine[Any, Any, AppendRecordsRequest]],
+        write: Callable[[AppendRecordsRequest], Awaitable[AppendRecordsResponse]],
+        timeout: float | None,
+        timed_out: StreamError,
+    ) -> None:
+        loop = self._enter()
+        call = _Call(
+            self._next_seq,
+            encode,
+            write,
+            timeout,
+            timed_out,
+            contextvars.copy_context(),
+        )
+        self._next_seq += 1
+        self._calls.append(call)
+        self._unstarted.append(call)
+        if self._starter is None:
+            self._starter = loop.create_task(self._start_calls())
+
+    async def flush(self) -> sdk.FlushStreamResponse:
+        loop = self._enter()
+        flush = _Flush(loop.create_future(), self._next_seq - 1, self._failure)
+        self._failure = None
+        self._flushes.append(flush)
+        self._fold()
+        try:
+            # Without the shield, a cancel of the caller cancels the answer too, and a
+            # refusal that arrives right then would be lost.
+            return await asyncio.shield(flush.answer)
+        except asyncio.CancelledError:
+            # A flush that has its answer waits for no append, so it drops none.
+            waits = flush in self._flushes
+            self._abandon(flush)
+            if waits:
+                self._drop(
+                    _unavailable(
+                        "A flush was cancelled before the Store answered the append, "
+                        "so the SDK dropped it"
+                    )
+                )
+            raise
+
+    def _enter(self) -> asyncio.AbstractEventLoop:
+        loop = asyncio.get_running_loop()
+        if self._loop is not None and self._loop is not loop:
+            tasks = [self._starter, *(call.task for call in self._calls)]
+            runs = bool(self._flushes) or any(
+                task is not None and not task.done() for task in tasks
+            )
+            if not self._loop.is_closed() and runs:
+                raise RuntimeError(
+                    "The earlier appends of this Stream still run on another event "
+                    "loop, and a client's appends to a Stream run on one loop at a time"
+                )
+            self._lose()
+        elif self._starter is not None and self._starter.done():
+            # A starter cancelled before its first step doesn't run its handler.
+            self._lose()
+        self._loop = loop
+        return loop
+
+    def _lose(self) -> None:
+        """Fail the pending appends of tasks that stopped, such as with their event
+        loop. The Store may not have written them.
+        """
+        lost = RuntimeError(
+            "The task that writes a client's appends to a Stream stopped before the "
+            "Store answered them"
+        )
+        # The flushes of a closed loop have no caller left.
+        for flush in [f for f in self._flushes if f.answer.get_loop().is_closed()]:
+            self._abandon(flush)
+        for call in self._calls:
+            if call.result is None:
+                call.result = lost
+        self._unstarted.clear()
+        self._starter = None
+        self._fold()
+
+    async def _start_calls(self) -> None:
+        starter = asyncio.current_task()
+        try:
+            while self._unstarted:
+                await self._start(self._unstarted[0])
+                self._unstarted.popleft()
+        except BaseException:
+            # The coroutine of a starter whose loop closed can end much later, after
+            # a new starter took over.
+            if self._starter is starter:
+                self._lose()
+            raise
+        self._starter = None
+
+    async def _start(self, call: _Call) -> None:
+        # A drop can come before the codec or while it runs.
+        if call.result is not None:
+            return
+        loop = asyncio.get_running_loop()
+        try:
+            append = await loop.create_task(call.encode(), context=call.caller)
+        except Exception as err:
+            self._resolve(call, err)
+            return
+        if call.result is not None:
+            return
+        call.task = loop.create_task(self._write(call, append), context=call.caller)
+
+    async def _write(self, call: _Call, append: AppendRecordsRequest) -> None:
+        timer = None
+        if call.timeout is not None:
+            timer = asyncio.get_running_loop().call_later(
+                call.timeout, self._drop, call.timed_out, call
+            )
+        try:
+            self._resolve(call, await call.write(append))
+        except asyncio.CancelledError:
+            # The end of asyncio.run, for one, cancels the call. A dropped call
+            # already has its result.
+            self._resolve(
+                call,
+                RuntimeError(
+                    "The task that writes a client's appends to a Stream stopped "
+                    "before the Store answered them"
+                ),
+            )
+            raise
+        except Exception as err:
+            self._resolve(call, err)
+        finally:
+            if timer is not None:
+                timer.cancel()
+
+    def _resolve(
+        self, call: _Call, result: AppendRecordsResponse | BaseException
+    ) -> None:
+        if call.result is None:
+            call.result = result
+            self._fold()
+
+    def _drop(self, error: StreamError, since: _Call | None = None) -> None:
+        """Drop the pending appends from ``since`` on, or all of them for ``None``.
+        Once ``since`` has a result, its timeout drops nothing.
+        """
+        if since is not None and since.result is not None:
+            return
+        # Cancel the newest first, so the Store doesn't write an append without the
+        # earlier ones.
+        for call in reversed(self._calls):
+            if call.result is None:
+                if call.task is not None:
+                    call.task.cancel()
+                call.result = error
+            if call is since:
+                break
+        self._fold()
+
+    def _fold(self) -> None:
+        """Take the results at the front of the line in call order, and answer each
+        flush whose appends all have a result.
+        """
+        while self._calls and self._calls[0].result is not None:
+            call = self._calls.popleft()
+            self._answer_before(call.seq)
+            if isinstance(call.result, BaseException):
+                # The first flush that covers the append reports its failure.
+                flush = next((f for f in self._flushes if call.seq <= f.through), None)
+                if flush is not None and flush.failure is None:
+                    flush.failure = call.result
+                elif flush is None and self._failure is None:
+                    self._failure = call.result
+            elif call.result and call.result.last_offset:
+                self._last_offset = call.result.last_offset
+        self._answer_before(self._calls[0].seq if self._calls else self._next_seq)
+
+    def _answer_before(self, seq: int) -> None:
+        while self._flushes and self._flushes[0].through < seq:
+            flush = self._flushes.popleft()
+            if flush.failure is not None:
+                flush.answer.set_exception(flush.failure)
+            else:
+                flush.answer.set_result(
+                    sdk.FlushStreamResponse(last_offset=self._last_offset)
+                )
+
+    def _abandon(self, flush: _Flush) -> None:
+        """Leave the failure of a flush whose caller didn't get it to the next flush.
+        As in Core, the later failures count as reported with it.
+        """
+        if flush in self._flushes:
+            at = self._flushes.index(flush)
+            del self._flushes[at]
+            failure = flush.failure
+            later = self._flushes[at] if at < len(self._flushes) else None
+        else:
+            answered = flush.answer.done() and not flush.answer.cancelled()
+            failure = flush.answer.exception() if answered else None
+            later = self._flushes[0] if self._flushes else None
+        if failure is None:
+            return
+        if later is not None:
+            later.failure = failure
+        else:
+            self._failure = failure
+
+
+def _unavailable(message: str) -> StreamError:
+    return StreamError(
+        message, reason=StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
+    )
+
+
+def _producer_key(producer: Producer) -> bytes:
+    return producer.SerializeToString(deterministic=True)
+
+
+class _StoreCaller:  # pyright: ignore[reportUnusedClass]
+    """Run Core's calls of a Python Store on the Worker's event loop, where Core can
+    cancel them.
+    """
+
+    def __init__(self, store: temporalio.streams.StreamStore) -> None:
+        self._store = store
+
+    async def create_stream(
+        self, request: bytes, request_id: str, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        create = CreateStreamRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "CreateStream",
+            lambda: self._store.create_stream(
+                create,
+                request_id=request_id,
+                context=temporalio.streams.StreamStoreCallContext(),
+            ),
+            CreateStreamResponse,
+        )
+
+    async def append_records(
+        self, request: bytes, request_id: str, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        append = AppendRecordsRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "AppendRecords",
+            lambda: self._store.append_records(
+                append,
+                request_id=request_id,
+                context=temporalio.streams.StreamStoreCallContext(),
+            ),
+            AppendRecordsResponse,
+        )
+
+    async def read_records(
+        self, request: bytes, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        read = ReadRecordsRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "ReadRecords",
+            lambda: self._store.read_records(
+                read, context=temporalio.streams.StreamStoreCallContext()
+            ),
+            ReadRecordsResponse,
+        )
+
+    async def describe_stream(
+        self, request: bytes, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        describe = DescribeStreamRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "DescribeStream",
+            lambda: self._store.describe_stream(
+                describe, context=temporalio.streams.StreamStoreCallContext()
+            ),
+            DescribeStreamResponse,
+        )
+
+    async def _call(
+        self,
+        on_task: temporalio.bridge.streams.OnTask,
+        operation: str,
+        call: Callable[[], Awaitable[object]],
+        response_type: type[google.protobuf.message.Message],
+    ) -> bytes:
+        # Core gets the Python task before any Store work starts, so that it can
+        # cancel the call.
+        task = asyncio.current_task()
+        assert task
+        on_task(task)
+        try:
+            response = await _call_method(
+                self._store, operation, call, response_type, None
+            )
+        except StreamError as err:
+            unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
+            if err.reason == unavailable and err.__cause__:
+                # Core keeps only the text of the error, so log the traceback here.
+                logger.warning(
+                    "Stream Store failed the %s call", operation, exc_info=err.__cause__
+                )
+            raise
+        return response.SerializeToString()

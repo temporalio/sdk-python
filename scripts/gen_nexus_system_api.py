@@ -25,17 +25,20 @@ wit_deps_dir = wit_input_dir / "deps"
 workflow_output_dir = base_dir / "temporalio" / "nexus" / "system" / "workflow_service"
 notification_output_dir = base_dir / "temporalio" / "nexus" / "notifications"
 stream_output_dir = base_dir / "temporalio" / "nexus" / "system" / "stream_service"
-# Each public module with the generated packages that it re-exports.
-reexports = {
-    base_dir / "temporalio" / "workflow" / "__init__.py": [
-        "temporalio.nexus.system.workflow_service",
-    ],
-    base_dir / "temporalio" / "streams" / "__init__.py": [
-        "temporalio.nexus.system.stream_service.client",
-    ],
-    base_dir / "temporalio" / "streams" / "workflow.py": [
-        "temporalio.nexus.system.stream_service.workflow",
-    ],
+# Each public module with the generated packages that it re-exports, and the
+# names it takes from each. None takes the whole __all__ of the package.
+reexports: dict[Path, dict[str, list[str] | None]] = {
+    base_dir / "temporalio" / "workflow" / "__init__.py": {
+        "temporalio.nexus.system.workflow_service": None,
+    },
+    base_dir / "temporalio" / "streams" / "__init__.py": {
+        "temporalio.nexus.system.stream_service": ["Producer", "StreamRef"],
+        "temporalio.nexus.system.stream_service.client": None,
+    },
+    base_dir / "temporalio" / "streams" / "workflow.py": {
+        "temporalio.nexus.system.stream_service": ["StreamRef"],
+        "temporalio.nexus.system.stream_service.workflow": None,
+    },
 }
 proto_files = [
     gen_protos.api_proto_dir
@@ -126,15 +129,18 @@ def replace_marker_block(
     return content[:start] + "".join(replacement) + content[finish:]
 
 
-def generate_reexports(target: Path, modules: list[str]) -> None:
+def generate_reexports(target: Path, modules: dict[str, list[str] | None]) -> None:
     exports = [
         (
             module,
             sorted(
-                generated_exports(base_dir / Path(*module.split(".")) / "__init__.py")
+                names
+                or generated_exports(
+                    base_dir / Path(*module.split(".")) / "__init__.py"
+                )
             ),
         )
-        for module in modules
+        for module, names in modules.items()
     ]
     import_block = ["# BEGIN GENERATED NEXUS SYSTEM EXPORTS\n"]
     for module, names in exports:
@@ -146,7 +152,10 @@ def generate_reexports(target: Path, modules: list[str]) -> None:
     import_block.append("# END GENERATED NEXUS SYSTEM EXPORTS\n")
     all_block = [
         "    # BEGIN GENERATED NEXUS SYSTEM __ALL__\n",
-        *[f'    "{name}",\n' for _, names in exports for name in names],
+        *[
+            f'    "{name}",\n'
+            for name in sorted(name for _, names in exports for name in names)
+        ],
         "    # END GENERATED NEXUS SYSTEM __ALL__\n",
     ]
     content = target.read_text()

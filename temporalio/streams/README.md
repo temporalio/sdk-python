@@ -16,8 +16,7 @@ convert it back with the `Producer` type:
 
 ```python
 from temporalio import activity
-from temporalio.nexus.system.stream_service import Producer
-from temporalio.streams import current_producer
+from temporalio.streams import Producer, current_producer
 
 activity.heartbeat(activity.payload_converter().to_payload(current_producer()))
 
@@ -27,21 +26,74 @@ if details:
     producer = activity.payload_converter().from_payload(details[0], Producer)
 ```
 
+A `WorkflowProducer` includes `workflow_task_id` so readers can distinguish
+retries from separate Workflow Tasks. Core sets it to the started event ID of the
+last completed Workflow Task, or zero for the first task. Each retry has its own
+`attempt`.
+
 ## Read a Stream
 
 A read needs a body type to decode the Records, so pass `body_type=` or a typed ref
-such as `StreamRef[str](id=...)` to `get_stream`. A ref without a body type raises
-`TypeError` when read. A Stream from `create_stream` without a body type accepts any
-body.
+such as `StreamRef[str](id=...)` to `get_stream`:
+
+```python
+from temporalio.streams import StreamRef
+
+page = await client.get_stream(StreamRef[str](id="orders")).read_page()
+```
+
+A ref without a body type raises `TypeError` when read. A Stream from `create_stream`
+without a body type accepts any body.
 
 ## Intercept Stream calls
 
 Stream calls go to a Store, not to the server, so a client `OutboundInterceptor` gets
 them in their own hooks. These are `start_create_stream`, `start_append_records`,
-`start_read_records` and `start_describe_stream`. Each one takes a typed
-`StartNexusOperationInput` and returns a `NexusOperationHandle`. Stream calls don't
-reach `start_nexus_operation` or the other generic Nexus hooks.
+`start_flush_stream`, `start_read_records` and `start_describe_stream`. Each one takes
+the typed request of its call and returns the typed response. `start_append_records`
+returns nothing, because an append doesn't wait for its result. A flush makes no Store
+call, so its hook gets no `rpc_metadata` or `rpc_timeout`. Stream calls don't reach
+`start_nexus_operation` or the other generic Nexus hooks.
 
-To retry a call, pass the same input or a `dataclasses.replace` copy of it to the next
-interceptor again. Both keep the request id, so the Store can skip a write that it
-already made when only its answer got lost.
+To retry a create, call the next interceptor again in the same hook. The SDK keeps the
+request id for the whole create call, so the Store can skip a write that it already
+made when only its answer got lost. Don't pass an append on twice. Each pass gets a new
+request id, so the Store writes the Records twice.
+
+## Client and Activity appends
+
+- An append calls the Store immediately, and the appends of a Producer wait for the
+  Store until it responds. A flush waits for the appends before it. It raises the first
+  failure among them that no flush raised, or returns the last offset.
+- A flush has no timeout. To stop the wait, cancel the flush, such as with
+  `asyncio.timeout()`. The SDK then drops the pending appends of the Producer to the
+  Stream, the newest first, and the next flush raises the drop.
+- The `rpc_timeout` of an append bounds its Store call. When it runs out, the SDK
+  drops that append and the later pending appends of the Producer to the Stream, the
+  newest first. The next flush raises the drop.
+
+## Workflow calls
+
+- Appends are at-least-once. A Workflow Task retry can write its appends again, as a
+  later attempt of the same Producer. After an eviction, the next Workflow Task sends
+  the appends that have no result again, with the request ids of their first calls.
+- Core calls the Store for each append immediately. A pending append doesn't hold the
+  Workflow Task, and a refused append fails no Workflow Task. Only the next flush of
+  its Stream raises the refusal.
+- A flush keeps the Workflow Task open until each append before it has a result. It
+  raises `STORE_UNAVAILABLE` when the oldest pending append of its Stream has been the
+  oldest for the `outage_deadline` of `WorkflowStreamStoreConfig`. The appends stay
+  pending, so retry with another flush after a Timer, not with another append.
+- If other appends to a Store are pending and new ones would pass its
+  `max_pending_append_bytes`, Core holds the new ones and keeps the Workflow Task
+  open. If they don't fit by the Workflow Task heartbeat, Core fails the Workflow
+  Task, and Workflow code gets no error.
+- A Store outage during a create or a describe raises a `RuntimeError`, and a call
+  with no Store to go to raises a `ValueError`. Like any other error of Workflow code,
+  they fail the Workflow Task unless Workflow code catches them or the Workflow's
+  failure exception types include them. An error that the Store selector raises
+  reaches Workflow code as it is.
+- Core has no command for create and describe, so they run as Local Activities and
+  pass through Worker interceptors.
+- Flush before the Workflow completes. Core sends the command that ends the Workflow
+  immediately, and drops the appends that have no result.

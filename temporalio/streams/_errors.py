@@ -24,6 +24,13 @@ class StreamError(ApplicationError):
     doesn't support (yet). A blind retry rarely helps with those, so the caller
     decides what to do.
 
+    In Workflow code, a flush raises ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` when
+    the oldest pending append of the Stream has been the oldest for the
+    ``outage_deadline`` of :py:class:`temporalio.streams.WorkflowStreamStoreConfig`.
+    The appends stay pending, so retry with another flush after a Timer, not with
+    another append. A Store outage during a create or a describe raises
+    :exc:`RuntimeError` instead.
+
     .. warning::
         This API is experimental and subject to change.
     """

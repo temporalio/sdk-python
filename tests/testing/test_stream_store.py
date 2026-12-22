@@ -16,9 +16,10 @@ import temporalio.api.common.v1
 import temporalio.api.enums.v1
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
+import temporalio.client._stream_store
 import temporalio.streams
 import temporalio.testing
-from tests.helpers.streams import failure_note, run_with_virtual_clock
+from tests.helpers.streams import FaultStore, failure_note, run_with_virtual_clock
 
 _NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
 _EXPIRED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
@@ -254,6 +255,17 @@ async def _store_script(rng: random.Random) -> None:
         tuple[temporalio.api.streamservice.v1.AppendRecordsRequest, _Writer, str]
     ] = []
     writers: list[_Writer] = []
+    # The SDK makes concurrent appends, so the appends between two other calls run as
+    # tasks, in the order of their calls. Some are cancelled before they start.
+    started: list[tuple[asyncio.Task[Any], Any, Message]] = []
+
+    async def settle() -> None:
+        await asyncio.gather(*(task for task, _, _ in started), return_exceptions=True)
+        for task, expected, request in started:
+            answer = "cancelled" if task.cancelled() else await _answer(task)
+            assert answer == expected, f"{request}"
+        started.clear()
+
     for step in range(50):
         stream_id = rng.choice("xy")
         # Most writes come from another attempt of a Producer that the script already has.
@@ -271,6 +283,7 @@ async def _store_script(rng: random.Random) -> None:
                     ),
                 )
                 request_id = rng.choice(["", "r1", "r2"])
+                await settle()
                 expected = model.create(request, request_id)
                 answer = await _answer(
                     store.create_stream(request, request_id=request_id, context=_CALL)
@@ -295,10 +308,17 @@ async def _store_script(rng: random.Random) -> None:
                         temporalio.api.stream.v1.AppendRecord(body=body)
                     )
                 appends.append((request, writer, request_id))
-                expected = model.append(request, writer, request_id)
-                answer = await _answer(
+                task = asyncio.ensure_future(
                     store.append_records(request, request_id=request_id, context=_CALL)
                 )
+                if rng.random() < 0.2:
+                    task.cancel()
+                    started.append((task, "cancelled", request))
+                else:
+                    started.append(
+                        (task, model.append(request, writer, request_id), request)
+                    )
+                continue
             case _:
                 request = temporalio.api.streamservice.v1.ReadRecordsRequest(
                     stream_id=stream_id,
@@ -307,9 +327,11 @@ async def _store_script(rng: random.Random) -> None:
                     ),
                     max_records=rng.randrange(4),
                 )
+                await settle()
                 expected = model.read(request)
                 answer = await _answer(store.read_records(request, context=_CALL))
         assert answer == expected, f"step {step}: {request}"
+    await settle()
 
 
 def _streams(retention: int = 1) -> temporalio.testing.MemoryStreamStore:
@@ -442,3 +464,30 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
             assert record.offset > first.last_offset
 
     run_with_virtual_clock(script())
+
+
+async def test_a_dropped_store_call_never_reaches_the_store() -> None:
+    store = FaultStore()
+
+    def on_task(_task: asyncio.Task[Any]) -> None:
+        raise asyncio.CancelledError
+
+    request = _client_append().SerializeToString()
+    with pytest.raises(asyncio.CancelledError):
+        await temporalio.client._stream_store._StoreCaller(store).append_records(
+            request, "id", on_task
+        )
+    assert not store.calls
+
+
+async def test_a_store_call_of_workflow_code_has_no_rpc_metadata() -> None:
+    store = FaultStore()
+    await store.memory.create_stream(
+        temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
+        request_id="",
+        context=_CALL,
+    )
+    await temporalio.client._stream_store._StoreCaller(store).append_records(
+        _client_append().SerializeToString(), "id", lambda _task: None
+    )
+    assert store.contexts == [temporalio.streams.StreamStoreCallContext()]

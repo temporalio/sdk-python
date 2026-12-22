@@ -62,6 +62,10 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     :py:class:`temporalio.streams.StreamConfig`. A read with no ``max_records`` or
     no ``max_bytes`` has no limit of that kind.
 
+    An append writes before its first ``await``, so concurrent appends keep the
+    order of their calls, and a call cancelled before it starts writes nothing. The
+    Store has no outage and doesn't batch.
+
     .. warning::
         This API is experimental and subject to change.
     """
