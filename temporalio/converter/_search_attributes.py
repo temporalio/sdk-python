@@ -56,6 +56,14 @@ def encode_typed_search_attribute_value(
     # type when we set null
     if value is None:
         return default().payload_converter.to_payload(None)
+    # Python lets an int stand in for a float (PEP 484), and Double values are
+    # often whole numbers. bool is an int subclass, so match the exact type.
+    if (
+        type(value) is int
+        and key.indexed_value_type
+        == temporalio.common.SearchAttributeIndexedValueType.DOUBLE
+    ):
+        value = float(value)
     if not isinstance(value, key.origin_value_type):
         raise TypeError(
             f"Value of type {value} not suitable for indexed value type {key.indexed_value_type}"
