@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
+import types
 from collections.abc import Iterator, Mapping, MutableMapping
 from contextlib import contextmanager
 from enum import Flag, auto
@@ -20,6 +22,7 @@ _sandbox_unrestricted = threading.local()
 _in_sandbox = threading.local()
 _imports_passed_through = threading.local()
 _sandbox_import_notification_policy_override = threading.local()
+_host_modules: Mapping[str, types.ModuleType] | None = None
 
 
 class SandboxImportNotificationPolicy(Flag):
@@ -63,6 +66,59 @@ class unsafe:
     @staticmethod
     def _set_in_sandbox(v: bool) -> None:
         _in_sandbox.value = v
+
+    @staticmethod
+    def _set_host_modules(modules: Mapping[str, types.ModuleType]) -> None:
+        global _host_modules
+        _host_modules = modules
+
+    @staticmethod
+    def is_host_object(obj: object) -> bool:
+        """Whether ``obj`` is the module-level object of its name outside all sandboxes.
+
+        A workflow sandbox imports most modules again. Thus a class in a
+        sandbox can be a different object from the class with the same name
+        outside the sandbox. This check finds the module of ``obj`` in the
+        ``sys.modules`` of the process outside all sandboxes. Then it follows
+        ``obj.__qualname__`` from that module and compares the result to
+        ``obj`` by identity.
+
+        The check returns False for objects that a sandbox imported again and
+        for restricted proxies. It also returns False for objects without a
+        module-level name, and for objects whose attributes raise an
+        exception when the check reads them.
+
+        This check is safe to call inside and outside a workflow.
+
+        Args:
+            obj: The object to check.
+
+        Returns:
+            True if ``obj`` is that module-level object, otherwise False.
+        """
+        try:
+            module_name = getattr(obj, "__module__", None)
+            qualname = getattr(obj, "__qualname__", None)
+            if (
+                not isinstance(module_name, str)
+                or not isinstance(qualname, str)
+                or "<locals>" in qualname
+            ):
+                return False
+            # The sandbox registers the original sys.modules before it can
+            # replace it. If no code imports the sandbox module, no sandbox
+            # can run, and sys.modules is the original map.
+            modules = _host_modules if _host_modules is not None else sys.modules
+            target: Any = modules.get(module_name)
+            for part in qualname.split("."):
+                if target is None:
+                    return False
+                target = getattr(target, part, None)
+            return target is obj
+        except Exception:
+            # Attribute access on user objects and proxies can raise any
+            # exception.
+            return False
 
     @staticmethod
     def is_replaying() -> bool:
