@@ -901,6 +901,43 @@ async def test_failure_encoded_attributes():
     assert failure == orig_failure
 
 
+def test_failure_keeps_implicit_context_of_non_failure_exception():
+    converter = DataConverter.default
+
+    def round_trip(exc: BaseException) -> BaseException:
+        failure = Failure()
+        converter.failure_converter.to_failure(
+            exc, converter.payload_converter, failure
+        )
+        return converter.failure_converter.from_failure(
+            failure, converter.payload_converter
+        )
+
+    # An exception raised while handling another one keeps it as its cause,
+    # as it already does for ApplicationError.
+    try:
+        try:
+            raise ValueError("root cause")
+        except ValueError:
+            raise RuntimeError("outer")
+    except RuntimeError as exc:
+        err = round_trip(exc)
+    assert str(err) == "RuntimeError: outer"
+    assert isinstance(err.__cause__, ApplicationError)
+    assert str(err.__cause__) == "ValueError: root cause"
+    assert err.__cause__.type == "ValueError"
+
+    # "raise ... from None" still hides it.
+    try:
+        try:
+            raise ValueError("root cause")
+        except ValueError:
+            raise RuntimeError("outer") from None
+    except RuntimeError as exc:
+        err = round_trip(exc)
+    assert err.__cause__ is None
+
+
 def test_application_error_next_retry_delay_round_trip():
     converter = DataConverter.default
     for next_retry_delay in [None, timedelta(seconds=3)]:
