@@ -910,6 +910,12 @@ def value_to_type(
     # Union
     if is_union:
         # Try each one. Note, Optional is just a union w/ none.
+        # JSON keeps ints, floats, and bools apart, but converting to int
+        # accepts all three, so int | float would truncate 5.5 to 5. Try the
+        # member of the value's own type first.
+        own_type = type(value)
+        if own_type in (bool, int, float) and own_type in type_args:
+            type_args = (own_type, *(arg for arg in type_args if arg is not own_type))
         for arg in type_args:
             try:
                 return value_to_type(arg, value, custom_converters)

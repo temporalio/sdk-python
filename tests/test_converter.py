@@ -686,6 +686,9 @@ def test_json_type_hints():
     fail(int | None, "1")
     ok(MyDataClass | NestedDataClass, MyDataClass("foo", 5, SerializableEnum.FOO))
     ok(MyDataClass | NestedDataClass, NestedDataClass("foo"))
+    ok(int | float, 5.5)
+    ok(int | float | None, 5.5)
+    ok(list[int | float], [5, 5.5])
 
     # NewType
     ok(NewIntType, 5)
@@ -1256,4 +1259,28 @@ def test_value_to_type_literal_key():
     custom_converters: Sequence[JSONTypeConverter] = []
 
     # Function executes without error
-    value_to_type(hint_with_bug, value_to_convert, custom_converters)
+    assert (
+        value_to_type(hint_with_bug, value_to_convert, custom_converters)
+        == value_to_convert
+    )
+
+
+@pytest.mark.parametrize(
+    ("hint", "value"),
+    [
+        (int | float, 5),
+        (int | float, 5.5),
+        (float | int, 5),
+        (float | int, 5.0),
+        (int | float | None, 5.5),
+        (int | bool, True),
+        (float | bool, False),
+    ],
+)
+def test_json_union_keeps_number_type(hint: Any, value: Any):
+    converter = JSONPlainPayloadConverter()
+    payload = converter.to_payload(value)
+    assert payload is not None
+    converted = converter.from_payload(payload, hint)
+    assert type(converted) is type(value)
+    assert converted == value
