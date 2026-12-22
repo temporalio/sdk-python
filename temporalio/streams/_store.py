@@ -97,14 +97,17 @@ class StreamStore(ABC):
         the new Record.
 
         A resend has the same Producer, attempt and nonempty ``request_id``.
-        Keep the recent request ids of each Producer, at least the one of its last
-        batch. For a resend that the Store remembers, return the last offset of the
-        first write (don't write again). An empty or forgotten request id makes a new
-        write.
+        Remember every request id of every attempt of a Workflow Producer, until the
+        Store drops the idle Producer. After one Worker replaced another, the new
+        Worker can send any append of an attempt again. For any other Producer, keep
+        a recent window of request ids, at least the one of its last batch. For a
+        resend that the Store remembers, return the last offset of the first write
+        (don't write again). An empty or forgotten request id makes a new write.
 
         A Store that fences raises ``FENCED`` for an attempt older than the latest
         attempt that the Producer wrote with in this Stream, except for a remembered
-        resend. A missing Stream raises ``NOT_FOUND``.
+        resend. It may forget the request ids of an older attempt once a later attempt
+        writes. A missing Stream raises ``NOT_FOUND``.
 
         Return the offset of the last Record in the batch, or leave it empty.
 

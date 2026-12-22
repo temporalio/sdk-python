@@ -1,0 +1,1 @@
+`MemoryStreamStore` remembers every request id of every attempt of a Workflow Producer, so a new Worker can resend any append without a second write. With `fence=True`, it forgets the request ids of an older attempt once a later attempt writes. Other Producers keep the resend window, and each request id for 10 seconds.

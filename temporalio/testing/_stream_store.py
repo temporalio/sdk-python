@@ -17,17 +17,29 @@ import temporalio.streams
 
 _Attempt = tuple[int, ...]
 
+_RESEND_TIME = 10.0
+"""Seconds for which the Store remembers each batch of a Producer that isn't a Workflow
+Producer, besides the window. It's the default of the Redis Store, so that the two
+Stores answer alike in its comparison test."""
+
 
 @dataclass
 class _Batch:
     attempt: _Attempt
     request_id: str
     response: temporalio.api.streamservice.v1.AppendRecordsResponse
+    written: float
 
 
 @dataclass
 class _Writer:
     window: collections.deque[_Batch]
+    workflow: bool
+    kept: dict[tuple[_Attempt, str], _Batch] = field(default_factory=dict)
+    """The batches besides the window, in write order. A Workflow Producer keeps
+    all of them unless the Store fences, since a new Worker can send any append
+    again after it replays. Any other Producer keeps those of the resend time,
+    since many of its appends can be in flight at once."""
 
     newest: _Attempt = ()
 
@@ -87,10 +99,14 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
                 an existing Stream, doesn't restart it.
             resend_window: Number of recent batches per Producer whose request
                 ids the Store remembers, so that it writes a resend only once.
-                Defaults to 16 and must be at least 1.
+                Defaults to 16 and must be at least 1. The Store also remembers
+                every request id of every attempt of a Workflow Producer, and each
+                request id of any other Producer for 10 seconds.
             fence: Whether the Store fences. If true, an append fails with
                 ``STREAM_ERROR_REASON_FENCED`` once a later attempt of its
-                Producer has written to the Stream.
+                Producer has written to the Stream. The Store then forgets the
+                request ids of the earlier attempts of a Workflow Producer, except
+                those in the window.
         """
         if resend_window is not None and resend_window < 1:
             raise ValueError("resend_window must be greater than zero.")
@@ -139,12 +155,21 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         stream = self._stream(request.stream_id)
         key, attempt = _producer_key(request.producer), _attempt(request.producer)
         writer = stream.writers.get(key)
+        now = self._now()
         if writer is None:
-            writer = _Writer(collections.deque(maxlen=self._resend_window))
+            workflow = request.producer.WhichOneof("kind") == "workflow"
+            writer = _Writer(collections.deque(maxlen=self._resend_window), workflow)
+        while not writer.workflow and writer.kept:
+            oldest = next(iter(writer.kept.values()))
+            if now - oldest.written < _RESEND_TIME:
+                break
+            del writer.kept[oldest.attempt, oldest.request_id]
         if request_id:
             for batch in writer.window:
                 if (batch.attempt, batch.request_id) == (attempt, request_id):
                     return batch.response
+            if (attempt, request_id) in writer.kept:
+                return writer.kept[attempt, request_id].response
         if self._fence and attempt < writer.newest:
             raise _fenced(request.stream_id)
         first = len(stream.records) + 1
@@ -159,8 +184,17 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         response = temporalio.api.streamservice.v1.AppendRecordsResponse(
             last_offset=stream.last_offset
         )
-        writer.newest = attempt
-        writer.window.append(_Batch(attempt, request_id, response))
+        batch = _Batch(attempt, request_id, response, now)
+        # A Store that fences refuses an earlier attempt anyway, so it can forget the
+        # batches of that attempt.
+        if self._fence and writer.workflow and attempt > writer.newest:
+            writer.kept.clear()
+        # An append with no request id bypasses resend detection, so no resend can
+        # match its batch.
+        if request_id:
+            writer.kept[attempt, request_id] = batch
+        writer.newest = max(writer.newest, attempt)
+        writer.window.append(batch)
         stream.writers[key] = writer
         stream.expires_at = self._expiry()
         self._notify(stream)
