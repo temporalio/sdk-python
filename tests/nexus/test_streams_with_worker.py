@@ -11,7 +11,6 @@ import pytest
 
 import temporalio.api.common.v1
 import temporalio.bridge.worker
-import temporalio.nexus.system
 import temporalio.streams
 import temporalio.streams.workflow
 from temporalio import activity, workflow
@@ -33,9 +32,7 @@ from temporalio.client import Client
 from temporalio.common import RetryPolicy
 from temporalio.converter import (
     DataConverter,
-    ExternalStorage,
     PayloadCodec,
-    StorageDriverWorkflowInfo,
 )
 from temporalio.exceptions import ApplicationError
 from temporalio.nexus.system.stream_service import (
@@ -51,7 +48,7 @@ from temporalio.worker import (
     Replayer,
     Worker,
 )
-from temporalio.worker._workflow_streams import _HAND_OFF_APPENDS, _HAND_OFF_BYTES
+from temporalio.worker._workflow_streams import _HAND_OFF_APPENDS
 from tests.helpers import new_worker
 from tests.helpers.streams import (
     CodecCall,
@@ -67,7 +64,6 @@ from tests.helpers.streams import (
     sets,
     stream_client,
 )
-from tests.test_extstore import InMemoryTestDriver
 
 
 async def _answers(
@@ -332,49 +328,6 @@ async def test_a_slow_codec_keeps_the_hand_offs_in_order_before_the_completion(
         max_records=appends
     )
     assert [record.body for record in page.records] == list(range(appends))
-
-
-@workflow.defn
-class _LargeAppendsWorkflow:
-    @workflow.run
-    async def run(self, stream_id: str, size: int) -> None:
-        stream = temporalio.streams.workflow.get_stream(StreamRef[str](id=stream_id))
-        for body in ("a", "b"):
-            stream.append(body * size)
-        await stream.flush()
-
-
-async def test_the_uploads_of_a_hand_off_count_in_the_metrics_of_its_activation(
-    client: Client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config = client.config()
-    config["data_converter"] = dataclasses.replace(
-        DataConverter.default,
-        external_storage=ExternalStorage(drivers=[InMemoryTestDriver()]),
-    )
-    client = stream_client(Client(**config), FaultStore())
-    # No Stream operation declares a storage target, so the test gives one to each.
-    monkeypatch.setattr(
-        temporalio.nexus.system,
-        "_get_storage_target",
-        lambda *_: StorageDriverWorkflowInfo(namespace=client.namespace),
-    )
-    completions: list[Any] = []
-    complete = temporalio.bridge.worker.Worker.complete_workflow_activation
-
-    async def capturing(self: Any, completion: Any) -> None:
-        completions.append(completion)
-        await complete(self, completion)
-
-    monkeypatch.setattr(
-        temporalio.bridge.worker.Worker, "complete_workflow_activation", capturing
-    )
-    await client.create_stream(id="uploads", body_type=str)
-    # Two bodies cross the byte threshold of a hand-off, and each goes to storage.
-    size = _HAND_OFF_BYTES // 2 + 1
-    await run(client, RunOptions(_LargeAppendsWorkflow, ["uploads", size]))
-    first = next(c for c in completions if c.HasField("payload_upload_metrics"))
-    assert first.payload_upload_metrics.payload_count == 2
 
 
 _unblock = threading.Event()

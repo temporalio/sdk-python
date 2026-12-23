@@ -83,30 +83,6 @@ def _set_external_storage_metrics(
     target.driver_names.extend(sorted(metrics.driver_names))
 
 
-def _fail_completion(
-    completion: temporalio.bridge.proto.workflow_completion.WorkflowActivationCompletion,
-    message: str,
-    err: Exception,
-    data_converter: temporalio.converter.DataConverter,
-) -> None:
-    """Make the completion a failed one with ``message`` and the error."""
-    completion.failed.Clear()
-    completion.failed.failure.message = f"{message}: {err}"
-    if isinstance(err, temporalio.converter._extstore.ExternalStorageError):
-        completion.failed.force_cause = temporalio.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
-        try:
-            data_converter.failure_converter.to_failure(
-                err,
-                data_converter.payload_converter,
-                completion.failed.failure,
-            )
-        except Exception:
-            logger.exception(
-                "Failed converting encoding exception on workflow with run ID %s",
-                completion.run_id,
-            )
-
-
 def _take_nexus_previous_run_outcome(
     init: temporalio.bridge.proto.workflow_activation.InitializeWorkflow,
 ) -> temporalio.bridge.proto.workflow_activation.InitializeWorkflow | None:
@@ -570,10 +546,9 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
 
         # Core must have the commands that the activation handed off before it gets the
         # completion.
-        stream_upload_metrics = temporalio.converter._extstore.StorageOperationMetrics()
         if workflow and workflow.stream_commands:
             try:
-                stream_upload_metrics = await workflow.stream_commands.sent()
+                await workflow.stream_commands.sent()
             except Exception as err:
                 logger.exception(
                     "Failed handing Stream commands to Core on workflow with run ID %s",
@@ -581,11 +556,8 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 )
                 # A failure of the activation came first, so it stays.
                 if not completion.HasField("failed"):
-                    _fail_completion(
-                        completion,
-                        "Failed handing Stream commands to Core",
-                        err,
-                        data_converter,
+                    completion.failed.failure.message = (
+                        f"Failed handing Stream commands to Core: {err}"
                     )
 
         upload_metrics = temporalio.converter._extstore.StorageOperationMetrics()
@@ -596,16 +568,26 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 encode_headers=self._encode_headers,
                 storage_concurrency_limit=self._max_workflow_task_external_storage_concurrency,
                 context_free_data_converter=self._data_converter,
-                namespace=self._namespace,
             )
         except Exception as err:
             logger.exception(
                 "Failed encoding completion on workflow with run ID %s", act.run_id
             )
-            _fail_completion(
-                completion, "Failed encoding completion", err, data_converter
-            )
-        upload_metrics.merge(stream_upload_metrics)
+            completion.failed.Clear()
+            completion.failed.failure.message = f"Failed encoding completion: {err}"
+            if isinstance(err, temporalio.converter._extstore.ExternalStorageError):
+                completion.failed.force_cause = temporalio.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_EXTERNAL_STORAGE_FAILURE
+                try:
+                    data_converter.failure_converter.to_failure(
+                        err,
+                        data_converter.payload_converter,
+                        completion.failed.failure,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Failed converting encoding exception on workflow with run ID %s",
+                        act.run_id,
+                    )
 
         # Reported on the completion so core can include them in its workflow-task duration
         # log; core measures the duration itself.
@@ -633,26 +615,11 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
         self,
         run_id: str,
         commands: Sequence[temporalio.bridge.proto.workflow_commands.WorkflowCommand],
-    ) -> temporalio.converter._extstore.StorageOperationMetrics:
-        # The commands go through the codec as in the completion that they leave.
-        completion = (
-            temporalio.bridge.proto.workflow_completion.WorkflowActivationCompletion(
-                run_id=run_id
-            )
+    ) -> None:
+        await temporalio.bridge.worker.encode_stream_bodies(
+            commands, self._data_converter
         )
-        completion.successful.commands.extend(commands)
-        uploads = await temporalio.bridge.worker.encode_completion(
-            completion,
-            self._data_converter,
-            encode_headers=self._encode_headers,
-            storage_concurrency_limit=self._max_workflow_task_external_storage_concurrency,
-            context_free_data_converter=self._data_converter,
-            namespace=self._namespace,
-        )
-        self._bridge_worker().submit_stream_commands(
-            run_id, completion.successful.commands
-        )
-        return uploads
+        self._bridge_worker().submit_stream_commands(run_id, commands)
 
     async def _handle_cache_eviction(
         self,

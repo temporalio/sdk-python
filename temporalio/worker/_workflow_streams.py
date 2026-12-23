@@ -42,7 +42,6 @@ import temporalio.bridge.proto.workflow_activation
 import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.streams
 import temporalio.common
-import temporalio.converter._extstore
 import temporalio.exceptions
 import temporalio.streams
 import temporalio.workflow
@@ -348,25 +347,24 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
 
 
 class _StreamCommandSender:  # pyright: ignore[reportUnusedClass]
-    """Hands the Stream commands of a running activation to Core, in the order that
-    Workflow code issued them.
+    """Sends the Stream commands of a running activation to Core early.
 
-    Workflow code calls it on its own thread. The codec runs on the Worker's event
-    loop, so ``send`` encodes and submits the commands there, after the hand-off
-    before it. It returns the metrics of the uploads to external storage.
+    Workflow code calls it on its own thread. Each call schedules ``send`` on the
+    Worker's event loop, which runs the codec and gives the commands to Core. A
+    hand-off starts after the previous one has finished, so Core gets the commands in
+    the order that Workflow code issued them.
     """
 
     def __init__(
         self,
         send: Callable[
             [Sequence[temporalio.bridge.proto.workflow_commands.WorkflowCommand]],
-            Awaitable[temporalio.converter._extstore.StorageOperationMetrics],
+            Awaitable[None],
         ],
     ) -> None:
         self._send = send
         self._loop = asyncio.get_running_loop()
         self._last: concurrent.futures.Future[None] | None = None
-        self._uploads = temporalio.converter._extstore.StorageOperationMetrics()
         # Workflow code hands off on its own thread, while the loop closes the sender.
         self._lock = threading.Lock()
         self._closed = False
@@ -388,21 +386,15 @@ class _StreamCommandSender:  # pyright: ignore[reportUnusedClass]
     ) -> None:
         if previous is not None:
             await asyncio.wrap_future(previous)
-        self._uploads.merge(await self._send(commands))
+        await self._send(commands)
 
-    async def sent(self) -> temporalio.converter._extstore.StorageOperationMetrics:
-        """Wait until Core has each hand-off of the activation, and return the metrics
-        of their uploads. Raise the error of a hand-off that failed. The completion
-        must reach Core after them.
+    async def sent(self) -> None:
+        """Wait until Core has each hand-off of the activation. Raise the error of a
+        hand-off that failed. The completion must reach Core after them.
         """
         last, self._last = self._last, None
         if last is not None:
             await asyncio.wrap_future(last)
-        uploads, self._uploads = (
-            self._uploads,
-            temporalio.converter._extstore.StorageOperationMetrics(),
-        )
-        return uploads
 
     def close(self) -> None:
         """Drop each later hand-off. A deadlocked activation runs on after its Workflow

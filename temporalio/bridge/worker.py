@@ -5,14 +5,11 @@ Nothing in this module should be considered stable. The API may change.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import (
-    Any,
     TypeAlias,
 )
-
-import nexusrpc
 
 import temporalio.bridge.client
 import temporalio.bridge.proto
@@ -26,7 +23,6 @@ import temporalio.bridge.streams
 import temporalio.bridge.temporal_sdk_bridge
 import temporalio.converter
 import temporalio.converter._extstore
-import temporalio.nexus.system
 from temporalio.bridge._visitor_functions import PayloadTransformVisitor
 from temporalio.bridge.temporal_sdk_bridge import (
     CustomSlotSupplier as BridgeCustomSlotSupplier,
@@ -34,12 +30,7 @@ from temporalio.bridge.temporal_sdk_bridge import (
 from temporalio.bridge.temporal_sdk_bridge import (
     PollShutdownError,  # type: ignore # noqa: F401
 )
-from temporalio.nexus.system.stream_service import StreamService
 from temporalio.worker._command_aware_visitor import CommandAwarePayloadVisitor
-
-_definition = nexusrpc.get_service_definition(StreamService)
-assert _definition
-_STREAM_SERVICE: nexusrpc.ServiceDefinition = _definition
 
 
 @dataclass
@@ -352,14 +343,11 @@ async def encode_completion(
     storage_concurrency_limit: int,
     *,
     context_free_data_converter: temporalio.converter.DataConverter,
-    namespace: str,
 ) -> temporalio.converter._extstore.StorageOperationMetrics:
     """Encode all payloads in the completion.
 
     The Record bodies of Stream commands are encoded with
     ``context_free_data_converter``, which must have no serialization context.
-    ``namespace`` is the namespace of the Worker, for the store context of a body that
-    external storage applies to.
 
     Returns:
         Metrics from any external storage store operations that occurred.
@@ -377,8 +365,9 @@ async def encode_completion(
         completion,
     )
 
-    with metrics.track():
-        await _encode_stream_bodies(completion, context_free_data_converter, namespace)
+    await encode_stream_bodies(
+        completion.successful.commands, context_free_data_converter
+    )
 
     if data_converter.external_storage:
         with metrics.track():
@@ -404,62 +393,17 @@ async def encode_completion(
     return metrics
 
 
-async def _encode_stream_bodies(
-    completion: temporalio.bridge.proto.workflow_completion.WorkflowActivationCompletion,
+async def encode_stream_bodies(
+    commands: Iterable[temporalio.bridge.proto.workflow_commands.WorkflowCommand],
     data_converter: temporalio.converter.DataConverter,
-    namespace: str,
 ) -> None:
-    """Encode the Record bodies of each command that appends to a Stream.
+    """Run the codec on the Record bodies of each command that appends to a Stream.
 
-    Any client or Workflow can read a Record, so its body can't depend on Workflow
-    context. A body gets the serialization context and the storage target that the
-    generated definition of the Stream operation declares. Each body gets its own codec
-    call, as in client code.
+    Any client or Workflow can read a Record, so ``data_converter`` must have no
+    serialization context, and external storage doesn't apply to a body. Each body
+    gets its own codec call, as in client code.
     """
-    for command in completion.successful.commands:
-        if not command.HasField("append_to_stream"):
-            continue
-        append = command.append_to_stream
-        # The lookup takes the request model of the operation. The command doesn't
-        # carry that model, so the lookup gets the command.
-        converter, target = _stream_data_converter(
-            data_converter, StreamService.append_records, append
-        )
-        if target is not None:
-            converter = converter._with_store_context(
-                temporalio.converter.StorageDriverStoreContext(
-                    namespace=namespace, target=target
-                )
-            )
-        for body in append.bodies:
-            [encoded] = await converter._encode_payload_sequence([body])
-            if target is not None:
-                [encoded] = await converter._external_store_payload_sequence([encoded])
-                [encoded] = await converter._encode_reference_payload_sequence(
-                    [encoded]
-                )
+    for command in commands:
+        for body in command.append_to_stream.bodies:
+            [encoded] = await data_converter._encode_payload_sequence([body])
             body.CopyFrom(encoded)
-
-
-def _stream_data_converter(
-    data_converter: temporalio.converter.DataConverter,
-    operation: nexusrpc.Operation[Any, Any],
-    request: Any,
-) -> tuple[
-    temporalio.converter.DataConverter,
-    temporalio.converter.StorageDriverWorkflowInfo | None,
-]:
-    """Return the converter and the storage target for a Stream operation's bodies.
-
-    ``data_converter`` has no serialization context. With no storage target, external
-    storage doesn't apply.
-    """
-    context = temporalio.nexus.system._get_serialization_context(
-        _STREAM_SERVICE.name, operation.name, request
-    )
-    if context is not None:
-        data_converter = data_converter.with_context(context)
-    target = temporalio.nexus.system._get_storage_target(
-        _STREAM_SERVICE.name, operation.name, request
-    )
-    return data_converter, target
