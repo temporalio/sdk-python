@@ -2255,8 +2255,7 @@ poe test -s --log-cli-level=DEBUG -k test_sync_activity_thread_cancel_caught
 version that CI uses first:
 
 ```bash
-cargo install nexgen --git https://github.com/temporalio/nexgen.git \
-  --rev 40863e5771d678c024793ccd1325d79bdd613a6e --locked --features advanced --force
+cargo install --locked nexgen --version 0.2.18 --features advanced --force
 poe gen-protos
 ```
 
