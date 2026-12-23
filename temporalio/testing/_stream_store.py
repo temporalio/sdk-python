@@ -19,16 +19,12 @@ _Attempt = tuple[int, ...]
 
 @dataclass
 class _Written:
-    """The appends that one Workflow Task attempt wrote to a Stream. They are all the
-    appends from ``first`` to ``highest``.
+    """The appends that one Workflow Task attempt wrote to a Stream. Their ``sequence``
+    values go from ``first`` to ``highest``, with none missing.
     """
 
     first: int
-    """The first ``sequence`` that the attempt wrote."""
-
     highest: int
-    """The highest ``sequence`` that the attempt wrote."""
-
     last_offset: bytes
     """The last offset of the batch with the highest ``sequence``."""
 

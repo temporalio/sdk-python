@@ -128,9 +128,8 @@ def _check_append(
 ) -> None:
     _check_stream_id(request.stream_id)
     _check_producer(request)
-    # Only Core knows the sequence of an append of Workflow code. With a sequence of 0,
-    # a Store can take the second append for a repeat of the first one, and drop its
-    # Records.
+    # Only Core knows the sequence of an append of Workflow code. Without it, a Store
+    # can take the second append for a repeat of the first one, and drop its Records.
     of_workflow = request.producer.HasField("workflow")
     if of_workflow and request.sequence < 1:
         raise _invalid(
