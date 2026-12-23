@@ -12,8 +12,10 @@ whose answer can change. So Workflow code never calls a Store itself:
 * A flush is a command too. Core resolves it once each append before it has a
   result, or with ``STORE_UNAVAILABLE`` at an outage, and records the result in a
   ``core_stream_flush`` marker in History. Only a flush reports a refused append,
-  and a refusal fails no Workflow Task. A replay takes the result from the marker
-  and doesn't call the Store, so it writes nothing.
+  and a refusal fails no Workflow Task. If the open Workflow Task appended to the
+  Stream, Core reports the refusal in a new one, because the Store can refuse each
+  later append of the open one. A replay takes the result from the marker and
+  doesn't call the Store, so it writes nothing.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 

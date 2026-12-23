@@ -92,6 +92,11 @@ request id, so the Store writes the Records twice.
   raises `STORE_UNAVAILABLE` when the oldest pending append of its Stream has been the
   oldest for the `outage_deadline` of `WorkflowStreamStoreConfig`. The appends stay
   pending, so retry with another flush after a Timer, not with another append.
+- The Store writes the appends of a Workflow Task to a Stream in order. So after a
+  refused append, it can refuse the later ones with `OUT_OF_SEQUENCE`. A flush raises
+  only the first refusal, and Workflow code can append the Records again after it. If
+  the open Workflow Task appended to the Stream, Core starts a new Workflow Task before
+  the flush raises, so the Store takes the new appends.
 - If other appends to a Store are pending and new ones would pass its
   `max_pending_append_bytes`, Core holds the new ones and keeps the Workflow Task
   open. If they don't fit by the Workflow Task heartbeat, Core fails the Workflow

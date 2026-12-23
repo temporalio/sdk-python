@@ -18,11 +18,11 @@ class StreamError(ApplicationError):
     ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` is retryable: the Store failed or
     didn't answer, so another try can succeed. Each other reason is about
     the request (``INVALID_ARGUMENT``, ``TOO_LARGE``), the Stream (such as
-    ``NOT_FOUND``, ``FENCED`` or ``OFFSET_TOO_HIGH``) or the Store itself
-    (``STORE_CORRUPT``). ``UNSUPPORTED`` means that the Store or the caller can't
-    handle the request, and ``UNSPECIFIED`` is there for a reason that this SDK
-    doesn't support (yet). A blind retry rarely helps with those, so the caller
-    decides what to do.
+    ``NOT_FOUND``, ``FENCED``, ``OUT_OF_SEQUENCE`` or ``OFFSET_TOO_HIGH``) or the
+    Store itself (``STORE_CORRUPT``). ``UNSUPPORTED`` means that the Store or the
+    caller can't handle the request, and ``UNSPECIFIED`` is there for a reason that
+    this SDK doesn't support (yet). A blind retry rarely helps with those, so the
+    caller decides what to do.
 
     In Workflow code, a flush raises ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` when
     the oldest pending append of the Stream has been the oldest for the
@@ -30,6 +30,11 @@ class StreamError(ApplicationError):
     The appends stay pending, so retry with another flush after a Timer, not with
     another append. A Store outage during a create or a describe raises
     :exc:`RuntimeError` instead.
+
+    ``STREAM_ERROR_REASON_OUT_OF_SEQUENCE`` is about an append of Workflow code that
+    the Store can't write in order. An earlier append of the same Workflow Task is
+    missing, or a later one is in the Stream. The Store didn't write the Records.
+    Workflow code can append them again after the flush that raises the error.
 
     .. warning::
         This API is experimental and subject to change.
