@@ -87,13 +87,22 @@ The CLI option takes precedence over the environment variable. Normal runs do
 not collect histories or validate factories. Export failures fail the test run;
 they are not silently treated as missing coverage.
 
-### Structural deduplication
-
 Export retains distinct recipe/history fingerprints so that every structural
-variant is available for replay validation. After replay, publication applies
-one structural equivalence rule within a run, between test names and commits,
-and across producing SDK versions. To write a publication plan against an
-existing corpus:
+variant is available for replay validation. Exact repeats share one immutable
+case directory.
+
+Each export writes `export-report.json` and prints a terminal summary. The report
+aggregates candidate, retained, and exact-repeat counts across pytest workers,
+and lists unresolved static-analysis cases with their test IDs, workflow types,
+factories, source revisions, and reasons. Unresolved comparisons do not fail
+export or discard cases.
+
+### Publication
+
+After replay validation, publication compares workflow and replay-configuration
+dependencies and normalized history structure. SDK version, source commit, and
+test identity do not by themselves distinguish equivalent cases. To write a
+publication plan against an existing corpus:
 
 ```sh
 uv run python -m tests.history.dedup /path/to/new-cases \
@@ -101,15 +110,11 @@ uv run python -m tests.history.dedup /path/to/new-cases \
   --output /path/to/new-cases/deduplication.json
 ```
 
-The baseline is read-only. Missing SDK source commits or dependencies that cannot
-be resolved statically cause a case to be kept, not discarded. Source inspection
-reads Git objects and does not import or execute recorded factories.
-Each export writes `export-report.json` and prints a terminal summary. The report
-contains candidate/retained/exact-repeat counts and unresolved comparisons with
-their test IDs, workflow types, factories, source revisions, and reasons. Pytest
-workers contribute to the same aggregate report. Use these examples to expand
-source analysis when a currently unsupported pattern becomes worth handling;
-an unresolved comparison does not fail export or discard the case.
+The plan leaves the baseline and fresh cases unchanged. Its `analysis` section
+records unresolved comparisons, including baseline cases. Missing SDK source
+commits or dependencies that cannot be resolved statically cause a case to be
+kept, not discarded. Source inspection reads Git objects and does not import or
+execute recorded factories.
 The factory check deliberately requires matching source/dependency fingerprints;
 different wrappers that happen to construct the same configuration can miss
 deduplication. Workflow fingerprints include referenced test helpers, base classes,
@@ -123,11 +128,6 @@ ordering and attributes, SDK feature flags, and marker control data such as patc
 decisions and local-activity sequencing. Local-server and time-skipping coverage
 remain separate. Unknown marker data is retained conservatively.
 Histories and stored payloads themselves are never rewritten.
-
-Release generation applies the same post-replay publication plan to both
-within-release and cross-version duplicates. Exact repeats with the same
-recipe and history fingerprint still share one immutable directory. The plan's
-`analysis` section records unresolved comparisons, including baseline cases.
 
 Existing published cases are never automatically removed.
 Cases listed in the SDK's expected-replay-failure policy are not used as baseline
@@ -198,7 +198,7 @@ durations, failures, worker version metadata, and SDK replay flag values are
 retained. Deduplication is conservative, not a proof of behavioral equivalence;
 workflows can observe some normalized values. Normalization rules are versioned.
 
-Each case is published as a complete immutable directory.
+Each case is written as a complete immutable directory.
 There is no shared manifest to race over: local xdist workers can contribute to
 the same directory, and the first representative of a duplicate wins. Distinct
 checkouts or machines should collect locally, then combine their immutable
@@ -207,26 +207,25 @@ was killed during export.
 
 This layout can be committed to a separate Git repository. Release tags there
 can preserve immutable corpus snapshots while subsequent commits grow the
-development corpus.
+corpus.
 
 ## CI and releases
 
 CI checks two independent inputs on Linux/Python 3.11:
 
-- The `history-replay` job builds the candidate SDK and replays the approved
-  corpus pinned by `tests/history/corpus-ref`. It does not run the test suite.
-  Missing recorded SDK commits are fetched from the SDK's `origin` remote.
+- The `history-replay` job builds the SDK from the checkout under test and replays
+  the approved corpus pinned by `tests/history/corpus-ref`. It does not run the
+  test suite. Missing recorded SDK commits are fetched from the SDK's `origin`
+  remote.
 - The existing Linux/Python 3.11 test-matrix entry exports histories during its
   local-server run, then replays those new cases. Time-skipping V2 tests still
   run normally, without exporting histories. Other matrix entries do not export
   histories.
 
-To update the approved corpus, replace `corpus-ref` with the full commit SHA of
-the reviewed `temporalio/sdk-history-corpus` snapshot and open an SDK PR. CI
-validates the new pin before it is merged. Corpus default-branch changes do not
-automatically change SDK CI inputs.
-If branch protection enumerates required checks, add `Replay approved history
-corpus` to that list.
+To propose a corpus update, open an SDK PR changing `tests/history/corpus-ref`
+to the full commit SHA of the reviewed `temporalio/sdk-history-corpus` snapshot.
+The Linux/Python 3.11 `Replay approved history corpus` job uses the proposed pin.
+Changes to the corpus default branch do not change SDK CI inputs.
 
 The release workflow's `history_cases` job installs a verified release wheel,
 runs export-enabled tests against the local server, and replays both the pinned
@@ -273,15 +272,25 @@ in the validated-history artifact for manual publication.
 
 Replay is strict by default. The approved-corpus CI check explicitly supplies
 `--expected-failures tests/history/expected-failures.json` for reviewed, existing
-compatibility limitations. Each entry names one immutable case, an exact Python
-minor version and implementation, the specific nondeterminism message, and a
-reason. There are no wildcard case selections or automatic additions.
+compatibility limitations. Rules name immutable cases, a Python version range,
+a specific error, and a reason. The `python` field uses PEP 440 specifiers:
+`==3.11.*` selects a minor series, `>=3.11,<3.13` selects a bounded range, and
+`>=3.11` includes later supported versions. There are no wildcard case selections
+or automatic additions.
 
-Every history still executes. A matching `NondeterminismError` is reported as
-`XFAIL` without failing the job. A different error, a load/setup/session failure,
-or an unexpected pass (`XPASS`) fails the job. An unexpected pass requires
-reviewing or removing the obsolete exception. Rules for other runtimes are
-inactive; stale case references and malformed policies are errors.
+`expected_failures` entries match a specific `NondeterminismError` message.
+Entries with an explicit `phase: "replay"` also require a qualified exception
+type and match the message prefix, allowing varying stack traces after that
+prefix. `expected_load_failures` groups share an exception type, exact message,
+runtime, and reason across an explicit list of case paths.
+
+The runner attempts every case. Expected replay failures are reported as `XFAIL`;
+expected factory-import/configuration failures are reported as `XFAIL load` and
+have not been replay-validated. A different error or failure phase, a session
+failure, or an unexpected pass (`XPASS`) fails the job. A load exception also
+fails if the case becomes loadable. Rules outside their Python version range are
+inactive; stale case references, malformed policies, and overlapping active rules
+are errors.
 
 The same policy applies when a release wheel checks the approved corpus, but
 **not** when CI or release collection replays freshly generated histories.
@@ -289,7 +298,8 @@ Those must pass without exceptions on their producing SDK/runtime.
 
 ## Replay
 
-With the candidate SDK available in the current Python environment:
+Replay uses the SDK installed in the Python environment running the command and
+loads each case's workflow and factory code from its recorded `source_revision`:
 
 ```sh
 uv run python -m tests.history.replay /path/to/corpus
@@ -300,7 +310,8 @@ uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-
 ```
 
 This replays **every retained case**, including cases from older producing SDK
-versions. Run it against the producing SDK first to establish a baseline.
+versions. Replaying with the producing SDK can help diagnose compatibility
+failures.
 
 `--jobs N` bounds concurrent child processes and defaults to `1`. Each source
 commit is extracted once, and each factory's histories stay together in one
@@ -312,7 +323,7 @@ command fail.
 
 The SDK repository must contain every recorded commit. The runner reads test
 sources from those Git commits into temporary directories, then starts worker
-interpreters for each commit. Each imports the candidate SDK first, loads the
+interpreters for each commit. Each imports the installed SDK first, loads the
 committed factories and workflow code, and replays histories independently. A parent's
 replay does not replay its children.
 Within each commit, cases sharing a factory use one factory invocation and one
