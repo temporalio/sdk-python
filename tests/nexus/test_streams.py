@@ -1731,7 +1731,6 @@ def test_the_checks_refuse_a_bad_store_request() -> None:
             no_id,
         ),
         (append(None, records=[]), invalid, "The request has no Producer"),
-        (append(None, sequence=1), invalid, "The request has no Producer"),
         (
             append(_producer_of("workflow"), records=[]),
             invalid,

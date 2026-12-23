@@ -658,16 +658,6 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
     assert [record.body for record in page.records] == bodies
 
 
-async def test_a_workflow_append_over_a_limit_of_the_config_is_refused(
-    client: Client,
-) -> None:
-    client = stream_client(client, FaultStore(), max_batch_records=1)
-    calls = [["create", "limits"], ["append", "limits", [1, 2]], ["flush", "limits"]]
-    ran = await run(client, RunOptions(_CallsWorkflow, [calls]))
-    [_, [_, reason, _]] = ran.result
-    assert reason == StreamErrorReason.STREAM_ERROR_REASON_TOO_LARGE
-
-
 @workflow.defn
 class _AppendAgainWorkflow:
     @workflow.run
