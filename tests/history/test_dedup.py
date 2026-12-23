@@ -131,6 +131,37 @@ def test_local_module_import_is_tracked():
     assert fingerprint(texts, "old")[0] != fingerprint(texts, "new")[0]
 
 
+def test_plain_local_module_import_is_unresolved():
+    texts = setup()
+    texts["new", "tests/flows.py"] = WORKFLOW.replace(
+        "from tests.models import transform", ""
+    ).replace(
+        "        return transform(value)",
+        "        import tests.models\n        return tests.models.transform(value)",
+    )
+    with pytest.raises(Unresolved, match="unsupported local test-module import"):
+        fingerprint(texts, "new")
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "if True:\n    PREFIX = 'changed'",
+        "try:\n    PREFIX = 'changed'\nexcept Exception:\n    pass",
+        "for PREFIX in ['changed']:\n    pass",
+        "configure()",
+    ],
+)
+def test_unsupported_module_initialization_is_unresolved(statement: str):
+    texts = setup(
+        "PREFIX = 'original'\n"
+        + statement
+        + "\ndef transform(value): return PREFIX + value"
+    )
+    with pytest.raises(Unresolved, match="unsupported module"):
+        fingerprint(texts, "new")
+
+
 def test_string_annotation_model_is_tracked():
     texts = setup()
     for version in ("old", "new"):
@@ -296,6 +327,10 @@ def test_unresolved_code_keeps_case_instead_of_guessing():
     e = equivalence(setup("def transform(value): return missing(value)"))
     assert e.key(manifest(source_revision="new"), sample_history()) is None
     assert e.unresolved
+    report = e.report()
+    assert report["unresolved_cases"][0]["test_id"] == manifest()["test_id"]
+    assert report["unresolved_cases"][0]["source_revision"] == "new"
+    assert "unbound" in report["unresolved_cases"][0]["reason"]
 
 
 def test_reset_point_auto_build_ids_use_same_symbols():
@@ -351,6 +386,21 @@ def test_control_marker_payloads_stay_significant():
         assert structural_history(marker(name, "MQ==")) != structural_history(
             marker(name, "Mg==")
         )
+
+
+def test_recorded_local_activity_marker_result_is_application_data():
+    # Unmodified marker attributes from the 1.30.0 corpus's
+    # CancelActivityWorkflow recording.
+    marker = json.loads(
+        (Path(__file__).parent / "fixtures/local-activity-marker.json").read_text()
+    )
+    history = {"events": [{"markerRecordedEventAttributes": marker}]}
+    other = copy.deepcopy(history)
+    details = other["events"][0]["markerRecordedEventAttributes"]["details"]
+    details["result"]["payloads"][0]["data"] = "ImRpZmZlcmVudCI="
+    assert structural_history(history) == structural_history(other)
+    details["data"]["payloads"][0]["data"] = "e30="
+    assert structural_history(history) != structural_history(other)
 
 
 def test_payload_encoding_and_presence_are_structure():
@@ -446,7 +496,7 @@ def options(value: str = "one", **changes: Any) -> dict[str, Any]:
     }
 
 
-def test_collection_deduplicates_across_tests_runs_and_versions(
+def test_collection_preserves_variants_across_tests_runs_and_versions(
     repository: Path, tmp_path: Path
 ):
     from tests.history.corpus import Corpus
@@ -454,17 +504,44 @@ def test_collection_deduplicates_across_tests_runs_and_versions(
     output = tmp_path / "corpus"
     corpus = Corpus(output, repository)
     assert corpus.add(**options())
-    assert not corpus.add(**options("other", test_id="another-test"))
-    assert not Corpus(output, repository).add(**options("new", sdk_version="2.0"))
+    assert corpus.add(**options("other", test_id="another-test"))
+    assert Corpus(output, repository).add(**options("new", sdk_version="2.0"))
+    assert not corpus.add(**options())
     paths = list(output.glob("*/*/*/manifest.json"))
-    assert len(paths) == 1
-    assert json.loads(paths[0].read_text())["sdk_version"] == "1.0"
-    original = json.loads((paths[0].parent / "history.json").read_text())
-    assert original == sample_history()
+    assert len(paths) == 3
+    assert corpus.report()["counts"] == {
+        "candidates": 3,
+        "retained": 2,
+        "exact_duplicates": 1,
+    }
+
+
+def test_publication_plan_deduplicates_within_a_release(
+    repository: Path, tmp_path: Path
+):
+    from tests.history.corpus import Corpus
+    from tests.history.dedup import publication_plan
+
+    source, baseline = tmp_path / "fresh", tmp_path / "baseline"
+    baseline.mkdir()
+    corpus = Corpus(source, repository)
+    assert corpus.add(**options())
+    assert corpus.add(**options("two"))
+    assert corpus.report()["counts"] == {"candidates": 2, "retained": 2}
+    assert len(list(source.glob("*/*/*/manifest.json"))) == 2
+    output = source / "deduplication.json"
+    publication_plan(repository, source, baseline, output)
+    plan = json.loads(output.read_text())
+    assert len(plan["duplicates"]) == 1
+    assert (
+        next(iter(plan["duplicates"].values()))["representative"]["origin"] == "source"
+    )
+    assert "unresolved_cases" in plan["analysis"]
 
 
 def test_explicit_baseline_is_not_modified(repository: Path, tmp_path: Path):
     from tests.history.corpus import Corpus
+    from tests.history.dedup import publication_plan
 
     approved = tmp_path / "approved"
     assert Corpus(approved, repository).add(**options())
@@ -474,10 +551,10 @@ def test_explicit_baseline_is_not_modified(repository: Path, tmp_path: Path):
         if p.is_file()
     }
     fresh = tmp_path / "fresh"
-    assert not Corpus(fresh, repository, approved).add(
-        **options("new", sdk_version="2.0")
-    )
-    assert not list(fresh.glob("*/*/*/manifest.json"))
+    assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))
+    plan = tmp_path / "plan.json"
+    publication_plan(repository, fresh, approved, plan)
+    assert len(json.loads(plan.read_text())["duplicates"]) == 1
     assert before == {
         p.relative_to(approved): p.read_bytes()
         for p in approved.rglob("*")
@@ -485,18 +562,16 @@ def test_explicit_baseline_is_not_modified(repository: Path, tmp_path: Path):
     }
 
 
-def test_workers_claim_one_equivalent_representative(repository: Path, tmp_path: Path):
+def test_workers_keep_equivalent_variants_for_validation(
+    repository: Path, tmp_path: Path
+):
     from tests.history.corpus import Corpus
-    from tests.history.dedup import Index
 
     output = tmp_path / "corpus"
     first, second = Corpus(output, repository), Corpus(output, repository)
-    first._dedup = Index(repository, [])
-    second._dedup = Index(repository, [])
     assert first.add(**options())
-    # Simulate two workers that both indexed the output before publication.
-    assert not second.add(**options("different", test_id="second-worker"))
-    assert len(list(output.glob("*/*/*/manifest.json"))) == 1
+    assert second.add(**options("different", test_id="second-worker"))
+    assert len(list(output.glob("*/*/*/manifest.json"))) == 2
 
 
 def test_publication_plan_leaves_validated_cases_intact(

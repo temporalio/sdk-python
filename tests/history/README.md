@@ -89,20 +89,27 @@ they are not silently treated as missing coverage.
 
 ### Structural deduplication
 
-Export keeps the first representative of an equivalent workflow, replay factory,
-and history structure. The rule is the same within a test run, between test names
-and commits, and across producing SDK versions. To also compare against an existing
-corpus outside the export directory:
+Export retains distinct recipe/history fingerprints so that every structural
+variant is available for replay validation. After replay, publication applies
+one structural equivalence rule within a run, between test names and commits,
+and across producing SDK versions. To write a publication plan against an
+existing corpus:
 
 ```sh
-poe test --export-histories=/path/to/new-cases \
-  --history-baseline=/path/to/approved/python
-# Or set TEMPORAL_TEST_HISTORY_BASELINE alongside TEMPORAL_TEST_HISTORY_DIR.
+uv run python -m tests.history.dedup /path/to/new-cases \
+  --against /path/to/approved/python \
+  --output /path/to/new-cases/deduplication.json
 ```
 
 The baseline is read-only. Missing SDK source commits or dependencies that cannot
 be resolved statically cause a case to be kept, not discarded. Source inspection
 reads Git objects and does not import or execute recorded factories.
+Each export writes `export-report.json` and prints a terminal summary. The report
+contains candidate/retained/exact-repeat counts and unresolved comparisons with
+their test IDs, workflow types, factories, source revisions, and reasons. Pytest
+workers contribute to the same aggregate report. Use these examples to expand
+source analysis when a currently unsupported pattern becomes worth handling;
+an unresolved comparison does not fail export or discard the case.
 The factory check deliberately requires matching source/dependency fingerprints;
 different wrappers that happen to construct the same configuration can miss
 deduplication. Workflow fingerprints include referenced test helpers, base classes,
@@ -117,9 +124,11 @@ decisions and local-activity sequencing. Local-server and time-skipping coverage
 remain separate. Unknown marker data is retained conservatively.
 Histories and stored payloads themselves are never rewritten.
 
-Equivalent xdist publications use a private, Git-ignored `.equivalence/` cache.
-Complete data is published before its claim; an interrupted or stale cache may
-leave an extra representative but cannot suppress the only surviving case.
+Release generation applies the same post-replay publication plan to both
+within-release and cross-version duplicates. Exact repeats with the same
+recipe and history fingerprint still share one immutable directory. The plan's
+`analysis` section records unresolved comparisons, including baseline cases.
+
 Existing published cases are never automatically removed.
 Cases listed in the SDK's expected-replay-failure policy are not used as baseline
 representatives for fresh cases.

@@ -5,6 +5,56 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+
+from tests.history import plugin
+
+
+def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
+    def report(count: int) -> dict:
+        return {
+            "counts": {"candidates": count, "retained": count},
+            "analysis": {
+                "unresolved_reasons": {"unsupported local import": count},
+                "unresolved_cases": [
+                    {"test_id": f"test_{count}", "reason": "unsupported local import"}
+                ],
+            },
+        }
+
+    config = SimpleNamespace(
+        stash={
+            plugin._CORPUS: SimpleNamespace(
+                directory=tmp_path, report=lambda: report(0)
+            ),
+            plugin._EXPORT_REPORTS: [],
+        }
+    )
+    for count in (1, 2):
+        plugin.pytest_testnodedown(
+            SimpleNamespace(
+                config=config, workeroutput={"history_export_report": report(count)}
+            ),
+            None,
+        )
+    plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
+    combined = json.loads((tmp_path / "export-report.json").read_text())
+    assert combined["counts"] == {"candidates": 3, "retained": 3}
+    assert combined["unresolved_reasons"] == {"unsupported local import": 3}
+    assert {"test_1", "test_2"} <= {
+        case["test_id"] for case in combined["unresolved_cases"]
+    }
+
+
+def test_export_worker_returns_report_without_writing(tmp_path: Path) -> None:
+    report = {"counts": {"retained": 1}}
+    config = SimpleNamespace(
+        stash={plugin._CORPUS: SimpleNamespace(report=lambda: report)},
+        workeroutput={},
+    )
+    plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
+    assert config.workeroutput["history_export_report"] == report
+    assert not list(tmp_path.iterdir())
 
 
 def test_history_plugin_lifecycle(tmp_path: Path) -> None:
@@ -266,6 +316,15 @@ async def test_invalid_factory():
         "tests/test_sample.py::test_update_with_start",
     }, result.stdout + result.stderr
     assert all(not manifest["closed"] for manifest in manifests)
+    export_report = json.loads((directory / "export-report.json").read_text())
+    assert export_report["counts"]["retained"] == len(manifests)
+    assert export_report["unresolved_cases"]
+    assert all(
+        {"test_id", "source_revision", "replay_factory", "workflow_type", "reason"}
+        <= entry.keys()
+        for entry in export_report["unresolved_cases"]
+    )
+    assert "History export" in result.stdout
     assert all(
         manifest["replay_factory"] == "tests.test_sample:make_replayer"
         for manifest in manifests

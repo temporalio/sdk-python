@@ -44,9 +44,10 @@ class Sources:
     def module(self, revision: str, module: str) -> Module:
         path = module.replace(".", "/")
         try:
-            return Module(module, self.read(revision, path + ".py"), False)
+            text = self.read(revision, path + ".py")
         except Unresolved:
             return Module(module, self.read(revision, path + "/__init__.py"), True)
+        return Module(module, text, False)
 
 
 class Module:
@@ -115,6 +116,19 @@ class Module:
                         called = called.value
                     if isinstance(called, ast.Name):
                         self.mutations[called.id].append(node)
+                else:
+                    raise Unresolved("unsupported module initialization in " + name)
+            elif not (
+                isinstance(node, ast.Pass)
+                or (
+                    isinstance(node, ast.Expr)
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                )
+            ):
+                raise Unresolved(
+                    f"unsupported module statement {type(node).__name__} in {name}"
+                )
 
 
 def globals_used(node: ast.AST) -> set[str]:
@@ -202,6 +216,11 @@ class Fingerprints:
                 raise Unresolved("destructured binding " + key)
             node = value
             for n in ast.walk(node):
+                if isinstance(n, ast.Import) and any(
+                    alias.name == "tests" or alias.name.startswith("tests.")
+                    for alias in n.names
+                ):
+                    raise Unresolved("unsupported local test-module import in " + key)
                 if (
                     isinstance(n, ast.Call)
                     and isinstance(n.func, ast.Name)
@@ -389,7 +408,7 @@ def structural_history(history: Any) -> Any:
                         marker
                         and k == "details"
                         and (
-                            value.get("markerName") != "LocalActivity"
+                            value.get("markerName") != "core_local_activity"
                             or name != "result"
                         ),
                     )
@@ -415,7 +434,7 @@ def structural_history(history: Any) -> Any:
     return normalize(normalize_history(history), History.DESCRIPTOR)
 
 
-POLICY_VERSION = 1
+POLICY_VERSION = 2
 
 
 def storage_structure(storage: Mapping[str, Mapping[str, bytes]]) -> dict[str, Any]:
@@ -447,6 +466,14 @@ class Equivalence:
     def __init__(self, repository: Path) -> None:
         self.fingerprints = Fingerprints(Sources(repository))
         self.unresolved: collections.Counter[str] = collections.Counter()
+        self.unresolved_cases: list[dict[str, str]] = []
+
+    def report(self) -> dict[str, Any]:
+        return {
+            "policy_version": POLICY_VERSION,
+            "unresolved_reasons": dict(self.unresolved),
+            "unresolved_cases": self.unresolved_cases,
+        }
 
     def key(
         self,
@@ -474,6 +501,21 @@ class Equivalence:
             )
         except (Unresolved, SyntaxError, RecursionError) as error:
             self.unresolved[str(error)] += 1
+            self.unresolved_cases.append(
+                {
+                    **{
+                        key: manifest[key]
+                        for key in (
+                            "sdk_version",
+                            "source_revision",
+                            "test_id",
+                            "replay_factory",
+                            "workflow_type",
+                        )
+                    },
+                    "reason": str(error),
+                }
+            )
             return None
 
     def recorded(self, path: Path) -> str | None:
@@ -558,10 +600,19 @@ def publication_plan(
         }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
-        json.dumps({"version": 1, "duplicates": duplicates}, sort_keys=True, indent=2)
+        json.dumps(
+            {
+                "version": 1,
+                "duplicates": duplicates,
+                "analysis": index.equivalence.report(),
+            },
+            sort_keys=True,
+            indent=2,
+        )
         + "\n"
     )
     print(f"Publication plan: {len(duplicates)} duplicate cases")
+    print(f"Unresolved comparisons: {sum(index.equivalence.unresolved.values())}")
 
 
 def compare(repository: Path, corpus: Path, output: Path) -> None:
@@ -589,6 +640,7 @@ def compare(repository: Path, corpus: Path, output: Path) -> None:
         "policy_version": POLICY_VERSION,
         "cases": cases,
         "unresolved": dict(index.equivalence.unresolved),
+        "unresolved_cases": index.equivalence.unresolved_cases,
         "duplicate_groups": duplicates,
         "extra_entries": sum(len(values) - 1 for values in duplicates),
     }

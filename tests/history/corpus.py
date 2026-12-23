@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import errno
 import hashlib
 import importlib
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from tests.history.dedup import Index
+    from tests.history.dedup import Equivalence
 
 from google.protobuf.descriptor import Descriptor
 
@@ -180,15 +181,11 @@ def _publish_directory(destination: Path, files: Mapping[str, bytes]) -> bool:
 
 
 class Corpus:
-    def __init__(
-        self, directory: Path, source_root: Path, baseline: Path | None = None
-    ) -> None:
+    def __init__(self, directory: Path, source_root: Path) -> None:
         self.directory = directory.resolve()
         self.source_root = source_root.resolve()
-        if baseline is not None and not baseline.is_dir():
-            raise ValueError(f"History baseline directory does not exist: {baseline}")
-        self.baseline = baseline
-        self._dedup: Index | None = None
+        self.counts: collections.Counter[str] = collections.Counter()
+        self._analysis: Equivalence | None = None
         self.source_revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD^{commit}"],
             cwd=self.source_root,
@@ -253,6 +250,7 @@ class Corpus:
         closed: bool,
         in_memory_storage: Mapping[str, Mapping[str, bytes]] | None = None,
     ) -> bool:
+        self.counts["candidates"] += 1
         recipe = {
             "sdk_version": sdk_version,
             "test_id": test_id,
@@ -294,43 +292,24 @@ class Corpus:
                 "history.json": canonical_json(history).encode(),
             }
         )
-        from tests.history.dedup import Index
-
-        if self._dedup is None:
-            directories = [self.directory]
-            if self.baseline is not None and self.baseline.resolve() != self.directory:
-                directories.insert(0, self.baseline)
-            self._dedup = Index(self.source_root, directories)
-        equivalence_key = self._dedup.equivalence.key(
-            manifest, history, in_memory_storage
-        )
-        if equivalence_key is not None and equivalence_key in self._dedup.cases:
-            return False
         destination = self.directory / sdk_version / digest(recipe) / fingerprint
+        from tests.history.dedup import Equivalence
+
+        if self._analysis is None:
+            self._analysis = Equivalence(self.source_root)
+        # Analyze for reporting, but keep structural variants until replay
+        # validation has run. Publication owns all structural deduplication.
+        self._analysis.key(manifest, history, in_memory_storage)
         added = _publish_directory(destination, files)
-        if equivalence_key is None:
-            return added
-        # Publish the complete case before claiming its equivalence key. A crash
-        # may leave an extra case, but must never leave a claim without its data.
-        cache = self.directory / ".equivalence"
-        cache.mkdir(exist_ok=True)
-        (cache / ".gitignore").write_text("*\n")
-        claim = cache / equivalence_key
-        relative = destination.relative_to(self.directory).as_posix()
-        if not _publish_directory(claim, {"case": relative.encode()}):
-            previous = self.directory / (claim / "case").read_text()
-            if not previous.resolve().is_relative_to(self.directory):
-                raise ValueError(f"Invalid equivalence cache entry: {claim}")
-            if (
-                previous.is_dir()
-                and (previous / "manifest.json").relative_to(self.directory).as_posix()
-                not in self._dedup.excluded
-            ):
-                self._dedup.add(equivalence_key, previous / "manifest.json")
-                if added and previous != destination:
-                    shutil.rmtree(destination)
-                    return False
-            # Stale caches are safe to ignore: retaining an extra case is better
-            # than discarding the only surviving representative.
-        self._dedup.add(equivalence_key, destination / "manifest.json")
+        self.counts["retained" if added else "exact_duplicates"] += 1
         return added
+
+    def report(self) -> dict[str, Any]:
+        return {
+            "counts": dict(self.counts),
+            "analysis": (
+                self._analysis.report()
+                if self._analysis is not None
+                else {"unresolved_reasons": {}, "unresolved_cases": []}
+            ),
+        }

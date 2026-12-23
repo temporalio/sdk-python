@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import inspect
+import json
 import os
 import subprocess
 from collections.abc import AsyncIterator, Callable
@@ -28,6 +30,7 @@ from tests.history.replay import has_replayable_workflow_task
 _REPORTS = pytest.StashKey[dict[str, pytest.TestReport]]()
 _COLLECTOR = pytest.StashKey["HistoryCollector"]()
 _CORPUS = pytest.StashKey[Corpus]()
+_EXPORT_REPORTS = pytest.StashKey[list[dict[str, Any]]]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -36,12 +39,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         metavar="DIRECTORY",
         default=os.environ.get("TEMPORAL_TEST_HISTORY_DIR"),
         help="Accumulate replay histories from passing export_history-marked tests",
-    )
-    parser.addoption(
-        "--history-baseline",
-        metavar="DIRECTORY",
-        default=os.environ.get("TEMPORAL_TEST_HISTORY_BASELINE"),
-        help="Skip structurally equivalent cases already retained in this corpus",
     )
 
 
@@ -52,18 +49,71 @@ def pytest_configure(config: pytest.Config) -> None:
         "zero-argument Replayer factory when --export-histories is enabled",
     )
     directory = config.getoption("--export-histories")
-    baseline = config.getoption("--history-baseline")
-    if baseline and not directory:
-        raise pytest.UsageError("--history-baseline requires --export-histories")
     if directory:
+        config.stash[_EXPORT_REPORTS] = []
         try:
             config.stash[_CORPUS] = Corpus(
                 Path(directory).resolve(),
                 Path(str(config.rootpath)),
-                Path(baseline).resolve() if baseline else None,
             )
         except (ValueError, subprocess.CalledProcessError) as err:
             raise pytest.UsageError(str(err)) from err
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: Any, error: Any) -> None:
+    if error is not None and not hasattr(node, "workeroutput"):
+        return
+    report = node.workeroutput.get("history_export_report")
+    if report is not None:
+        node.config.stash[_EXPORT_REPORTS].append(report)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    config = session.config
+    if _CORPUS not in config.stash:
+        return
+    report = config.stash[_CORPUS].report()
+    workeroutput = getattr(config, "workeroutput", None)
+    if workeroutput is not None:
+        workeroutput["history_export_report"] = report
+        return
+    reports = [report, *config.stash[_EXPORT_REPORTS]]
+    counts: collections.Counter[str] = collections.Counter()
+    reasons: collections.Counter[str] = collections.Counter()
+    unresolved = []
+    for entry in reports:
+        counts.update(entry["counts"])
+        reasons.update(entry["analysis"]["unresolved_reasons"])
+        unresolved.extend(entry["analysis"]["unresolved_cases"])
+    combined = {
+        "version": 1,
+        "counts": dict(counts),
+        "unresolved_reasons": dict(reasons),
+        "unresolved_cases": unresolved,
+    }
+    directory = config.stash[_CORPUS].directory
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "export-report.json").write_text(
+        json.dumps(combined, sort_keys=True, indent=2) + "\n"
+    )
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    config = terminalreporter.config
+    if _CORPUS not in config.stash:
+        return
+    path = config.stash[_CORPUS].directory / "export-report.json"
+    report = json.loads(path.read_text())
+    terminalreporter.section("History export")
+    terminalreporter.write_line(
+        f"{report['counts'].get('candidates', 0)} candidates; "
+        f"{report['counts'].get('retained', 0)} retained; "
+        f"{report['counts'].get('exact_duplicates', 0)} exact repeats"
+    )
+    for reason, count in sorted(report["unresolved_reasons"].items()):
+        terminalreporter.write_line(f"Kept unresolved ({count} comparisons): {reason}")
+    terminalreporter.write_line(f"Export report: {path}")
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)

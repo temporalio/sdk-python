@@ -201,7 +201,7 @@ class HistoryWorkflowTests(unittest.TestCase):
 
     def test_all_cases_can_be_covered_by_baseline(self):
         decisions = {}
-        for folder, digit in ((self.local, "4"), (self.skipping, "5")):
+        for folder, digit in ((self.local, "4"), (self.other, "5")):
             previous = self.destination / "1.0" / ("b" * 64) / (digit * 64)
             shutil.copytree(folder, previous)
             self.plan(folder, previous)
