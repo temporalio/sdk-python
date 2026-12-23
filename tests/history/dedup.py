@@ -542,6 +542,8 @@ class Index:
         if policy.exists():
             rules = json.loads(policy.read_text())
             self.excluded = {entry["case"] for entry in rules["expected_failures"]}
+            for group in rules.get("expected_load_failures", []):
+                self.excluded.update(group["cases"])
         for directory in directories:
             for path in sorted(directory.glob("*/*/*/manifest.json")):
                 # Never replace fresh coverage with a known-incompatible source

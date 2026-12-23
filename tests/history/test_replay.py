@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import importlib
 import json
 import os
 import platform
@@ -68,8 +69,7 @@ def _expected_policy(
     case.write_text("{}")
     entry = {
         "case": relative,
-        "python": f"{sys.version_info.major}.{sys.version_info.minor}",
-        "implementation": platform.python_implementation(),
+        "python": f"=={sys.version_info.major}.{sys.version_info.minor}.*",
         "message": "[TMPRL1100] Nondeterminism error: a specific timer mismatch",
         "reason": "A confirmed runtime-specific compatibility limitation",
     }
@@ -81,10 +81,37 @@ def _expected_policy(
 def test_expected_failure_runtime_scope(tmp_path: Path) -> None:
     directory, case, policy, entry = _expected_policy(tmp_path)
     assert replay._load_expected_failures(policy, directory) == {case: entry}
-    for key, value in [("python", "99.0"), ("implementation", "OtherRuntime")]:
-        changed = {**entry, key: value}
-        policy.write_text(json.dumps({"version": 1, "expected_failures": [changed]}))
-        assert replay._load_expected_failures(policy, directory) == {}
+    changed = {**entry, "python": ">=99"}
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [changed]}))
+    assert replay._load_expected_failures(policy, directory) == {}
+
+
+@pytest.mark.parametrize(
+    "versions,runtime,active",
+    [
+        (">=3.11,<3.13", "3.11.0", True),
+        (">=3.11,<3.13", "3.12.10", True),
+        (">=3.11,<3.13", "3.13.0", False),
+        ("==3.11.*", "3.11.12", True),
+        ("==3.11.*", "3.12.0", False),
+        (">=3.11", "3.15.0a1", True),
+        (">=3.12", "3.11.12", False),
+    ],
+)
+def test_expected_failure_python_ranges(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    versions: str,
+    runtime: str,
+    active: bool,
+) -> None:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    entry["python"] = versions
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry]}))
+    monkeypatch.setattr(platform, "python_version", lambda: runtime)
+    assert replay._load_expected_failures(policy, directory) == (
+        {case: entry} if active else {}
+    )
 
 
 @pytest.mark.parametrize(
@@ -96,6 +123,9 @@ def test_expected_failure_runtime_scope(tmp_path: Path) -> None:
         {"case": "1.0/recipe/case/other.json"},
         {"case": "1.0/recipe/missing/manifest.json"},
         {"python": "3.*"},
+        {"python": "3.11"},
+        {"python": ">=banana"},
+        {"implementation": "CPython"},
         {"message": ""},
         {"message": "[TMPRL1100] Nondeterminism error: "},
         {"message": "nondeterminism"},
@@ -137,6 +167,14 @@ def test_expected_failure_rejects_duplicate_rules(tmp_path: Path) -> None:
         replay._load_expected_failures(policy, directory)
 
 
+def test_expected_failure_rejects_overlapping_active_ranges(tmp_path: Path) -> None:
+    directory, _, policy, entry = _expected_policy(tmp_path)
+    other = {**entry, "python": ">=3"}
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry, other]}))
+    with pytest.raises(ValueError, match="Overlapping"):
+        replay._load_expected_failures(policy, directory)
+
+
 def test_expected_failure_only_accepts_matching_nondeterminism(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -163,6 +201,183 @@ def test_expected_failure_unexpected_pass_is_failure(
     assert capsys.readouterr().out.startswith("XPASS ")
     assert replay._report_replay_result(case, None, {}) == 0
     assert capsys.readouterr().out.startswith("PASS ")
+
+
+def _load_failure_policy(tmp_path: Path) -> tuple[Path, Path, Path, dict[str, str]]:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    entry.update(
+        phase="load",
+        exception_type="builtins.AttributeError",
+        message="module 'old_api' has no attribute 'RemovedContext'",
+        reason="Recorded source annotations use a removed experimental API.",
+    )
+    policy.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "expected_failures": [],
+                "expected_load_failures": [
+                    {
+                        **{
+                            k: v for k, v in entry.items() if k not in {"case", "phase"}
+                        },
+                        "cases": [entry["case"]],
+                    }
+                ],
+            }
+        )
+    )
+    return directory, case, policy, entry
+
+
+def test_expected_load_failure_expands_only_explicit_cases(tmp_path: Path) -> None:
+    directory, case, policy, entry = _load_failure_policy(tmp_path)
+    assert replay._load_expected_failures(policy, directory) == {case: entry}
+    data = json.loads(policy.read_text())
+    data["expected_load_failures"][0]["python"] = ">=99"
+    policy.write_text(json.dumps(data))
+    assert replay._load_expected_failures(policy, directory) == {}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"cases": []},
+        {"cases": "1.0/recipe/case/manifest.json"},
+        {"cases": ["../case/manifest.json"]},
+        {"cases": ["1.0/recipe/missing/manifest.json"]},
+        {"exception_type": "*"},
+        {"exception_type": "AttributeError"},
+        {"unknown": "field"},
+        {"message": ""},
+    ],
+)
+def test_expected_load_failure_rejects_invalid_groups(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    directory, _, policy, _ = _load_failure_policy(tmp_path)
+    data = json.loads(policy.read_text())
+    data["expected_load_failures"][0].update(change)
+    policy.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        replay._load_expected_failures(policy, directory)
+
+
+def test_expected_load_failure_rejects_duplicate_cases(tmp_path: Path) -> None:
+    directory, _, policy, _ = _load_failure_policy(tmp_path)
+    data = json.loads(policy.read_text())
+    data["expected_load_failures"][0]["cases"] *= 2
+    policy.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Duplicate"):
+        replay._load_expected_failures(policy, directory)
+
+
+def test_expected_load_failure_matches_type_message_and_phase(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, case, _, entry = _load_failure_policy(tmp_path)
+    assert (
+        replay._report_load_failure(
+            case, AttributeError(entry["message"]), {case: entry}
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.startswith("XFAIL load ")
+    for path, failure, rules in [
+        (case, TypeError(entry["message"]), {case: entry}),
+        (case, AttributeError(entry["message"] + " extra"), {case: entry}),
+        (case, AttributeError(entry["message"]), {}),
+        (case.parent / "another.json", AttributeError(entry["message"]), {case: entry}),
+        (case, AttributeError(entry["message"]), {case: {**entry, "phase": "replay"}}),
+    ]:
+        assert replay._report_load_failure(path, failure, rules) == 1
+        assert capsys.readouterr().out.startswith("FAIL load ")
+    assert replay._report_replay_result(case, None, {case: entry}) == 1
+    assert capsys.readouterr().out.startswith("XPASS load ")
+    assert (
+        replay._report_replay_result(
+            case, AttributeError(entry["message"]), {case: entry}
+        )
+        == 1
+    )
+    assert capsys.readouterr().out.startswith("XPASS load ")
+
+
+def test_typed_replay_failure_requires_type_and_message_prefix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    entry.update(
+        phase="replay",
+        exception_type="builtins.RuntimeError",
+        message="specific activation failure:",
+    )
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry]}))
+    expected = replay._load_expected_failures(policy, directory)
+    assert (
+        replay._report_replay_result(
+            case, RuntimeError(entry["message"] + " varying stack"), expected
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.startswith("XFAIL ")
+    for error in [
+        ValueError(entry["message"]),
+        RuntimeError("other " + entry["message"]),
+    ]:
+        assert replay._report_replay_result(case, error, expected) == 1
+        assert capsys.readouterr().out.startswith("FAIL replay ")
+
+
+async def test_factory_import_failure_uses_load_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    directory, case, policy, entry = _load_failure_policy(tmp_path)
+    case.write_text(
+        json.dumps(
+            {
+                "workflow_id": "workflow",
+                "history": "history.json",
+                "replay_factory": "unavailable_recorded_tests:factory",
+            }
+        )
+    )
+    (case.parent / "history.json").write_text(
+        json.dumps(
+            {
+                "events": [
+                    {
+                        "eventType": "EVENT_TYPE_WORKFLOW_TASK_COMPLETED",
+                        "workflowTaskCompletedEventAttributes": {},
+                    }
+                ]
+            }
+        )
+    )
+    original = importlib.import_module
+
+    def importing(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "unavailable_recorded_tests":
+            raise AttributeError(entry["message"])
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib, "import_module", importing)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    sdk_path = Path(temporalio.__file__).resolve().parent.parent
+    assert (
+        await replay._replay(
+            tmp_path,
+            [case],
+            sdk_path,
+            replay._load_expected_failures(policy, directory),
+        )
+        == 0
+    )
+    assert capsys.readouterr().out.startswith("XFAIL load ")
+    assert await replay._replay(tmp_path, [case], sdk_path) == 1
+    assert capsys.readouterr().out.startswith("FAIL load ")
 
 
 async def test_expected_failures_are_forwarded_only_to_their_shard(

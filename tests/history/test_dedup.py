@@ -597,8 +597,9 @@ def test_publication_plan_leaves_validated_cases_intact(
     }
 
 
+@pytest.mark.parametrize("loading", [False, True])
 def test_expected_failures_are_not_baseline_representatives(
-    repository: Path, tmp_path: Path
+    repository: Path, tmp_path: Path, loading: bool
 ):
     from tests.history.corpus import Corpus
     from tests.history.dedup import Index
@@ -612,7 +613,14 @@ def test_expected_failures_are_not_baseline_representatives(
         json.dumps(
             {
                 "version": 1,
-                "expected_failures": [{"case": case.relative_to(output).as_posix()}],
+                "expected_failures": (
+                    [] if loading else [{"case": case.relative_to(output).as_posix()}]
+                ),
+                "expected_load_failures": (
+                    [{"cases": [case.relative_to(output).as_posix()]}]
+                    if loading
+                    else []
+                ),
             }
         )
     )

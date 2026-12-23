@@ -26,6 +26,9 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import Version
+
 
 def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
     return any(
@@ -40,14 +43,49 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
     entries = policy.get("expected_failures")
     if not isinstance(entries, list):
         raise ValueError("Expected a list of expected failures")
-    fields = {"case", "python", "implementation", "message", "reason"}
+    entries = list(entries)
+    loads = policy.get("expected_load_failures", [])
+    if not isinstance(loads, list):
+        raise ValueError("Expected a list of expected load failures")
+    for group in loads:
+        if (
+            not isinstance(group, dict)
+            or set(group)
+            != {
+                "cases",
+                "python",
+                "exception_type",
+                "message",
+                "reason",
+            }
+            or not isinstance(group["cases"], list)
+            or not group["cases"]
+        ):
+            raise ValueError(
+                "Expected load failures require explicit cases and an exact error"
+            )
+        entries.extend(
+            {
+                **{key: value for key, value in group.items() if key != "cases"},
+                "case": case,
+                "phase": "load",
+            }
+            for case in group["cases"]
+        )
+    fields = {"case", "python", "message", "reason"}
     active = {}
     seen = set()
-    runtime = f"{sys.version_info.major}.{sys.version_info.minor}"
+    runtime = Version(platform.python_version())
     for entry in entries:
+        typed = (
+            isinstance(entry, dict)
+            and isinstance(entry.get("phase"), str)
+            and entry["phase"] in {"load", "replay"}
+        )
+        required = fields | {"phase", "exception_type"} if typed else fields
         if (
             not isinstance(entry, dict)
-            or set(entry) != fields
+            or set(entry) != required
             or any(
                 not isinstance(value, str) or not value.strip()
                 for value in entry.values()
@@ -64,11 +102,23 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
             or "\\" in entry["case"]
             or case.as_posix() != entry["case"]
             or case.name != "manifest.json"
-            or not re.fullmatch(r"[0-9]+\.[0-9]+", entry["python"])
         ):
             raise ValueError(f"Invalid expected-failure identity: {entry['case']}")
+        try:
+            versions = SpecifierSet(entry["python"])
+        except InvalidSpecifier as error:
+            raise ValueError(
+                f"Invalid Python version range: {entry['python']}"
+            ) from error
         prefix = "[TMPRL1100] Nondeterminism error: "
-        if (
+        if typed:
+            if not re.fullmatch(
+                r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", entry["exception_type"]
+            ):
+                raise ValueError(
+                    "Typed expected failures require a qualified exception type"
+                )
+        elif (
             not entry["message"].startswith(prefix)
             or not entry["message"][len(prefix) :].strip()
         ):
@@ -80,14 +130,15 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
             raise ValueError(
                 f"Expected failure references a missing corpus case: {case}"
             )
-        key = (entry["case"], entry["python"], entry["implementation"])
+        key = (entry["case"], str(versions))
         if key in seen:
             raise ValueError(f"Duplicate expected failure: {case}")
         seen.add(key)
-        if (
-            entry["python"] == runtime
-            and entry["implementation"] == platform.python_implementation()
-        ):
+        if versions.contains(runtime, prereleases=True):
+            if resolved in active:
+                raise ValueError(
+                    f"Overlapping expected failures for Python {runtime}: {case}"
+                )
             active[resolved] = entry
     return active
 
@@ -101,15 +152,34 @@ def _report_replay_result(
 
     rule = expected.get(path)
     if rule is not None:
+        if rule.get("phase") == "load":
+            print(
+                f"XPASS load {path}: source is now loadable; review expected failure: "
+                f"{rule['reason']}",
+                flush=True,
+            )
+            if failure is not None:
+                print(f"FAIL replay {path}: {failure}", flush=True)
+            return 1
         if failure is None:
             print(
                 f"XPASS {path}: remove or review expected failure: {rule['reason']}",
                 flush=True,
             )
             return 1
-        if isinstance(failure, temporalio.workflow.NondeterminismError) and rule[
-            "message"
-        ] in str(failure):
+        matches = (
+            (
+                f"{type(failure).__module__}.{type(failure).__qualname__}"
+                == rule["exception_type"]
+                and str(failure).startswith(rule["message"])
+            )
+            if "exception_type" in rule
+            else (
+                isinstance(failure, temporalio.workflow.NondeterminismError)
+                and rule["message"] in str(failure)
+            )
+        )
+        if matches:
             print(f"XFAIL {path}: {rule['message']} ({rule['reason']})", flush=True)
             return 0
     if failure is not None:
@@ -117,6 +187,25 @@ def _report_replay_result(
         return 1
     print(f"PASS {path}", flush=True)
     return 0
+
+
+def _report_load_failure(
+    path: Path, failure: Exception, expected: dict[Path, dict[str, str]]
+) -> int:
+    rule = expected.get(path)
+    error_type = f"{type(failure).__module__}.{type(failure).__qualname__}"
+    if (
+        rule is not None
+        and rule.get("phase") == "load"
+        and rule["exception_type"] == error_type
+        and rule["message"] == str(failure)
+    ):
+        print(
+            f"XFAIL load {path}: {error_type}: {failure} ({rule['reason']})", flush=True
+        )
+        return 0
+    print(f"FAIL load {path}: {failure}", flush=True)
+    return 1
 
 
 async def _replay(
@@ -221,8 +310,7 @@ async def _replay(
                 raise TypeError("Replay factory must return a Replayer")
         except Exception as err:  # noqa: BLE001 - factories can raise arbitrary errors
             for path, _ in chain((first,), histories):
-                print(f"FAIL load {path}: {err}", flush=True)
-                failures += 1
+                failures += _report_load_failure(path, err, expected or {})
             continue
 
         pending: dict[tuple[str, str], deque[Path]] = defaultdict(deque)
@@ -440,7 +528,7 @@ def main() -> int:
             parser.error(f"Invalid expected-failure policy: {err}")
         print(
             f"Using {len(expected)} expected failures for "
-            f"{platform.python_implementation()} {sys.version_info.major}.{sys.version_info.minor}",
+            f"Python {platform.python_version()}",
             flush=True,
         )
     groups: dict[str, list[tuple[Path, dict[str, Any]]]] = defaultdict(list)
