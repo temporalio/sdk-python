@@ -250,7 +250,7 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
         WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_PENDING_STREAM_APPENDS_LIMIT_EXCEEDED
     )
     # The eviction dropped the held call. The retry wrote append 1 again, with the
-    # request id of its first call, and sent append 2 once append 1 had a result.
+    # sequence of its first call, and sent append 2 once append 1 had a result.
     assert writing.cancelled.is_set()
     page = await client.get_stream(StreamRef[int](id="configs")).read_page()
     assert [record.body for record in page.records] == [1, 2]
@@ -723,7 +723,7 @@ class _SwapWorkflow:
         stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=shared))
         stream.append(2)
         # Without the flush, a later Workflow Task of the uncached run could send the
-        # append again, with the same request id.
+        # append again, with the same sequence.
         await stream.flush()
         await workflow.execute_activity(
             _append_to, shared, start_to_close_timeout=timedelta(seconds=10)

@@ -14,10 +14,12 @@ The rules of :py:class:`StreamStore` use these ideas:
   fails runs again as a later attempt of the same Producer. The Records of the
   failed attempt stay in the Stream, and readers can use the attempt to skip or
   replace them.
-* A **request id** marks one create or append call. When a caller loses the
-  answer, it sends the call again with the same request id. If the Store still
-  remembers that id, it returns the first result rather than writing the Records
-  twice.
+* A **request id** marks one create or append call. A call that is sent again has
+  the same request id. If the Store still remembers that id, it returns the first
+  result and writes nothing.
+* A **sequence** is the position of an append of Workflow code among the appends of
+  its Workflow Task attempt to a Stream. A replay can send an append again long after
+  the first try. The Store recognizes it by its sequence, and writes nothing.
 * **Fencing** is optional. A Store that fences refuses a write once a later
   attempt of the same Producer has written to that Stream, so a stale attempt
   can't add Records after its retry did.

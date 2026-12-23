@@ -5,7 +5,7 @@
 Configure Stores with `stream_config=temporalio.streams.StreamConfig(stores=[...])`. Use
 `create_stream` or `get_stream` on the client or in `temporalio.streams.workflow` to get a
 `Stream`. The `temporalio.streams` package explains Stores, Producers, attempts, request ids,
-fencing and offsets.
+sequences, fencing and offsets.
 
 ## Keep a Producer across attempts
 
@@ -80,7 +80,8 @@ request id, so the Store writes the Records twice.
 
 - Appends are at-least-once. A Workflow Task retry can write its appends again, as a
   later attempt of the same Producer. After an eviction, the next Workflow Task sends
-  the appends that have no result again, with the request ids of their first calls.
+  the appends that have no result again. Each one has the `sequence` of its first call,
+  so the Store doesn't write it twice.
 - Core calls the Store for each append immediately. A pending append doesn't hold the
   Workflow Task, and a refused append fails no Workflow Task. Only the next flush of
   its Stream raises the refusal.

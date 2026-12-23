@@ -1,1 +1,1 @@
-`MemoryStreamStore` remembers every request id of every attempt of a Workflow Producer (with `fence=True`, until a later attempt writes), so a new Worker can send any append again without a second write. Other Producers keep the resend window, and each request id for 10 seconds.
+A Stream Store recognizes an append of Workflow code that a replay sends again by its `sequence`, and refuses an append after a missing one with `STREAM_ERROR_REASON_OUT_OF_SEQUENCE`. `MemoryStreamStore` follows this rule and remembers no request ids of appends.

@@ -32,7 +32,8 @@ class StreamStore(ABC):
 
     Clients and Workers on different event loops can share a Store, and Workflow
     threads call :py:meth:`name`, so make each method concurrent-safe/thread-safe.
-    Make create and append idempotent for the request ids, because callers resend them.
+    A Store can get a create or an append again, and must carry it out only once. See
+    :py:meth:`create_stream` and :py:meth:`append_records`.
 
     A Workflow that replays reads its Records again and must get the same ones.
     So keep Records for as long as a Workflow History can replay them,
@@ -96,20 +97,52 @@ class StreamStore(ABC):
         response already returned, because a reader that got that offset would miss
         the new Record.
 
-        A resend has the same Producer, attempt and nonempty ``request_id``.
-        Remember every request id of every attempt of a Workflow Producer, until the
-        Store drops the idle Producer. After one Worker replaced another, the new
-        Worker can send any append of an attempt again. For any other Producer, keep
-        a recent window of request ids, at least the one of its last batch. For a
-        resend that the Store remembers, return the last offset of the first write
-        (don't write again). An empty or forgotten request id makes a new write.
+        Check an append in this order:
 
-        A Store that fences raises ``FENCED`` for an attempt older than the latest
-        attempt that the Producer wrote with in this Stream, except for a remembered
-        resend. It may forget the request ids of an older attempt once a later attempt
-        writes. A missing Stream raises ``NOT_FOUND``.
+        1. A missing Stream raises ``NOT_FOUND``, and an expired one ``EXPIRED``.
+        2. If the Store remembers a batch with the same nonempty ``request_id``, return
+           the response of that batch. Don't compare the Records or restart the
+           retention.
+        3. A Store that fences raises ``FENCED`` for an attempt older than the latest
+           attempt that the Producer wrote with in this Stream.
+        4. For a Workflow Producer, follow the ``sequence`` rule below.
+        5. Otherwise write the batch and restart the retention.
 
         Return the offset of the last Record in the batch, or leave it empty.
+
+        A Store gets an append a second time in two cases:
+
+        * The Store sends its own request again, such as through an outage. The
+          ``request_id`` identifies the batch. Remember the request ids of the batches
+          that the Store can still send again, with their responses. A Store that never
+          sends a request again needs none.
+        * A Workflow replays, such as on a new Worker, and Core sends an append again
+          that has no result in History. The append has the same Producer, attempt and
+          ``sequence`` as in the first run. This can be long after the first try, so
+          the ``sequence`` identifies the batch.
+
+        No other caller sends an append again. An empty request id matches no batch.
+
+        The ``sequence`` of a request is the position of the append among the appends
+        of its Workflow Task attempt to the Stream, starting at 1. For any other
+        Producer it's 0. The SDK checks this before it calls the Store. For each
+        attempt on a Stream, keep the first and the highest ``sequence`` that the Store
+        wrote, and the last offset of the batch with the highest one:
+
+        * If the Store has no values for the attempt, write the batch.
+        * If the ``sequence`` is one more than the highest, write the batch.
+        * If the ``sequence`` is from the first to the highest, the Store wrote the
+          batch before. Write nothing. Return the kept offset for the highest
+          ``sequence``, and an empty offset for a lower one.
+        * For any other ``sequence``, raise ``OUT_OF_SEQUENCE``.
+
+        The batches that a Store wrote for an attempt then have no missing ``sequence``
+        between them. The first one can have a ``sequence`` above 1. A run that starts
+        with a Workflow reset is a new Producer, and it sends only the appends that
+        have no result in History.
+
+        Keep the values until the Store drops the idle Producer. A Store that fences
+        can keep them for the newest attempt only, because it refuses the older ones.
 
         The SDK calls this method for each append as soon as the append arrives, and
         it doesn't wait for the answer to one call before it makes the next one. It
@@ -120,9 +153,11 @@ class StreamStore(ABC):
           starts the calls in that order, so the order is fixed before the first
           ``await`` of this method.
         * Batching: a Store can send several waiting calls in one request. It still
-          recognizes a resend of each call by its own request id, because a later
-          Worker can send the same appends again in other groups.
+          recognizes a repeat of each call by its own request id or ``sequence``,
+          because a replay can send the same appends again in other groups.
         * Refusal: raise the refusal for one call, and go on with the calls after it.
+          If the Store already wrote an append of the same Workflow Task attempt to the
+          Stream, the ``sequence`` rule then refuses the later ones.
         * Outage: keep the waiting calls and retry them, so that they stay pending
           until the Store answers. If the Store gave up instead, the later calls
           could reach the Stream first. So Workflow code gets ``STORE_CORRUPT``

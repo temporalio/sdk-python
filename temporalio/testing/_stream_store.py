@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import bisect
-import collections
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -17,31 +16,31 @@ import temporalio.streams
 
 _Attempt = tuple[int, ...]
 
-_RESEND_TIME = 10.0
-"""Seconds that the Store remembers a request id of a Producer that isn't a Workflow
-Producer, in addition to its last ``resend_window`` batches. The Redis Store has the
-same default."""
-
 
 @dataclass
-class _Batch:
-    attempt: _Attempt
-    request_id: str
-    response: temporalio.api.streamservice.v1.AppendRecordsResponse
-    written: float
+class _Written:
+    """The appends that one Workflow Task attempt wrote to a Stream. They are all the
+    appends from ``first`` to ``highest``.
+    """
+
+    first: int
+    """The first ``sequence`` that the attempt wrote."""
+
+    highest: int
+    """The highest ``sequence`` that the attempt wrote."""
+
+    last_offset: bytes
+    """The last offset of the batch with the highest ``sequence``."""
 
 
 @dataclass
 class _Writer:
-    window: collections.deque[_Batch]
-    workflow: bool
-    kept: dict[tuple[_Attempt, str], _Batch] = field(default_factory=dict)
-    """The batches that left the window, in write order. A Workflow Producer keeps
-    all of them unless the Store fences, since a new Worker can send any append
-    again after it replays. Any other Producer keeps them for ``_RESEND_TIME``,
-    since many of its appends can be pending together."""
-
     newest: _Attempt = ()
+    """The latest attempt that wrote."""
+
+    written: dict[_Attempt, _Written] = field(default_factory=dict)
+    """What each attempt of a Workflow Producer wrote. It's empty for any other
+    Producer."""
 
 
 @dataclass
@@ -76,7 +75,8 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
 
     An append writes before its first ``await``, so concurrent appends keep the
     order of their calls, and a call cancelled before it starts writes nothing. The
-    Store has no outage and doesn't batch.
+    Store has no outage and doesn't batch. It never sends a request again, so it
+    keeps no request id of an append.
 
     .. warning::
         This API is experimental and subject to change.
@@ -87,7 +87,6 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         *,
         name: str = "memory",
         retention: timedelta | None = None,
-        resend_window: int | None = None,
         fence: bool = False,
     ) -> None:
         """Create a memory Store.
@@ -95,24 +94,14 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         Args:
             name: The Store name in a :py:class:`temporalio.streams.StreamConfig`.
             retention: How long a Stream lives after its create or its last append
-                that wrote a batch. Defaults to 7 days. A resend, or a create of
-                an existing Stream, doesn't restart it.
-            resend_window: Number of recent batches per Producer whose request
-                ids the Store remembers, so that it writes a resend only once.
-                Defaults to 16 and must be at least 1. The Store also remembers
-                every request id of every attempt of a Workflow Producer, and each
-                request id of any other Producer for 10 seconds.
+                that wrote a batch. Defaults to 7 days. An append that the Store
+                wrote before, or a create of an existing Stream, doesn't restart it.
             fence: Whether the Store fences. If true, an append fails with
                 ``STREAM_ERROR_REASON_FENCED`` once a later attempt of its
-                Producer has written to the Stream. The Store then forgets the
-                request ids of the earlier attempts of a Workflow Producer, except
-                those in the window.
+                Producer has written to the Stream.
         """
-        if resend_window is not None and resend_window < 1:
-            raise ValueError("resend_window must be greater than zero.")
         self._name = name
         self._retention = timedelta(days=7) if retention is None else retention
-        self._resend_window = 16 if resend_window is None else resend_window
         self._fence = fence
         self._streams: dict[str, _Stream] = {}
 
@@ -153,25 +142,23 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
-        key, attempt = _producer_key(request.producer), _attempt(request.producer)
-        writer = stream.writers.get(key)
-        now = self._now()
-        if writer is None:
-            workflow = request.producer.WhichOneof("kind") == "workflow"
-            writer = _Writer(collections.deque(maxlen=self._resend_window), workflow)
-        while not writer.workflow and writer.kept:
-            oldest = next(iter(writer.kept.values()))
-            if now - oldest.written < _RESEND_TIME:
-                break
-            del writer.kept[oldest.attempt, oldest.request_id]
-        if request_id:
-            for batch in writer.window:
-                if (batch.attempt, batch.request_id) == (attempt, request_id):
-                    return batch.response
-            if (attempt, request_id) in writer.kept:
-                return writer.kept[attempt, request_id].response
+        attempt, sequence = _attempt(request.producer), request.sequence
+        writer = stream.writers.setdefault(_producer_key(request.producer), _Writer())
         if self._fence and attempt < writer.newest:
             raise _fenced(request.stream_id)
+        written = writer.written.get(attempt)
+        if written and sequence != written.highest + 1:
+            if sequence < written.first or sequence > written.highest:
+                raise temporalio.streams.StreamError(
+                    f"The append has the sequence {sequence}, and its Workflow Task "
+                    f"attempt wrote {written.first} to {written.highest} to the Stream "
+                    f"'{request.stream_id}'",
+                    reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OUT_OF_SEQUENCE,
+                )
+            # The Store wrote this append before.
+            return temporalio.api.streamservice.v1.AppendRecordsResponse(
+                last_offset=written.last_offset if sequence == written.highest else b""
+            )
         first = len(stream.records) + 1
         stream.records.extend(
             temporalio.api.stream.v1.StreamRecord(
@@ -181,24 +168,20 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
             )
             for at, record in enumerate(request.records)
         )
-        response = temporalio.api.streamservice.v1.AppendRecordsResponse(
-            last_offset=stream.last_offset
-        )
-        batch = _Batch(attempt, request_id, response, now)
-        # A Store that fences refuses an earlier attempt anyway, so it can forget the
-        # batches of that attempt.
-        if self._fence and writer.workflow and attempt > writer.newest:
-            writer.kept.clear()
-        # An append with no request id bypasses resend detection, so no resend can
-        # match its batch.
-        if request_id:
-            writer.kept[attempt, request_id] = batch
+        # Only a Workflow Producer has a `sequence`.
+        if sequence:
+            # A Store that fences refuses the earlier attempts, so it forgets them.
+            if self._fence:
+                writer.written.clear()
+            writer.written[attempt] = _Written(
+                written.first if written else sequence, sequence, stream.last_offset
+            )
         writer.newest = max(writer.newest, attempt)
-        writer.window.append(batch)
-        stream.writers[key] = writer
         stream.expires_at = self._expiry()
         self._notify(stream)
-        return response
+        return temporalio.api.streamservice.v1.AppendRecordsResponse(
+            last_offset=stream.last_offset
+        )
 
     async def read_records(
         self,
