@@ -1,0 +1,1 @@
+Type checkers now infer the awaited return type of an `async def` update handler decorated with `@workflow.update(name=...)`, `description=`, `unfinished_policy=` or `dynamic=True`, the same as with the bare `@workflow.update`.
