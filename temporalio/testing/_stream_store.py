@@ -170,9 +170,6 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         )
         # Only a Workflow Producer has a `sequence`.
         if sequence:
-            # A Store that fences refuses the earlier attempts, so it forgets them.
-            if self._fence:
-                writer.written.clear()
             writer.written[attempt] = _Written(
                 written.first if written else sequence, sequence, stream.last_offset
             )
