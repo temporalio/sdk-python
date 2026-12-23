@@ -50,10 +50,9 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
     for group in loads:
         if (
             not isinstance(group, dict)
-            or set(group)
+            or set(group) - {"python"}
             != {
                 "cases",
-                "python",
                 "exception_type",
                 "message",
                 "reason",
@@ -72,7 +71,7 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
             }
             for case in group["cases"]
         )
-    fields = {"case", "python", "message", "reason"}
+    fields = {"case", "message", "reason"}
     active = {}
     seen = set()
     runtime = Version(platform.python_version())
@@ -85,14 +84,14 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
         required = fields | {"phase", "exception_type"} if typed else fields
         if (
             not isinstance(entry, dict)
-            or set(entry) != required
+            or set(entry) - {"python"} != required
             or any(
                 not isinstance(value, str) or not value.strip()
                 for value in entry.values()
             )
         ):
             raise ValueError(
-                "Each expected failure needs exact case/runtime/error and reason fields"
+                "Each expected failure needs exact case/error and reason fields"
             )
         case = Path(entry["case"])
         if (
@@ -105,7 +104,7 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
         ):
             raise ValueError(f"Invalid expected-failure identity: {entry['case']}")
         try:
-            versions = SpecifierSet(entry["python"])
+            versions = SpecifierSet(entry["python"]) if "python" in entry else None
         except InvalidSpecifier as error:
             raise ValueError(
                 f"Invalid Python version range: {entry['python']}"
@@ -130,11 +129,11 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
             raise ValueError(
                 f"Expected failure references a missing corpus case: {case}"
             )
-        key = (entry["case"], str(versions))
+        key = (entry["case"], str(versions) if versions is not None else None)
         if key in seen:
             raise ValueError(f"Duplicate expected failure: {case}")
         seen.add(key)
-        if versions.contains(runtime, prereleases=True):
+        if versions is None or versions.contains(runtime, prereleases=True):
             if resolved in active:
                 raise ValueError(
                     f"Overlapping expected failures for Python {runtime}: {case}"

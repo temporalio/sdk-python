@@ -114,6 +114,17 @@ def test_expected_failure_python_ranges(
     )
 
 
+@pytest.mark.parametrize("runtime", ["3.11.12", "3.13.3", "3.15.0a1"])
+def test_expected_failure_without_python_is_unconditional(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
+) -> None:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    del entry["python"]
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry]}))
+    monkeypatch.setattr(platform, "python_version", lambda: runtime)
+    assert replay._load_expected_failures(policy, directory) == {case: entry}
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -125,6 +136,7 @@ def test_expected_failure_python_ranges(
         {"python": "3.*"},
         {"python": "3.11"},
         {"python": ">=banana"},
+        {"python": ""},
         {"implementation": "CPython"},
         {"message": ""},
         {"message": "[TMPRL1100] Nondeterminism error: "},
@@ -167,9 +179,14 @@ def test_expected_failure_rejects_duplicate_rules(tmp_path: Path) -> None:
         replay._load_expected_failures(policy, directory)
 
 
-def test_expected_failure_rejects_overlapping_active_ranges(tmp_path: Path) -> None:
+@pytest.mark.parametrize("unconditional", [False, True])
+def test_expected_failure_rejects_overlapping_active_ranges(
+    tmp_path: Path, unconditional: bool
+) -> None:
     directory, _, policy, entry = _expected_policy(tmp_path)
     other = {**entry, "python": ">=3"}
+    if unconditional:
+        del other["python"]
     policy.write_text(json.dumps({"version": 1, "expected_failures": [entry, other]}))
     with pytest.raises(ValueError, match="Overlapping"):
         replay._load_expected_failures(policy, directory)
@@ -237,6 +254,19 @@ def test_expected_load_failure_expands_only_explicit_cases(tmp_path: Path) -> No
     data["expected_load_failures"][0]["python"] = ">=99"
     policy.write_text(json.dumps(data))
     assert replay._load_expected_failures(policy, directory) == {}
+
+
+@pytest.mark.parametrize("runtime", ["3.11.12", "3.13.3", "3.15.0a1"])
+def test_expected_load_failure_without_python_is_unconditional(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
+) -> None:
+    directory, case, policy, entry = _load_failure_policy(tmp_path)
+    data = json.loads(policy.read_text())
+    del data["expected_load_failures"][0]["python"]
+    del entry["python"]
+    policy.write_text(json.dumps(data))
+    monkeypatch.setattr(platform, "python_version", lambda: runtime)
+    assert replay._load_expected_failures(policy, directory) == {case: entry}
 
 
 @pytest.mark.parametrize(

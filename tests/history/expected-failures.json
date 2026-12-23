@@ -51,7 +51,6 @@
     },
     {
       "case": "1.37.0/1b413c065beca2ffb2c3bfc7d588f6bb16695434c714cbd3225840a98e23d2e0/0db2b86af606c5b0ef0702aa93b6390aec8093ad3524dcee5a747970b13e8948/manifest.json",
-      "python": ">=3.11",
       "phase": "replay",
       "exception_type": "builtins.RuntimeError",
       "message": "4: Workflow activation completion failed: Failure { failure: Some(Failure { message: \"asyncio.as_completed() is non-deterministic, use workflow.as_completed() instead\", source: \"\", stack_trace:",
@@ -78,7 +77,6 @@
   ],
   "expected_load_failures": [
     {
-      "python": ">=3.11",
       "exception_type": "builtins.AttributeError",
       "message": "module 'temporalio.nexus' has no attribute 'TemporalStartOperationContext'",
       "reason": "Recorded Nexus test sources annotate server-side handlers with the removed experimental TemporalStartOperationContext API.",

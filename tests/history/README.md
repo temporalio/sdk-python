@@ -272,8 +272,9 @@ in the validated-history artifact for manual publication.
 
 Replay is strict by default. The approved-corpus CI check explicitly supplies
 `--expected-failures tests/history/expected-failures.json` for reviewed, existing
-compatibility limitations. Rules name immutable cases, a Python version range,
-a specific error, and a reason. The `python` field uses PEP 440 specifiers:
+compatibility limitations. Rules name immutable cases, a specific error, and a
+reason. Omit `python` when the failure is independent of the Python version;
+otherwise, restrict it with a PEP 440 version range:
 `==3.11.*` selects a minor series, `>=3.11,<3.13` selects a bounded range, and
 `>=3.11` includes later supported versions. There are no wildcard case selections
 or automatic additions.
@@ -282,7 +283,7 @@ or automatic additions.
 Entries with an explicit `phase: "replay"` also require a qualified exception
 type and match the message prefix, allowing varying stack traces after that
 prefix. `expected_load_failures` groups share an exception type, exact message,
-runtime, and reason across an explicit list of case paths.
+reason, and optional Python range across an explicit list of case paths.
 
 The runner attempts every case. Expected replay failures are reported as `XFAIL`;
 expected factory-import/configuration failures are reported as `XFAIL load` and
