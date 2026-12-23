@@ -275,6 +275,20 @@ class UpdateMethodMultiParam(Protocol[MultiParamSpec, ProtocolReturnType]):
         ...
 
 
+class _UpdateDecorator(Protocol):
+    # What @workflow.update(...) with arguments returns. It unwraps an async
+    # handler's awaitable the same way the bare decorator's overloads do.
+    @overload
+    def __call__(
+        self, fn: Callable[MultiParamSpec, Awaitable[ReturnType]]
+    ) -> UpdateMethodMultiParam[MultiParamSpec, ReturnType]: ...
+
+    @overload
+    def __call__(
+        self, fn: Callable[MultiParamSpec, ReturnType]
+    ) -> UpdateMethodMultiParam[MultiParamSpec, ReturnType]: ...
+
+
 @overload
 def update(
     fn: Callable[MultiParamSpec, Awaitable[ReturnType]],
@@ -292,10 +306,7 @@ def update(
     *,
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> Callable[
-    [Callable[MultiParamSpec, ReturnType]],
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-]: ...
+) -> _UpdateDecorator: ...
 
 
 @overload
@@ -304,10 +315,7 @@ def update(
     name: str,
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> Callable[
-    [Callable[MultiParamSpec, ReturnType]],
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-]: ...
+) -> _UpdateDecorator: ...
 
 
 @overload
@@ -316,10 +324,7 @@ def update(
     dynamic: Literal[True],
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> Callable[
-    [Callable[MultiParamSpec, ReturnType]],
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-]: ...
+) -> _UpdateDecorator: ...
 
 
 def update(

@@ -71,6 +71,10 @@ class TestWorkflow:
     async def update(self, _: UpdateInput) -> UpdateOutput:
         return UpdateOutput()
 
+    @workflow.update(name="named-update")
+    async def named_update(self, _: UpdateInput) -> UpdateOutput:
+        return UpdateOutput()
+
 
 @workflow.defn
 class TestWorkflow2(TestWorkflow):
@@ -172,6 +176,10 @@ async def _update_workflow_code_for_type_checking_test():  # type:ignore[reportU
     # Good
     _result: UpdateOutput = await handle.execute_update(
         TestWorkflow.update, UpdateInput()
+    )
+    # Good: a named update on an async method resolves to the awaited value
+    _named_result: UpdateOutput = await handle.execute_update(
+        TestWorkflow.named_update, UpdateInput()
     )
     # assert-type-error-pyright: 'No overloads for "execute_update" match'
     await handle.execute_update(
