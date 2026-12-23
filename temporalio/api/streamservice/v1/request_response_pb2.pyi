@@ -78,14 +78,14 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     A batch of Records to append to a Stream.
 
-    A retry repeats the same Producer, attempt, request id and batch. If the Store still remembers
-    the request id, it returns the original response and does not write the batch again.
+    A Store writes a batch one time, also when it gets the batch again.
 
-    How long the Store remembers depends on the Producer. For a `workflow` Producer, it remembers
-    the request ids of every attempt on the Stream until it drops the idle Producer. A Store that
-    fences may forget the request ids of an older attempt once a later attempt writes. For other
-    Producers, it remembers a recent window of request ids. An empty or forgotten request id lets the
-    batch be written twice.
+    - A retry repeats the request id. A Store remembers the request ids of recent batches. If it
+      still remembers the id, it returns the original response and does not write the batch again.
+      A retry with an empty or forgotten request id can write the batch a second time.
+    - A Worker that replays a Workflow sends an append again, with the same `workflow` Producer,
+      attempt and `sequence`. A Store recognizes that batch by its `sequence`, so it doesn't keep
+      the request id of each batch of a Workflow.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -93,8 +93,21 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     STREAM_ID_FIELD_NUMBER: builtins.int
     PRODUCER_FIELD_NUMBER: builtins.int
     RECORDS_FIELD_NUMBER: builtins.int
+    SEQUENCE_FIELD_NUMBER: builtins.int
     stream_id: builtins.str
     """Required."""
+    sequence: builtins.int
+    """Required for a `workflow` Producer, and 0 for any other Producer. It's the position of the
+    batch among the batches of its Workflow Task attempt to the Stream, starting at 1.
+
+    For each attempt on a Stream, a Store keeps the first and the highest `sequence` that it
+    wrote. A Store that fences may keep them for the newest attempt only.
+
+    - It writes the first batch that it gets from an attempt, whatever its `sequence`, and then
+      only the batch with the next `sequence` after the highest.
+    - For a `sequence` from the first to the highest, it writes nothing and returns success.
+    - For any other `sequence`, it returns `OUT_OF_SEQUENCE`.
+    """
     @property
     def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
         """Required. The Producer that writes the batch."""
@@ -116,6 +129,7 @@ class AppendRecordsRequest(google.protobuf.message.Message):
             temporalio.api.stream.v1.message_pb2.AppendRecord
         ]
         | None = ...,
+        sequence: builtins.int = ...,
     ) -> None: ...
     def HasField(
         self, field_name: typing.Literal["producer", b"producer"]
@@ -123,7 +137,14 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "producer", b"producer", "records", b"records", "stream_id", b"stream_id"
+            "producer",
+            b"producer",
+            "records",
+            b"records",
+            "sequence",
+            b"sequence",
+            "stream_id",
+            b"stream_id",
         ],
     ) -> None: ...
 

@@ -2028,6 +2028,9 @@ class FlushStream(google.protobuf.message.Message):
     it in a `core_stream_flush` marker. A pending `FlushStream` keeps the Workflow Task open, like a
     running Local Activity.
 
+    If the `FlushStream` fails with a refusal and the open Workflow Task appended to the Stream, Core
+    first completes that Workflow Task and forces a new one, and lang receives the failure there.
+
     During a Store outage, the `FlushStream` fails after the `outage_deadline` of the Store, and the
     appends stay pending. Like `AppendToStream`, the command fails the Workflow Task in a run with
     Workflow Task chunking on.
