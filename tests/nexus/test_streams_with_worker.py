@@ -21,6 +21,7 @@ from temporalio.api.enums.v1 import (
     WorkflowTaskFailedCause,
 )
 from temporalio.api.streamservice.v1 import (
+    AppendRecordsRequest,
     CreateStreamRequest,
     CreateStreamResponse,
     DescribeStreamResponse,
@@ -665,6 +666,59 @@ async def test_a_workflow_append_over_a_limit_of_the_config_is_refused(
     ran = await run(client, RunOptions(_CallsWorkflow, [calls]))
     [_, [_, reason, _]] = ran.result
     assert reason == StreamErrorReason.STREAM_ERROR_REASON_TOO_LARGE
+
+
+@workflow.defn
+class _AppendAgainWorkflow:
+    @workflow.run
+    async def run(self, stream_id: str, batches: list[list[int]]) -> list[int]:
+        stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+
+        async def append(batch: list[int]) -> int:
+            stream.append(*batch)
+            try:
+                await stream.flush()
+            except StreamError as err:
+                return err.reason
+            return 0
+
+        reasons = await asyncio.gather(*map(append, batches))
+        for batch, reason in zip(batches, reasons):
+            if reason:
+                for body in batch:
+                    stream.append(body)
+        await stream.flush()
+        return reasons
+
+
+async def test_workflow_code_can_append_again_after_a_flush_raises_a_refusal(
+    client: Client,
+) -> None:
+    store = FaultStore()
+    client = stream_client(client, store, max_batch_records=1)
+    stream = await client.create_stream(id="again", body_type=int)
+    options = RunOptions(
+        _AppendAgainWorkflow, ["again", [[1], [2, 3], [4]]], replay=True
+    )
+    ran = await run(client, options)
+    # The second batch is over the limit and never reaches the Store. So the Store
+    # refuses the third one, which comes after a missing one.
+    assert ran.result == [
+        0,
+        StreamErrorReason.STREAM_ERROR_REASON_TOO_LARGE,
+        StreamErrorReason.STREAM_ERROR_REASON_OUT_OF_SEQUENCE,
+    ]
+    page = await stream.read_page()
+    assert [record.body for record in page.records] == [1, 2, 3, 4]
+    # The Store would refuse each later append of the first Workflow Task, so the
+    # flushes raise in the second one. The replay sends no append.
+    first = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED)[0]
+    second_task = first.workflow_task_completed_event_attributes.started_event_id
+    assert [
+        (request.producer.workflow.workflow_task_id, request.sequence)
+        for request in store.requests
+        if isinstance(request, AppendRecordsRequest)
+    ] == [(0, 1), (0, 3), (second_task, 1), (second_task, 2), (second_task, 3)]
 
 
 async def test_workflow_code_gets_a_store_answer_that_breaks_the_contract_as_corrupt(
