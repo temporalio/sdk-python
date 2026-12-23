@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import gc
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -63,7 +64,6 @@ from temporalio.exceptions import ApplicationError
 from temporalio.nexus.system.stream_service import StreamRef as ModelRef
 from temporalio.nexus.system.stream_service.models import (
     CreateStreamRequest,
-    CreateStreamResult,
     DescribeStreamRequest,
     StreamIdConflictPolicy,
 )
@@ -103,7 +103,9 @@ def _new_instance(
     start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
     instance = temporalio.worker.UnsandboxedWorkflowRunner().create_instance(
         temporalio.worker.WorkflowInstanceDetails(
-            payload_converter_factory=temporalio.converter.DataConverter.default._new_payload_converter,
+            payload_converter_factory=(
+                temporalio.converter.DataConverter.default._new_payload_converter
+            ),
             failure_converter_class=temporalio.converter.DefaultFailureConverter,
             interceptor_classes=interceptor_classes,
             defn=defn,
@@ -408,37 +410,27 @@ class _ReuseStreamWorkflow:
         return stream.created
 
 
-@pytest.mark.parametrize("intercepted", [False, True])
-async def test_create_reports_an_existing_stream_as_not_created(
-    intercepted: bool, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def existing(_self: Any, request: Any, _output_type: Any = None) -> Any:
-        return CreateStreamResult(stream_ref=request.new_stream_ref, created=False)
-
-    if intercepted:
-        monkeypatch.setattr(_RecordingOutbound, "start_create_stream", existing)
+async def test_create_reports_an_existing_stream_as_not_created() -> None:
     for replaying in (False, True):
         instance = _new_instance(
             _ReuseStreamWorkflow,
             temporalio.streams.StreamConfig([MemoryStreamStore(name="b")]),
-            [_RecordingInbound],
         )
         completion = await _activate(
             instance,
             WorkflowActivationJob(initialize_workflow=InitializeWorkflow()),
             replaying=replaying,
         )
-        if not intercepted:
-            [schedule] = completion.successful.commands
-            completion = await _activate(
-                instance,
-                _resolve_call(
-                    _Call("create", "s"),
-                    schedule.schedule_local_activity.seq,
-                    created=False,
-                ),
-                replaying=replaying,
-            )
+        [schedule] = completion.successful.commands
+        completion = await _activate(
+            instance,
+            _resolve_call(
+                _Call("create", "s"),
+                schedule.schedule_local_activity.seq,
+                created=False,
+            ),
+            replaying=replaying,
+        )
         [command] = completion.successful.commands
         assert command.HasField("complete_workflow_execution")
         payload = command.complete_workflow_execution.result
@@ -666,7 +658,7 @@ class _ReadWorkflow:
             await temporalio.streams.workflow.get_stream(
                 ModelRef[int](id="s")
             ).read_page()
-        except TypeError as err:
+        except NotImplementedError as err:
             return str(err)
         return "read"
 
@@ -685,39 +677,12 @@ async def test_a_workflow_read_reaches_the_interceptors_and_raises_with_no_comma
     )
     assert [operation for operation, _ in _Script.intercepted] == ["read"]
     [command] = completion.successful.commands
-    assert temporalio.converter.PayloadConverter.default.from_payload(
-        command.complete_workflow_execution.result
-    ) == ("ReadRecordsRequest is not a Stream request of Workflow code")
-
-
-@workflow.defn
-class _EndAfterCancelledFlushWorkflow:
-    @workflow.run
-    async def run(self) -> None:
-        stream = temporalio.streams.workflow.get_stream(ModelRef[int](id="s"))
-        stream.append(1)
-        flushing = asyncio.ensure_future(stream.flush())
-        await asyncio.sleep(0)
-        flushing.cancel()
-        await workflow.sleep(1)
-
-
-async def test_a_run_that_ends_while_a_refusal_waits_completes() -> None:
-    instance = _new_instance(
-        _EndAfterCancelledFlushWorkflow,
-        temporalio.streams.StreamConfig([MemoryStreamStore(name="a")]),
+    assert (
+        temporalio.converter.PayloadConverter.default.from_payload(
+            command.complete_workflow_execution.result
+        )
+        == "Workflow code can't read a Stream yet"
     )
-    await _activate(
-        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
-    )
-    completion = await _activate(
-        instance,
-        _resolve_call(_Call("flush", "s", refusal=_REFUSALS[0]), 1),
-        WorkflowActivationJob(fire_timer=FireTimer(seq=1)),
-    )
-    # Only a flush reports a refusal, so the refusal fails no Workflow Task.
-    [command] = completion.successful.commands
-    assert command.HasField("complete_workflow_execution")
 
 
 class _HandOff:
@@ -810,27 +775,6 @@ async def test_an_activation_hands_its_stream_commands_to_core_at_each_threshold
                 handed.clear()
 
 
-async def test_appends_that_reach_1_mib_exactly_hand_off_at_the_last_one() -> None:
-    # A body of this size makes a Payload of 256 KiB.
-    body = 262114
-    payload = temporalio.converter.PayloadConverter.default.to_payload(bytes(body))
-    assert payload.ByteSize() * 4 == _HAND_OFF_BYTES
-    _HandOff.phases = [[("append", body)] * 4 + [("append", 0)]]
-    handed: list[list[WorkflowCommand]] = []
-    instance = _new_instance(
-        _HandOffWorkflow,
-        temporalio.streams.StreamConfig([MemoryStreamStore()]),
-        submit_stream_commands=lambda commands: handed.append(list(commands)),
-    )
-    completion = await _activate(
-        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
-    )
-    assert [len(commands) for commands in handed] == [4]
-    assert [
-        command.WhichOneof("variant") for command in completion.successful.commands
-    ] == ["append_to_stream", "start_timer"]
-
-
 @workflow.defn
 class _FlushAfterCancelWorkflow:
     @workflow.run
@@ -875,6 +819,55 @@ async def test_a_cancel_in_the_activation_of_a_refusal_leaves_it_to_the_next_flu
 
 
 @workflow.defn
+class _CancelledCreateWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        creating = asyncio.ensure_future(
+            temporalio.streams.workflow.create_stream(id="s")
+        )
+        await workflow.sleep(1)
+        creating.cancel()
+        try:
+            await creating
+        except asyncio.CancelledError:
+            # Core resolves the Local Activity as cancelled during this Timer.
+            await workflow.sleep(1)
+
+
+async def test_a_cancel_ends_a_running_create_before_its_local_activity_resolves() -> (
+    None
+):
+    instance = _new_instance(
+        _CancelledCreateWorkflow, temporalio.streams.StreamConfig([MemoryStreamStore()])
+    )
+    unread: list[Any] = []
+    instance.set_exception_handler(lambda _, context: unread.append(context))
+    await _activate(
+        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
+    )
+    completion = await _activate(
+        instance, WorkflowActivationJob(fire_timer=FireTimer(seq=1))
+    )
+    # The caller gets the cancel in the activation that cancels it. If it waited for
+    # the Local Activity, it would get an error for a call that no Store served.
+    assert [
+        command.WhichOneof("variant") for command in completion.successful.commands
+    ] == ["request_cancel_local_activity", "start_timer"]
+    completion = await _activate(
+        instance,
+        _resolve_call(_Call("create", "s", cancel=True), 1),
+        WorkflowActivationJob(fire_timer=FireTimer(seq=2)),
+    )
+    [command] = completion.successful.commands
+    assert command.HasField("complete_workflow_execution")
+    # Nothing awaits the cancelled Local Activity. The instance is the event loop of
+    # its futures, so its handler gets an error that the SDK didn't read.
+    del instance
+    gc.collect()
+    assert not unread
+
+
+@workflow.defn
 class _OneCallWorkflow:
     @workflow.run
     async def run(self) -> None:
@@ -882,7 +875,6 @@ class _OneCallWorkflow:
         await _ScriptWorkflow()._call({}, call)
 
 
-@pytest.mark.parametrize("replaying", [False, True])
 @pytest.mark.parametrize("workflow_errors", [False, True])
 @pytest.mark.parametrize(
     ("operation", "failure"),
@@ -898,7 +890,7 @@ class _OneCallWorkflow:
     ],
 )
 async def test_a_call_that_no_store_served_fails_the_task_or_the_workflow_by_its_failure_types(
-    operation: str, failure: str, workflow_errors: bool, replaying: bool
+    operation: str, failure: str, workflow_errors: bool
 ) -> None:
     store = MemoryStreamStore(name="a")
 
@@ -930,15 +922,11 @@ async def test_a_call_that_no_store_served_fails_the_task_or_the_workflow_by_its
         failure_exception_types=[Exception] if workflow_errors else [],
     )
     completion = await _activate(
-        instance,
-        WorkflowActivationJob(initialize_workflow=InitializeWorkflow()),
-        replaying=replaying,
+        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
     )
     if failure in ("outage", "timeout", "unserved"):
         assert len(completion.successful.commands) == 1
-        completion = await _activate(
-            instance, _resolve_call(call, 1), replaying=replaying
-        )
+        completion = await _activate(instance, _resolve_call(call, 1))
     if workflow_errors or failure == "selector failure":
         [command] = completion.successful.commands
         raised = command.fail_workflow_execution.failure

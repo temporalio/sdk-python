@@ -4,10 +4,11 @@ Workflow code must do the same thing each time it replays, but a Store call is I
 whose answer can change. So Workflow code never calls a Store itself:
 
 * An append is a command with no result. Core calls the Store for it immediately,
-  and a pending append doesn't hold the Workflow Task. History only gets how far
-  the appends of each Stream have results, in a ``core_stream_flush`` marker with
-  ``seq`` 0. A long series of appends with no await goes to Core before the
-  activation completes, so the Store gets the first ones while Workflow code runs.
+  and a pending append doesn't hold the Workflow Task. History has no event for an
+  append. At each Workflow Task completion, Core records which appends of each
+  Stream have a result, in a ``core_stream_flush`` marker with ``seq`` 0. A long
+  series of appends with no await goes to Core before the activation completes, so
+  the Store gets the first ones while Workflow code runs.
 * A flush is a command too. Core resolves it once each append before it has a
   result, or with ``STORE_UNAVAILABLE`` at an outage, and records the result in a
   ``core_stream_flush`` marker in History. Only a flush reports a refused append,
@@ -16,11 +17,11 @@ whose answer can change. So Workflow code never calls a Store itself:
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
-Each append command names its Store: the one that the call's ref names, or else
-the one that the selector picks, or the only Store. So Core fails a replay that ends
-up with another Store. A create or describe passes the Store name to its Local
-Activity, and a create returns a ref with that name, so later calls on the Stream
-keep that Store.
+Each append and flush command has the name of its Store. It is the Store of the
+call's ref, or else the one that the selector picks, or the only Store. Core fails a
+replay whose command has another Store. A create or describe passes the Store name
+to its Local Activity, and a create returns a ref with that name, so later calls on
+the Stream keep that Store.
 """
 
 from __future__ import annotations
@@ -99,13 +100,16 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self._stream_config = stream_config
         self._submit = submit
         self._flushes: dict[int, tuple[_Stream, asyncio.Future[StreamFlushed]]] = {}
-        # The first refusal of each Stream that no caller got yet, with the seq of its
-        # flush.
+        # For each Stream, the first refusal that no flush has raised, and the seq of
+        # the flush that Core resolved with it.
         self._refusals: dict[_Stream, tuple[int, StreamError]] = {}
-        # The completion whose appends the counts below hold back.
-        self._held_in: object = None
+        # The appends in the current completion, and the bytes of their bodies.
         self._held_appends = 0
         self._held_bytes = 0
+
+    def start_activation(self) -> None:
+        """Count the appends of a new activation from zero."""
+        self._held_appends = self._held_bytes = 0
 
     def append(self, request: models.AppendRecordsRequest[Any]) -> None:
         """Add the command of an append. Core writes it in command order with the
@@ -114,8 +118,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         instance = self._instance
         instance._assert_not_read_only("append to a Stream")
         store = self._store(request.stream_ref)
-        # The generated converter encodes each Record body with the Workflow's payload
-        # converter. Core adds the Producer, so the command has no Producer.
+        # A Record body gets the payload converter that has no Workflow context. Core
+        # adds the Producer, so the command has no Producer.
         message = _model_to_proto(
             request,
             instance._context_free_payload_converter,
@@ -134,9 +138,6 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         Stream commands of the activation so far to Core, so that the Store gets the
         appends of a long series that has no await.
         """
-        completion = self._instance._current_completion
-        if completion is not self._held_in:
-            self._held_in, self._held_appends, self._held_bytes = completion, 0, 0
         self._held_appends += 1
         self._held_bytes += size
         if (
@@ -148,7 +149,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         # Core holds the appends of a replay until it ends, so a replay hands off none.
         if self._submit is None or self._instance._is_replaying:
             return
-        commands = completion.successful.commands
+        commands = self._instance._current_completion.successful.commands
         handed: list[temporalio.bridge.proto.workflow_commands.WorkflowCommand] = []
         # Core gets each command once, so the completion keeps only the others.
         for at in reversed(range(len(commands))):
@@ -175,7 +176,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         try:
             flushed = await _wait(result)
         except asyncio.CancelledError:
-            # A cancel in the activation of the answer reaches the caller after it.
+            # Core resolved the flush in the activation that cancelled the caller. A
+            # refusal then waits for the next flush.
             if (
                 result.done()
                 and not result.cancelled()
@@ -199,8 +201,19 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     ) -> models.CreateStreamResult[Any]:
         instance = self._instance
         instance._assert_not_read_only("start a Stream call")
+        store = self._store(request.new_stream_ref)
+        # A bad argument raises here, before the completion gets the command.
+        _check_stream_id(request.new_stream_ref.id)
+        # Each run of a chain has the same first execution run id. A later run that
+        # creates the Stream again sends the first request id, and the Store takes it
+        # as a resend.
+        answer = await self._call_store(
+            store, "CreateStream", request, instance._info.first_execution_run_id
+        )
+        # The result has the ref with the Store name, so a replay gets the Store of
+        # the first run.
         return _model_from_proto(
-            await self._create(request),
+            sdk.CreateStreamResponse.FromString(answer),
             output_type or models.CreateStreamResult,
             instance._context_free_payload_converter,
             instance._context_free_failure_converter,
@@ -211,40 +224,15 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     ) -> models.DescribeStreamResponse:
         instance = self._instance
         instance._assert_not_read_only("start a Stream call")
+        store = self._store(request.stream_ref)
+        _check_stream_id(request.stream_ref.id)
+        answer = await self._call_store(store, "DescribeStream", request, None)
         return _model_from_proto(
-            await self._describe(request),
+            proto.DescribeStreamResponse.FromString(answer),
             models.DescribeStreamResponse,
             instance._context_free_payload_converter,
             instance._context_free_failure_converter,
         )
-
-    async def _create(
-        self, request: models.CreateStreamRequest[Any]
-    ) -> sdk.CreateStreamResponse:
-        store = self._store(request.new_stream_ref)
-        # A bad argument raises here, before the completion gets the command.
-        _check_stream_id(request.new_stream_ref.id)
-        # Each run of a chain has the same first execution run id. A later run that
-        # creates the Stream again sends the first request id, and the Store takes it
-        # as a resend.
-        answer = await self._call_store(
-            store,
-            "CreateStream",
-            request,
-            self._instance._info.first_execution_run_id,
-        )
-        # The result has the ref with the Store name, so a replay gets the Store of
-        # the first run.
-        return sdk.CreateStreamResponse.FromString(answer)
-
-    async def _describe(
-        self, request: models.DescribeStreamRequest[Any]
-    ) -> proto.DescribeStreamResponse:
-        store = self._store(request.stream_ref)
-        # A bad argument raises here, before the completion gets the command.
-        _check_stream_id(request.stream_ref.id)
-        answer = await self._call_store(store, "DescribeStream", request, None)
-        return proto.DescribeStreamResponse.FromString(answer)
 
     def _store(self, ref: models.StreamRef[Any]) -> temporalio.streams.StreamStore:
         if self._stream_config is None:
@@ -266,8 +254,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             if job.HasField("failed")
             else None
         )
-        # Core counts a refusal as reported once the SDK gets it, even with no caller.
-        # So the refusal waits for a flush that a caller still awaits.
+        # Core reports a refusal once. If the caller of this flush is gone, the refusal
+        # waits for the next flush of the Stream.
         if future.done():
             if error is not None:
                 self._keep(stream, job.seq, error)
@@ -307,9 +295,10 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                 activity=_STORE_CALL_ACTIVITY,
                 args=(operation, store.name(), request, request_id),
                 activity_id=None,
-                # Half the task timeout ends a hung call before the Workflow Task
-                # heartbeats. One attempt ends a call immediately at an outage. So by
-                # default the task fails, and neither writes to History.
+                # Half the Workflow Task timeout ends a hung Store call before Core
+                # heartbeats the Workflow Task, and one attempt fails the call
+                # immediately at an outage. By default the error fails the Workflow
+                # Task, so History gets no marker.
                 schedule_to_close_timeout=instance._info.task_timeout / 2,
                 schedule_to_start_timeout=None,
                 start_to_close_timeout=None,
@@ -338,7 +327,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             ):
                 # This error is no Temporal failure, so it fails the Workflow Task
                 # unless the Workflow's failure exception types include it. The next
-                # attempt of the task calls the Store again.
+                # attempt of the Workflow Task calls the Store again.
                 raise RuntimeError(
                     f"The Stream Store '{store.name()}' didn't serve the {operation} "
                     f"call: {err.__cause__ or err}"
@@ -409,8 +398,8 @@ async def _wait(result: asyncio.Future[_T]) -> _T:
     """Wait for the result of a call. A cancel of the caller ends the wait
     immediately and cancels ``result``.
 
-    Core still answers a flush that it has started, and the SDK drops its answer
-    when it comes.
+    Core still resolves a cancelled flush. ``resolve_flush`` keeps a refusal for the
+    next flush and drops any other result.
     """
     try:
         # `await result` would get the cancel of a Local Activity as an Activity
@@ -518,8 +507,5 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
         limits=stream_config._limits(),
         default_workflow_store_config=default_config,
         workflow_store_configs=list(store_configs),
-        stores=[
-            (store.name(), _StoreCaller(store))
-            for store in sorted(stream_config.stores, key=lambda store: store.name())
-        ],
+        stores=[(store.name(), _StoreCaller(store)) for store in stream_config.stores],
     )

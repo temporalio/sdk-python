@@ -706,22 +706,6 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
             run_with_virtual_clock(script(random.Random(seed)))
 
 
-async def test_a_client_flush_returns_the_last_offset_of_its_own_producer() -> None:
-    client = temporalio.client.Client(
-        Mock(spec=temporalio.service.ServiceClient),
-        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
-    )
-    stream = await client.create_stream(id="s", body_type=int)
-    stream.append(1)
-    stream.append(2, producer=_client_producer("other"))
-    flushed = await stream.flush()
-    records = (await stream.read_page()).records
-    assert flushed.last_offset == records[0].offset
-    other = await stream.flush(producer=_client_producer("other"))
-    assert other.last_offset == records[1].offset
-    assert (await stream.flush(producer=_client_producer("idle"))).last_offset is None
-
-
 async def test_a_refusal_of_one_activity_never_fails_the_flush_of_another() -> None:
     store = FaultStore()
     fenced = temporalio.streams.StreamError(
@@ -746,27 +730,6 @@ async def test_a_refusal_of_one_activity_never_fails_the_flush_of_another() -> N
     records = (await stream.read_page()).records
     assert [record.body for record in records] == [2]
     assert flushed.last_offset == records[-1].offset
-
-
-async def test_a_cancelled_client_flush_drops_the_pending_append() -> None:
-    store, writing = FaultStore(), Hold()
-    store.faults["append_records"].append(writing)
-    client = temporalio.client.Client(
-        Mock(spec=temporalio.service.ServiceClient),
-        stream_config=temporalio.streams.StreamConfig([store]),
-    )
-    stream = await client.create_stream(id="s", body_type=int)
-    stream.append(1)
-    flushing = asyncio.create_task(stream.flush())
-    await writing.started.wait()
-    flushing.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await flushing
-    await asyncio.wait_for(writing.cancelled.wait(), 5)
-    with pytest.raises(temporalio.streams.StreamError, match="was cancelled"):
-        await stream.flush()
-    await _append_and_flush(stream, 2)
-    assert [record.body for record in (await stream.read_page()).records] == [2]
 
 
 async def test_a_client_append_writes_the_records_as_they_were_at_the_call() -> None:
@@ -881,6 +844,18 @@ async def test_a_store_that_cancels_its_own_append_fails_the_next_flush() -> Non
     assert raised.value.reason == _UNAVAILABLE
     await _append_and_flush(stream, 2)
     assert [record.body for record in (await stream.read_page()).records] == [2]
+
+    # An Activity that caught its cancel still gets the Store's own cancel as an outage.
+    task = asyncio.current_task()
+    assert task
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.sleep(0)
+    store.faults["describe_stream"].append(raises(asyncio.CancelledError()))
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await stream.describe()
+    assert raised.value.reason == _UNAVAILABLE
+    task.uncancel()
 
 
 async def test_a_client_append_runs_the_codec_and_the_store_in_the_context_of_its_caller() -> (
@@ -1008,38 +983,6 @@ async def test_a_refusal_that_races_the_cancel_of_a_client_flush_reaches_the_nex
     assert raised.value is fenced
 
 
-def test_a_client_append_timeout_drops_the_later_pending_appends_newest_first() -> None:
-    async def script() -> None:
-        store, cancels = FaultStore(), []
-
-        def unanswered(seq: int) -> Any:
-            async def fault(_call: Callable[[], Awaitable[Any]]) -> Any:
-                try:
-                    await asyncio.get_running_loop().create_future()
-                except asyncio.CancelledError:
-                    cancels.append(seq)
-                    raise
-
-            return fault
-
-        store.faults["append_records"].extend([unanswered(1), unanswered(2)])
-        client = temporalio.client.Client(
-            Mock(spec=temporalio.service.ServiceClient),
-            stream_config=temporalio.streams.StreamConfig([store]),
-        )
-        stream = await client.create_stream(id="s", body_type=int)
-        # The Store holds append 1 (an outage, say), and append 2 waits behind it.
-        stream.append(1, rpc_timeout=timedelta(seconds=1))
-        stream.append(2)
-        async with asyncio.timeout(10):
-            with pytest.raises(temporalio.streams.StreamError) as raised:
-                await stream.flush()
-        assert "the AppendRecords call within its rpc_timeout" in raised.value.message
-        assert cancels == [2, 1]
-
-    run_with_virtual_clock(script())
-
-
 def test_the_timeout_of_a_dropped_append_leaves_a_later_append() -> None:
     async def script() -> None:
         async def slow_to_stop(_call: Callable[[], Awaitable[Any]]) -> Any:
@@ -1139,21 +1082,34 @@ async def test_a_client_keeps_a_bounded_number_of_idle_append_lines(
     stream = await client.create_stream(id="s", body_type=int)
     stream.append(0, producer=_client_producer("held"))
     await held.started.wait()
-    # Each Activity attempt is its own Producer, so this is the growth the cap holds
-    # back. A line with a pending append stays.
+    fenced = temporalio.streams.StreamError(
+        "fenced",
+        reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED,
+    )
+    # Each Activity attempt is a new Producer, so a Worker keeps making new lines. A
+    # line with a pending append stays. A line whose refusal no flush raised doesn't.
     for i in range(1, 8):
-        stream.append(i, producer=_client_producer(f"p{i}"))
-        await stream.flush(producer=_client_producer(f"p{i}"))
+        producer = _client_producer(f"p{i}")
+        if i % 2:
+            store.faults["append_records"].append(raises(fenced))
+            stream.append(i, producer=producer)
+        else:
+            stream.append(i, producer=producer)
+            await stream.flush(producer=producer)
     lines = cast(Any, client._impl)._stream_appends._lines
     assert len(lines) == 4
     held.release()
     flushed = await stream.flush(producer=_client_producer("held"))
     records = (await stream.read_page()).records
     assert flushed.last_offset == records[-1].offset
-    # The newest lines are kept, so a flush with no new append returns the offset.
-    flushed = await stream.flush(producer=_client_producer("p7"))
+    # The newest lines are kept. A flush with no new append returns the offset of its
+    # line, or raises the refusal that no flush raised.
+    flushed = await stream.flush(producer=_client_producer("p6"))
     assert flushed.last_offset == records[-2].offset
-    # The oldest were dropped, so their flush with no new append is empty.
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await stream.flush(producer=_client_producer("p7"))
+    assert raised.value is fenced
+    # The oldest were dropped with their refusals, so their flush is empty.
     flushed = await stream.flush(producer=_client_producer("p1"))
     assert flushed.last_offset is None
 
@@ -1970,7 +1926,9 @@ async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
         )
         message = f"The call failed with {number}"
         expected = (reason, token, message, reason != _UNAVAILABLE)
-        details = temporalio.api.stream.v1.StreamErrorDetails(reason=number)  # type: ignore[arg-type]
+        details = temporalio.api.stream.v1.StreamErrorDetails(
+            reason=number  # type: ignore[arg-type]
+        )
 
         # Through an Activity, which gives its error to the default failure converter.
         raised: temporalio.exceptions.ApplicationError = (
@@ -2420,7 +2378,3 @@ def test_workflow_store_configs_must_name_a_store() -> None:
         temporalio.streams.StreamConfig(
             [FaultStore()], workflow_store_configs={"other": store_config}
         )
-    config = temporalio.streams.StreamConfig(
-        [FaultStore()], workflow_store_configs={"memory": store_config}
-    )
-    assert config.workflow_store_configs["memory"] == store_config

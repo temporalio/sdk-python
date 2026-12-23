@@ -308,12 +308,10 @@ async def _call_method(
 
     An unknown exception, or no answer within ``timeout``, becomes
     ``STORE_UNAVAILABLE``. A response of the wrong type becomes ``STORE_CORRUPT``.
-
-    The Store retries an append through an outage, so no caller resends one. A
-    create or describe of Workflow code runs as a Local Activity with one attempt.
-    Its outage raises an error that fails the Workflow Task by default, and the
-    task's next attempt calls the Store again.
     """
+    task = asyncio.current_task()
+    # A task that caught an earlier cancel keeps its count above zero.
+    cancels = task.cancelling() if task else 0
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
         async with asyncio.timeout(timeout.total_seconds() if timeout else None):
@@ -326,9 +324,8 @@ async def _call_method(
             except (Exception, asyncio.CancelledError) as err:
                 # A Store that cancels its own call, as a cancelled gRPC call does,
                 # didn't serve it. A cancel of the caller stays a cancel.
-                task = asyncio.current_task()
                 if isinstance(err, asyncio.CancelledError) and (
-                    task is None or task.cancelling()
+                    task is None or task.cancelling() > cancels
                 ):
                     raise
                 raise StreamError(
@@ -449,11 +446,8 @@ def _model_to_proto(
     payload_converter: PayloadConverter,
     failure_converter: FailureConverter,
 ) -> google.protobuf.message.Message:
-    """Convert a system Nexus model straight to its proto message.
-
-    A Nexus call would wrap the model in a payload first. A Store and a Core command
-    of Workflow code take the proto itself, so this skips the payload. The converters
-    still encode the user values inside the model, such as Record bodies.
+    """Return the proto message of a system Nexus model. The converters encode the
+    user values inside the model, such as Record bodies.
     """
     converter = _get_transfer_type_converter(type(model))
     if converter is None:
@@ -575,8 +569,9 @@ async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]
 _MAX_LINES = 1024
 """Most append lines that one client keeps. A line holds the appends of one Producer
 to one Stream, and each Activity attempt is its own Producer. Once the client has
-more, it drops the least recently used lines that have nothing pending, so a later
-flush of a dropped line with no new append returns an empty offset."""
+more, it drops the least recently used lines that have nothing pending. A dropped
+line loses a failure that no flush raised, and a later flush of it with no new append
+returns an empty offset."""
 
 
 class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
@@ -734,11 +729,11 @@ class _Line:
     the first failure among the appends that no flush reported, or else the last
     offset of the line. A refusal doesn't stop the later appends.
 
-    The appends wait for the Store until it answers. A caller gives up when it
-    cancels a flush, or when the timeout of an append runs out. A flush drops each
-    pending append, and an append drops itself and each later pending append. The
-    line drops them the newest first, so the Store doesn't write an append without
-    the earlier ones. The next flush reports the drop.
+    The appends wait for the Store until it answers. A cancelled flush drops every
+    pending append of the line. An append whose ``rpc_timeout`` runs out drops itself
+    and every later pending append. The line drops them the newest first, so the
+    Store doesn't write an append without the earlier ones. The next flush reports
+    the drop.
     """
 
     def __init__(self) -> None:
@@ -756,7 +751,7 @@ class _Line:
         self._last_offset = b""
 
     def _is_idle(self) -> bool:
-        return not self._calls and not self._flushes and self._failure is None
+        return not self._calls and not self._flushes
 
     def append(
         self,
@@ -836,7 +831,6 @@ class _Line:
         for call in self._calls:
             if call.result is None:
                 call.result = lost
-        self._unstarted.clear()
         self._starter = None
         self._fold()
 
@@ -925,7 +919,7 @@ class _Line:
             call = self._calls.popleft()
             self._answer_before(call.seq)
             if isinstance(call.result, BaseException):
-                # The first flush that covers the append reports its failure.
+                # The first flush that came after the append reports its failure.
                 flush = next((f for f in self._flushes if call.seq <= f.through), None)
                 if flush is not None and flush.failure is None:
                     flush.failure = call.result

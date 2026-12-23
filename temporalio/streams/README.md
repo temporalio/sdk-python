@@ -71,6 +71,10 @@ request id, so the Store writes the Records twice.
 - The `rpc_timeout` of an append bounds its Store call. When it runs out, the SDK
   drops that append and the later pending appends of the Producer to the Stream, the
   newest first. The next flush raises the drop.
+- Outside an Activity, one client is one Producer. A cancelled flush then drops the
+  pending appends of every asyncio task that appends to the Stream through that client.
+- The SDK doesn't limit the bytes of pending appends. During a Store outage they stay
+  in memory, so flush often or pass an `rpc_timeout`.
 
 ## Workflow calls
 
@@ -97,3 +101,4 @@ request id, so the Store writes the Records twice.
   pass through Worker interceptors.
 - Flush before the Workflow completes. Core sends the command that ends the Workflow
   immediately, and drops the appends that have no result.
+- A read from Workflow code raises `NotImplementedError`.

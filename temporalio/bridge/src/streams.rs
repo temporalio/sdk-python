@@ -216,17 +216,17 @@ fn store_limits(
 }
 
 /// The `outage_deadline` in milliseconds and the `max_pending_append_bytes`.
-type SettingsMillis = (u64, usize);
+type StoreConfigMillis = (u64, usize);
 
 #[derive(FromPyObject)]
 pub(crate) struct WorkerStreams {
     limits: Option<(usize, usize, usize)>,
-    default_workflow_store_config: Option<SettingsMillis>,
-    workflow_store_configs: Vec<(String, SettingsMillis)>,
+    default_workflow_store_config: Option<StoreConfigMillis>,
+    workflow_store_configs: Vec<(String, StoreConfigMillis)>,
     stores: Vec<(String, Py<PyAny>)>,
 }
 
-fn stream_settings((deadline, pending_bytes): SettingsMillis) -> StreamSettings {
+fn stream_settings((deadline, pending_bytes): StoreConfigMillis) -> StreamSettings {
     StreamSettings::builder()
         .outage_deadline(Duration::from_millis(deadline))
         .max_pending_append_bytes(pending_bytes)

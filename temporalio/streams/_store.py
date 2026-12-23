@@ -128,10 +128,10 @@ class StreamStore(ABC):
           could reach the Stream first. So Workflow code gets ``STORE_CORRUPT``
           for an append that raises ``STORE_UNAVAILABLE`` or an exception that
           isn't a :py:class:`temporalio.streams.StreamError`.
-        * Drop: if the SDK cancels a call, don't write it, unless the request for it
-          already went out. When the SDK drops several calls, it cancels the newest
-          call first, so the Store doesn't write a later call without the earlier
-          ones.
+        * Drop: if the SDK cancels a call, don't write it, unless the Store already
+          sent the request for it. When the SDK drops several calls, it cancels the
+          newest call first, so the Store doesn't write a later call without the
+          earlier ones.
 
         A Store that doesn't batch can queue each call for its Stream before its first
         ``await``, and keep the call in that queue while it retries.
@@ -209,33 +209,23 @@ class StreamSelectContext:
 
 @dataclass(frozen=True)
 class WorkflowStreamStoreConfig:
-    """How long a flush in Workflow code waits for a Store, and how many bytes of
-    appends wait for it.
+    """Config of the Store calls that SDK Core makes for Workflow code.
 
-    SDK Core makes the Store calls of Workflow code. It calls the Store for each
-    append immediately, and the Store retries an append through an outage. Core
-    keeps each pending append until the Store returns its result, and drops the
-    ones still pending when the Workflow ends. A flush returns once each append
-    before it has a result. If the oldest pending append of the flush's Stream has
-    been the oldest for :py:attr:`outage_deadline`, the flush raises
-    ``STORE_UNAVAILABLE``, and the appends stay pending.
-
-    Client and Activity code don't use this config. Their appends wait for the Store
-    until it answers, and a caller stops the wait when it cancels the flush.
-
-    Core gets the deadline in whole milliseconds, so it drops any part below 1
-    millisecond.
+    Core calls the Store for each append immediately, and keeps the append pending
+    until the Store returns its result. A flush returns once each append before it
+    has a result. Client and Activity code don't use this config.
 
     .. warning::
         This API is experimental and subject to change.
     """
 
     outage_deadline: timedelta = timedelta(minutes=1)
-    """How long the oldest pending append of a Stream can stay the oldest before a
-    flush that waits for it raises ``STORE_UNAVAILABLE``. An append becomes the
-    oldest at its call if no earlier append of the run to the Stream is pending, or
-    else once the last earlier one has a result. So a slow Store that makes progress
-    doesn't hit it. Must be at least 1 millisecond.
+    """How long the oldest pending append of a Stream can wait for its result before
+    a flush of the Stream raises ``STORE_UNAVAILABLE``. The appends stay pending.
+
+    The time starts when an append becomes the oldest pending one, so a slow Store
+    that keeps writing doesn't reach the deadline. Core takes whole milliseconds and
+    drops the rest. Must be at least 1 millisecond.
     """
 
     max_pending_append_bytes: int = 64 * 1024 * 1024
@@ -377,7 +367,7 @@ class StreamConfig:
         unknown = sorted(set(self.workflow_store_configs) - names)
         if unknown:
             raise ValueError(
-                "StreamConfig.workflow_store_configs names a Store that isn't in "
+                "StreamConfig.workflow_store_configs has a Store name that isn't in "
                 f"stores: '{unknown[0]}'."
             )
 
@@ -409,7 +399,7 @@ class StreamConfig:
     def _workflow_store_configs_for_core(self) -> _StoreConfigsForCore:
         return self.default_workflow_store_config._millis(), tuple(
             (name, config._millis())
-            for name, config in sorted(self.workflow_store_configs.items())
+            for name, config in self.workflow_store_configs.items()
         )
 
 

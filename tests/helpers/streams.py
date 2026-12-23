@@ -263,8 +263,6 @@ class RunOptions:
     """What :py:func:`run` runs, and on which Worker."""
 
     workflow: Any
-    """The Workflow class."""
-
     args: Sequence[Any] = ()
     activities: Sequence[Callable[..., Any]] = ()
     cached: bool = True
@@ -275,8 +273,6 @@ class RunOptions:
 
     task_timeout: timedelta | None = None
     worker: Mapping[str, Any] = field(default_factory=dict)
-    """More options of the Worker."""
-
     during: (
         Callable[
             [temporalio.client.WorkflowHandle[Any, Any], temporalio.worker.Worker],

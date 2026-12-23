@@ -18,9 +18,9 @@ import temporalio.streams
 _Attempt = tuple[int, ...]
 
 _RESEND_TIME = 10.0
-"""Seconds for which the Store remembers each batch of a Producer that isn't a Workflow
-Producer, besides the window. It's the default of the Redis Store, so that the two
-Stores answer alike in its comparison test."""
+"""Seconds that the Store remembers a request id of a Producer that isn't a Workflow
+Producer, in addition to its last ``resend_window`` batches. The Redis Store has the
+same default."""
 
 
 @dataclass
@@ -36,10 +36,10 @@ class _Writer:
     window: collections.deque[_Batch]
     workflow: bool
     kept: dict[tuple[_Attempt, str], _Batch] = field(default_factory=dict)
-    """The batches besides the window, in write order. A Workflow Producer keeps
+    """The batches that left the window, in write order. A Workflow Producer keeps
     all of them unless the Store fences, since a new Worker can send any append
-    again after it replays. Any other Producer keeps those of the resend time,
-    since many of its appends can be in flight at once."""
+    again after it replays. Any other Producer keeps them for ``_RESEND_TIME``,
+    since many of its appends can be pending together."""
 
     newest: _Attempt = ()
 

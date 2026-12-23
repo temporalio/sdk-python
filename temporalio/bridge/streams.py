@@ -16,7 +16,7 @@ raises :py:class:`asyncio.CancelledError` if Core already dropped the call."""
 
 
 class StoreCaller(Protocol):
-    """What SDK Core calls to reach a Stream Store that is a Python object.
+    """Protocol of the object that SDK Core calls for a Python Stream Store.
 
     Each method takes the encoded request of the Store method with its name, and
     returns the encoded response. It gives ``on_task`` its task before any Store work

@@ -52,7 +52,6 @@ def default_producer(
     life, and no attempt, so a Store never fences its writes.
     """
     import temporalio.activity
-    import temporalio.client  # pyright: ignore[reportUnusedImport]
     from temporalio.nexus.system.stream_service import models
 
     if temporalio.activity.in_activity():

@@ -514,6 +514,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             temporalio.bridge.proto.workflow_completion.WorkflowActivationCompletion()
         )
         self._current_completion.successful.SetInParent()
+        self._streams.start_activation()
         for protocol_instance_id in self._finished_nexus_update_ids:
             self._nexus_update_contexts.pop(protocol_instance_id, None)
         self._finished_nexus_update_ids.clear()
@@ -3592,8 +3593,7 @@ class _WorkflowOutboundImpl(
         request: stream_models.ReadRecordsRequest[Any],
         output_type: type[stream_models.ReadRecordsResponse[Any]] | None = None,
     ) -> stream_models.ReadRecordsResponse[Any]:
-        self._instance._assert_not_read_only("start a Stream call")
-        raise TypeError("ReadRecordsRequest is not a Stream request of Workflow code")
+        raise NotImplementedError("Workflow code can't read a Stream yet")
 
     async def start_describe_stream(
         self, request: stream_models.DescribeStreamRequest[Any]

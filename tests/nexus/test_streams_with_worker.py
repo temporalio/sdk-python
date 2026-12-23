@@ -235,10 +235,11 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     options = RunOptions(
         _OutageThenLimitWorkflow, ["configs"], task_timeout=timedelta(seconds=2)
     )
-    # Under the default outage deadline of 1 minute, the flush would fail only after
-    # this timeout. So the quick config must reach Core.
-    async with asyncio.timeout(20):
-        ran = await run(client, options)
+    # Under the default outage deadline of 1 minute, the Store would write append 1
+    # first, and the flush would return. So the quick config must reach Core.
+    release = asyncio.get_running_loop().call_later(20, writing.release)
+    ran = await run(client, options)
+    release.cancel()
     [reason, message] = ran.result
     assert reason == StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
     assert "has been the oldest for 200ms" in message
@@ -275,9 +276,13 @@ class _LongAppendWorkflow:
     @workflow.run
     async def run(self, stream_id: str, appends: int) -> None:
         stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+        # Core gets the hand-offs before this Timer, which stays in the completion.
+        timer = asyncio.ensure_future(workflow.sleep(timedelta(milliseconds=1)))
+        await asyncio.sleep(0)
         for body in range(appends):
             stream.append(body)
         await stream.flush()
+        await timer
 
 
 async def test_a_long_series_of_appends_goes_to_core_in_hand_offs_and_replays(
@@ -342,7 +347,7 @@ class _LateHandOffWorkflow:
         try:
             # The thread takes the deadlock interrupt only after the wait, so this
             # finally runs after the Workflow Task failed.
-            _unblock.wait()
+            _unblock.wait(30)
         finally:
             stream = temporalio.streams.workflow.get_stream(
                 StreamRef[int](id=stream_id)
@@ -359,7 +364,7 @@ async def test_a_hand_off_after_a_deadlock_never_reaches_core(
 
     async def unblocking(self: Any, completion: Any) -> None:
         await complete(self, completion)
-        # Core has the failed task, so a later hand-off is late.
+        # Core has the failed Workflow Task, so a later hand-off is late.
         if "deadlock" in completion.failed.failure.message:
             _unblock.set()
 
@@ -539,12 +544,13 @@ async def test_workflow_task_retries_write_as_one_producer(client: Client) -> No
     client = stream_client(client, store)
     stream = await client.create_stream(id="task producers", body_type=int)
     store.faults["append_records"].append(writing)
-    # Fail the second task after it writes, so its retry writes to the same Stream.
+    # Fail the second Workflow Task after it writes, so its retry writes to the same
+    # Stream.
     store.faults["create_stream"].append(raises(ConnectionError("down")))
 
     async def second_task(handle: Any, _worker: Any) -> None:
-        # The first task has started once its append reaches the Store, so the Signal
-        # opens the second task.
+        # The first Workflow Task has started once its append reaches the Store, so
+        # the Signal opens the second one.
         await asyncio.wait_for(writing.started.wait(), 10)
         await handle.signal(_WorkflowTaskProducerWorkflow.go_on)
         writing.release()
@@ -632,18 +638,33 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
         DataConverter.default, payload_codec=ContextCodec(calls)
     )
     client = stream_client(Client(**config), FaultStore())
+    # A hand-off sends the first appends to Core, and the completion sends the last one.
+    bodies = list(range(2 * _HAND_OFF_APPENDS + 2))
+    appends = [["append", "bodies", bodies[at : at + 2]] for at in bodies[::2]]
     options = RunOptions(
-        _CallsWorkflow,
-        [[["create", "bodies"], ["append", "bodies", [1, 2]], ["flush", "bodies"]]],
+        _CallsWorkflow, [[["create", "bodies"], *appends, ["flush", "bodies"]]]
     )
     ran = await run(client, options)
     assert ran.result[0] == ["memory", True]
     # Each body gets its own codec call with no context
-    assert [call for call in calls if call[1] is None] == [("encode", None, 1)] * 2
+    assert [call for call in calls if call[1] is None] == [("encode", None, 1)] * len(
+        bodies
+    )
 
     # The codec refuses a body that it encoded with another context
-    page = await client.get_stream(StreamRef[int](id="bodies")).read_page()
-    assert [record.body for record in page.records] == [1, 2]
+    stream = client.get_stream(StreamRef[int](id="bodies"))
+    page = await stream.read_page(max_records=len(bodies))
+    assert [record.body for record in page.records] == bodies
+
+
+async def test_a_workflow_append_over_a_limit_of_the_config_is_refused(
+    client: Client,
+) -> None:
+    client = stream_client(client, FaultStore(), max_batch_records=1)
+    calls = [["create", "limits"], ["append", "limits", [1, 2]], ["flush", "limits"]]
+    ran = await run(client, RunOptions(_CallsWorkflow, [calls]))
+    [_, [_, reason, _]] = ran.result
+    assert reason == StreamErrorReason.STREAM_ERROR_REASON_TOO_LARGE
 
 
 async def test_workflow_code_gets_a_store_answer_that_breaks_the_contract_as_corrupt(
