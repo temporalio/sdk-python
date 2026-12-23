@@ -1673,6 +1673,17 @@ def test_the_checks_refuse_a_bad_store_request() -> None:
             invalid,
             "The Activity attempt number is 0, and it must be 1 or more",
         ),
+        (
+            append(_producer_of("workflow")),
+            invalid,
+            "The append of a Workflow Producer has the sequence 0, and it must be 1 or "
+            "more",
+        ),
+        (
+            append(sequence=1),
+            invalid,
+            "The append has the sequence 1, and only a Workflow Producer sets one",
+        ),
         (append(records=[]), invalid, "The batch has no Record"),
         (
             append(
@@ -1720,6 +1731,13 @@ def test_the_checks_refuse_a_bad_store_request() -> None:
             no_id,
         ),
         (append(None, records=[]), invalid, "The request has no Producer"),
+        (append(None, sequence=1), invalid, "The request has no Producer"),
+        (
+            append(_producer_of("workflow"), records=[]),
+            invalid,
+            "The append of a Workflow Producer has the sequence 0, and it must be 1 or "
+            "more",
+        ),
         (
             append(_producer_of("workflow", workflow_id="", run_id="")),
             invalid,
@@ -1816,13 +1834,17 @@ def test_the_checks_refuse_a_bad_store_request() -> None:
     largest_time = {"seconds": 0, "nanos": 999_999_999}
     taken = [
         create(stream_id=longest_id),
-        *(append(_producer_of(kind)) for kind in _PRODUCER_KINDS),
+        *(
+            append(_producer_of(kind), sequence=int(kind == "workflow"))
+            for kind in _PRODUCER_KINDS
+        ),
         append(
             _producer_of(
                 "workflow",
                 workflow_task_id=0,
                 attempt={**task, "started_time": largest_time},
-            )
+            ),
+            sequence=1,
         ),
         append(
             _producer_of(
@@ -1881,6 +1903,7 @@ def test_the_append_check_measures_each_record_in_its_stored_size() -> None:
             records=[
                 temporalio.api.stream.v1.AppendRecord(body=body) for body in bodies
             ],
+            sequence=int(kind == "workflow"),
         )
         sizes = [
             stream_api.StreamRecord(producer=producer, body=body).ByteSize()

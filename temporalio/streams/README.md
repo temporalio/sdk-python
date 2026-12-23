@@ -71,6 +71,9 @@ request id, so the Store writes the Records twice.
 - The `rpc_timeout` of an append bounds its Store call. When it runs out, the SDK
   drops that append and the later pending appends of the Producer to the Stream, the
   newest first. The next flush raises the drop.
+- A client or an Activity can't append with the Producer of a Workflow Task. Only Core
+  sets the `sequence` that such an append needs, so the next flush raises
+  `INVALID_ARGUMENT`.
 - Outside an Activity, one client is one Producer. A cancelled flush then drops the
   pending appends of every asyncio task that appends to the Stream through that client.
 - The SDK doesn't limit the bytes of pending appends. During a Store outage they stay

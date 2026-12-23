@@ -128,6 +128,20 @@ def _check_append(
 ) -> None:
     _check_stream_id(request.stream_id)
     _check_producer(request)
+    # Only Core knows the sequence of an append of Workflow code. With a sequence of 0,
+    # a Store can take the second append for a repeat of the first one, and drop its
+    # Records.
+    of_workflow = request.producer.HasField("workflow")
+    if of_workflow and request.sequence < 1:
+        raise _invalid(
+            f"The append of a Workflow Producer has the sequence {request.sequence}, "
+            "and it must be 1 or more"
+        )
+    if not of_workflow and request.sequence != 0:
+        raise _invalid(
+            f"The append has the sequence {request.sequence}, and only a Workflow "
+            "Producer sets one"
+        )
     records = request.records
     if not records:
         raise _invalid("The batch has no Record")
