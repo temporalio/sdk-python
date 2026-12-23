@@ -179,6 +179,10 @@ class StreamConfig:
     stores: Sequence[StreamStore]
     """The Stores that Stream calls can use. Give at least one, each with its own
     nonempty :py:meth:`StreamStore.name`.
+
+    Don't give two Stores that write to the same place. The SDK counts the appends to a
+    Stream per Store name. An append through one name could then look like a repeat of
+    an append through the other, and the Store wouldn't write it.
     """
 
     store_selector: Callable[[StreamSelectContext], StreamStore] | None = None
