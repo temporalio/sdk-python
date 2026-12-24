@@ -3,7 +3,7 @@
 import asyncio
 import dataclasses
 import threading
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -21,7 +21,6 @@ from temporalio.api.enums.v1 import (
     WorkflowTaskFailedCause,
 )
 from temporalio.api.streamservice.v1 import (
-    AppendRecordsRequest,
     CreateStreamRequest,
     CreateStreamResponse,
     DescribeStreamResponse,
@@ -29,7 +28,7 @@ from temporalio.api.streamservice.v1 import (
 )
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import DescribeTaskQueueRequest
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import RetryPolicy
 from temporalio.converter import (
     DataConverter,
@@ -50,7 +49,7 @@ from temporalio.worker import (
     Worker,
 )
 from temporalio.worker._workflow_streams import _HAND_OFF_APPENDS
-from tests.helpers import new_worker
+from tests.helpers import assert_task_fail_eventually, new_worker
 from tests.helpers.streams import (
     CodecCall,
     ContextCodec,
@@ -213,6 +212,9 @@ class _OutageThenLimitWorkflow:
         # while append 1 is still pending.
         await workflow.sleep(timedelta(milliseconds=1))
         stream.append(2)
+        # Core holds append 2 and keeps the Workflow Task open. A flush here would raise
+        # the outage of append 1 before the heartbeat.
+        await workflow.sleep(timedelta(milliseconds=1))
         await stream.flush()
         return outage
 
@@ -248,10 +250,10 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     # held it and failed the Workflow Task at its heartbeat.
     [failed] = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED)
     assert failed.workflow_task_failed_event_attributes.cause == (
-        WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_PENDING_STREAM_APPENDS_LIMIT_EXCEEDED
+        WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE
     )
     # The eviction dropped the held call. The retry wrote append 1 again, with the
-    # sequence of its first call, and sent append 2 once append 1 had a result.
+    # sequence of its first call, and then append 2.
     assert writing.cancelled.is_set()
     page = await client.get_stream(StreamRef[int](id="configs")).read_page()
     assert [record.body for record in page.records] == [1, 2]
@@ -659,56 +661,113 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
 
 
 @workflow.defn
-class _AppendAgainWorkflow:
-    @workflow.run
-    async def run(self, stream_id: str, batches: list[list[int]]) -> list[int]:
-        stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+class _CreateMissingWorkflow:
+    """Has the retry loop of the README, with no outage."""
 
-        async def append(batch: list[int]) -> int:
-            stream.append(*batch)
+    @workflow.run
+    async def run(self, stream_id: str, bodies: list[int]) -> list[int]:
+        stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+        for body in bodies:
+            stream.append(body)
+        reasons: list[int] = []
+        while True:
             try:
                 await stream.flush()
+                return reasons
             except StreamError as err:
-                return err.reason
-            return 0
-
-        reasons = await asyncio.gather(*map(append, batches))
-        for batch, reason in zip(batches, reasons):
-            if reason:
-                for body in batch:
-                    stream.append(body)
-        await stream.flush()
-        return reasons
+                reasons.append(err.reason)
+                if err.reason != StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND:
+                    raise
+                policy = StreamIdConflictPolicy.StreamIdConflictPolicyUseExisting
+                await temporalio.streams.workflow.create_stream(
+                    id=stream_id, body_type=int, id_conflict_policy=policy
+                )
 
 
-async def test_workflow_code_can_append_again_after_a_flush_raises_a_refusal(
+async def test_a_flush_after_the_create_of_a_missing_stream_writes_each_append_once(
     client: Client,
 ) -> None:
-    store = FaultStore()
-    client = stream_client(client, store, max_batch_records=1)
-    stream = await client.create_stream(id="again", body_type=int)
-    options = RunOptions(
-        _AppendAgainWorkflow, ["again", [[1], [2, 3], [4]]], replay=True
-    )
+    client = stream_client(client, FaultStore())
+    options = RunOptions(_CreateMissingWorkflow, ["missing", [1, 2, 3]], replay=True)
     ran = await run(client, options)
-    # The second batch is over the limit and never reaches the Store. So the Store
-    # refuses the third one, which comes after a missing one.
-    assert ran.result == [
-        0,
-        StreamErrorReason.STREAM_ERROR_REASON_TOO_LARGE,
-        StreamErrorReason.STREAM_ERROR_REASON_OUT_OF_SEQUENCE,
-    ]
+    assert ran.result == [StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND]
+    page = await client.get_stream(StreamRef[int](id="missing")).read_page()
+    assert [record.body for record in page.records] == [1, 2, 3]
+
+
+@workflow.defn
+class _RefusedWorkflow:
+    @workflow.run
+    async def run(self, stream_id: str, retry: bool) -> None:
+        stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=stream_id))
+        stream.append(1)
+        stream.append(2)
+        try:
+            await stream.flush()
+        except StreamError as err:
+            if retry:
+                raise RuntimeError("retry the Workflow Task") from err
+            raise
+
+
+@pytest.mark.parametrize("retry", [False, True])
+async def test_a_refusal_fails_the_workflow_or_only_its_workflow_task(
+    client: Client, retry: bool
+) -> None:
+    store = FaultStore()
+    client = stream_client(client, store)
+    stream = await client.create_stream(id="refused", body_type=int)
+
+    # Core can call again before the flush fails, so the Store refuses each call of the
+    # first attempt of the Workflow Task.
+    async def refuse(call: Callable[[], Awaitable[Any]]) -> Any:
+        if store.requests[-1].producer.workflow.attempt.attempt > 1:
+            return await call()
+        store.faults["append_records"].append(refuse)
+        unsupported = StreamErrorReason.STREAM_ERROR_REASON_UNSUPPORTED
+        raise StreamError("Refused", reason=unsupported)
+
+    store.faults["append_records"].append(refuse)
+    ran = await run(client, RunOptions(_RefusedWorkflow, ["refused", retry]))
+    failed_tasks = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED)
     page = await stream.read_page()
-    assert [record.body for record in page.records] == [1, 2, 3, 4]
-    # The Store would refuse each later append of the first Workflow Task, so the
-    # flushes raise in the second one. The replay sends no append.
-    first = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED)[0]
-    second_task = first.workflow_task_completed_event_attributes.started_event_id
-    assert [
-        (request.producer.workflow.workflow_task_id, request.sequence)
-        for request in store.requests
-        if isinstance(request, AppendRecordsRequest)
-    ] == [(0, 1), (0, 3), (second_task, 1), (second_task, 2), (second_task, 3)]
+    bodies = [record.body for record in page.records]
+    if retry:
+        assert ran.result is None
+        assert (len(failed_tasks), bodies) == (1, [1, 2])
+    else:
+        assert isinstance(ran.result, WorkflowFailureError)
+        assert isinstance(ran.result.cause, ApplicationError)
+        assert ran.result.cause.message == "Refused"
+        assert (len(failed_tasks), bodies) == (0, [])
+
+
+@pytest.mark.parametrize(
+    "limits, bodies, message",
+    [
+        ({"max_batch_records": 1}, [1, 2], "The batch has 2 Records, more than 1"),
+        ({"max_record_bytes": 1000}, [10**1000], "bytes, more than 1000"),
+        ({"max_batch_bytes": 1500}, [10**800, 10**800], "bytes, more than 1500"),
+    ],
+)
+async def test_an_append_over_the_limits_of_the_config_fails_its_workflow_task(
+    client: Client, limits: dict[str, Any], bodies: list[int], message: str
+) -> None:
+    store = FaultStore()
+
+    async def terminate_after_failure(handle: Any, _worker: Worker) -> None:
+        await assert_task_fail_eventually(handle, message_contains=message)
+        await handle.terminate()
+
+    options = RunOptions(
+        _CallsWorkflow, [[["append", "s", bodies]]], during=terminate_after_failure
+    )
+    ran = await run(stream_client(client, store, **limits), options)
+    [failed, *_] = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED)
+    assert failed.workflow_task_failed_event_attributes.cause == (
+        WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE
+    )
+    assert not store.requests
 
 
 async def test_workflow_code_gets_a_store_answer_that_breaks_the_contract_as_corrupt(
