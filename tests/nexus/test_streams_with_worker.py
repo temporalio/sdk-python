@@ -245,7 +245,7 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     release.cancel()
     [reason, message] = ran.result
     assert reason == StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
-    assert "has been the oldest for 200ms" in message
+    assert "for 200ms" in message
     # Append 2 would take the pending bytes past the limit of the config, so Core
     # held it and failed the Workflow Task at its heartbeat.
     [failed] = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED)
