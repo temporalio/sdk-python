@@ -88,7 +88,7 @@ class StreamStore(ABC):
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """Append one batch of Records from one Producer.
 
-        Write the whole batch, or none of it, as a consecutive list of Records in
+        Write the Records of a batch in one atomic step, as a consecutive list in
         request order. Keep each Record's body, Producer and attempt, because readers
         get them back.
 
