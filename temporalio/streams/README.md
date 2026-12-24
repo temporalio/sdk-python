@@ -168,11 +168,13 @@ two ways out:
   failure of an append that Core sent before it held the new ones.
 - Appends are at-least-once. A Workflow Task retry can write its appends again, as a
   later attempt of the same Producer. After an eviction, the next Workflow Task sends
-  the appends that have no result again. Each one has the `sequence` of its first call,
-  so the Store doesn't write it twice.
-- Core calls the Store for an append after the Store wrote each append that the run made
-  to the Stream before it. After the Store wrote one append of a Workflow Task attempt,
-  Core makes the calls for the rest of that attempt without waiting.
+  the appends that have no result again. Their Records have the same positions as in the
+  first call, so the Store doesn't write them twice.
+- Core makes one Store call at a time for the appends of a run to a Stream. A call can
+  have the Records of several appends of one Workflow Task attempt. If the Store refuses
+  a call with several appends, no flush raises that refusal, and Core immediately makes a
+  call with only the oldest append. If the refusal is `TOO_LARGE`, Core also logs a
+  warning, and then makes a separate call for each append of the run to the Stream.
 - A Store outage during a create or a describe raises a `RuntimeError`, and a call
   with no Store to go to raises a `ValueError`. Like any other error of Workflow code,
   they fail the Workflow Task unless Workflow code catches them or the Workflow's

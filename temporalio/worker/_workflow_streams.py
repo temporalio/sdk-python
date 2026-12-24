@@ -3,13 +3,13 @@
 Workflow code must do the same thing each time it replays, but a Store call is I/O
 whose answer can change. So Workflow code never calls a Store itself:
 
-* An append is a command with no result. Core calls the Store for it after the Store
-  wrote each append that the run made to the Stream before it. A pending append
-  doesn't hold the Workflow Task, and History has no event for it. At each Workflow
-  Task completion, Core records the last append of each Stream that the Store wrote,
-  in a ``core_stream_flush`` marker with ``seq`` 0. A long series of appends with no
-  await goes to Core before the activation completes, so the Store gets the first
-  ones while Workflow code runs.
+* An append is a command with no result. Core sends the appends of a run to a Stream
+  in order, one Store call at a time. A pending append doesn't hold the Workflow
+  Task, and History has no event for it. At each Workflow Task completion, Core
+  records the last append of each Stream that the Store wrote, in a
+  ``core_stream_flush`` marker with ``seq`` 0. A long series of appends with no await
+  goes to Core before the activation completes, so the Store gets the first ones
+  while Workflow code runs.
 * A flush is a command too. Core resolves it once the Store wrote each append before
   it. If the Store refuses the oldest pending one, or has an outage, Core resolves the
   flush with that failure. The appends stay pending, and Core sends a refused one
