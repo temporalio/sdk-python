@@ -198,7 +198,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     STREAM_ID_FIELD_NUMBER: builtins.int
     STORE_FIELD_NUMBER: builtins.int
     ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
-    ACTIVATION_SUB_INDEX_FIELD_NUMBER: builtins.int
     FLUSHED_FIELD_NUMBER: builtins.int
     FAILURE_FIELD_NUMBER: builtins.int
     APPENDED_THROUGH_FIELD_NUMBER: builtins.int
@@ -213,12 +212,8 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     """
     activation_index: builtins.int
     """The index of the activation that delivers the result, counted from 0 within its Workflow
-    Task. Replay delivers the result in the activation with this index.
-    """
-    activation_sub_index: builtins.int
-    """The position of this result among the Stream flush results and Local Activity resolutions of
-    its activation, counted from 0. Replay delivers the result at this position, so Workflow code
-    that races a flush and a Local Activity takes the same branch.
+    Task. Replay delivers the result in the activation with this index. If several flush results
+    have the same index, replay delivers them in the order of their markers.
     """
     appended_through: builtins.int
     """In the marker of a `FlushStream`, the `seq` of the last `AppendToStream` to the Stream before
@@ -259,7 +254,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
         stream_id: builtins.str = ...,
         store: builtins.str = ...,
         activation_index: builtins.int = ...,
-        activation_sub_index: builtins.int = ...,
         flushed: global___StreamFlushOffset | None = ...,
         failure: global___StreamFailure | None = ...,
         appended_through: builtins.int = ...,
@@ -288,8 +282,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
             b"_count",
             "activation_index",
             b"activation_index",
-            "activation_sub_index",
-            b"activation_sub_index",
             "appended_through",
             b"appended_through",
             "count",

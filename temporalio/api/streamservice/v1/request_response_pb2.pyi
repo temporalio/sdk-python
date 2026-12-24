@@ -78,17 +78,17 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     A batch of Records to append to a Stream.
 
-    A Store writes a batch one time, also when it gets the batch again.
+    A Store writes the Records of a batch one time, also when it gets them again.
 
     - A retry repeats the request id. A Store remembers the request ids of the recent batches that
       it wrote. If it still remembers the id, it returns the original response and does not write
       the batch again. A retry with an empty or forgotten request id can write the batch a second
       time.
-    - A Store keeps nothing about a batch that it refused, because the SDK sends a refused batch of
-      a `workflow` Producer again, with the same request id, attempt and `sequence`.
-    - A Worker that replays a Workflow sends an append again, with the same `workflow` Producer,
-      attempt and `sequence`. A Store recognizes that batch by its `sequence`, so it doesn't keep
-      the request id of each batch of a Workflow.
+    - A Store keeps nothing about a batch that it refused, because the SDK sends the Records of a
+      refused batch of a `workflow` Producer again, with the same attempt and `sequence`.
+    - A Worker that replays a Workflow sends Records again, with the same `workflow` Producer and
+      attempt. It can group them in other batches. A Store recognizes the Records by their
+      positions (see `sequence`), so it doesn't keep the request id of each batch of a Workflow.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -100,16 +100,25 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     stream_id: builtins.str
     """Required."""
     sequence: builtins.int
-    """Required for a `workflow` Producer, and 0 for any other Producer. It's the position of the
-    batch among the batches of its Workflow Task attempt to the Stream, starting at 1.
+    """Required for a `workflow` Producer, and 0 for any other Producer.
 
-    For each attempt on a Stream, a Store keeps the first and the highest `sequence` that it
-    wrote. A Store that fences may keep them for the newest attempt only.
+    The Records that one Workflow Task attempt appends to a Stream have the positions 1, 2, 3
+    and so on. `sequence` is the position of the first Record of this batch.
 
-    - It writes the first batch that it gets from an attempt, whatever its `sequence`, and then
-      only the batch with the next `sequence` after the highest.
-    - For a `sequence` from the first to the highest, it writes nothing and returns success.
-    - For any other `sequence`, it returns `OUT_OF_SEQUENCE`.
+    For each attempt on a Stream, a Store keeps the positions of the first and the last Record
+    that it wrote. So it writes each Record one time, also when it gets the Record again in
+    another batch. For example, a Store wrote Records 1 to 3 of an attempt. Then it gets one of
+    these batches.
+
+    - For Records 4 to 5, it writes both.
+    - For Records 2 to 5, it writes only 4 and 5.
+    - For Records 1 to 3, it writes nothing and returns success.
+    - For Records 5 to 6, it returns `OUT_OF_SEQUENCE`, because Record 4 is missing.
+
+    The first Record that a Store writes for an attempt can have a position above 1, for example
+    after a Workflow reset. A batch that starts before that Record gets `OUT_OF_SEQUENCE`.
+
+    A Store that fences may keep the positions for the newest attempt only.
     """
     @property
     def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
