@@ -1970,10 +1970,11 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 class AppendToStream(google.protobuf.message.Message):
     """Appends Records to a Stream.
 
-    Core calls the Store for the append immediately, and doesn't wait for the result. The append has
-    no separate History event, and lang receives no job for it. A later `FlushStream` tells Workflow
-    code whether the Store wrote the Records. Core doesn't wait for a pending append when a command
-    ends the Workflow.
+    Core calls the Store for the append after the Store wrote each earlier append of the run to the
+    Stream, and doesn't wait for the result. If the Store refuses the append, Core keeps it and sends
+    it again. The append has no separate History event, and lang receives no job for it. A later
+    `FlushStream` tells Workflow code whether the Store wrote the Records. Core doesn't wait for a
+    pending append when a command ends the Workflow.
 
     Lang can also send this command before it completes the activation, with the Worker's
     `submit_stream_commands` call. The command fails the Workflow Task in a run with Workflow Task
@@ -2022,18 +2023,16 @@ global___AppendToStream = AppendToStream
 
 @typing.final
 class FlushStream(google.protobuf.message.Message):
-    """Waits until the Store has written or refused every earlier `AppendToStream` to the Stream.
+    """Waits for every append that this Workflow run has made to the Stream.
 
     Lang receives the result in a `ResolveStreamFlush` job of a later activation, and Core records
     it in a `core_stream_flush` marker. A pending `FlushStream` keeps the Workflow Task open, like a
     running Local Activity.
 
-    If the `FlushStream` fails with a refusal and the open Workflow Task appended to the Stream, Core
-    first completes that Workflow Task and forces a new one, and lang receives the failure there.
-
-    During a Store outage, the `FlushStream` fails after the `outage_deadline` of the Store, and the
-    appends stay pending. Like `AppendToStream`, the command fails the Workflow Task in a run with
-    Workflow Task chunking on.
+    The `FlushStream` fails if the Store refuses the oldest pending append of the Stream, or if that
+    append has no response for the `outage_deadline` of the Store. The appends stay pending in both
+    cases, and Core sends a refused append again. Like `AppendToStream`, the command fails the
+    Workflow Task in a run with Workflow Task chunking on.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor

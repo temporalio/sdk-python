@@ -172,9 +172,14 @@ global___AppendRecordsRequest = AppendRecordsRequest
 @typing.final
 class FlushStreamRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    A flush waits for every earlier append to the Stream from this client or Workflow run. It fails
-    with the first refused append that no earlier flush reported. The SDK handles a flush itself
-    and doesn't send it to a Store or the server.
+    A flush waits for every append that this client or Workflow run has made to the Stream.
+
+    - In Workflow code, the SDK sends a refused append again, before any append that the run made
+      to the Stream after it. A flush fails with the refusal if the Store still refuses that append.
+    - In client or Activity code, the SDK doesn't send a refused append again. If the Store refused
+      any append since the previous flush, the flush fails with the first refusal.
+
+    The SDK handles a flush itself and doesn't send it to a Store or the server.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor

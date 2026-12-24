@@ -85,8 +85,9 @@ class _StreamErrorReasonEnumTypeWrapper(
     STREAM_ERROR_REASON_STORE_CORRUPT: _StreamErrorReason.ValueType  # 11
     """Stored data is invalid. Retrying cannot repair it (`DATA_LOSS`)."""
     STREAM_ERROR_REASON_OUT_OF_SEQUENCE: _StreamErrorReason.ValueType  # 12
-    """The Store can't write the batch in the order of its `sequence`. An earlier batch of the same
-    Workflow Task attempt is missing, or a later one is already written (`FAILED_PRECONDITION`).
+    """The Store can't write the batch in the order of its `sequence`. A batch with a lower
+    `sequence` from the same Workflow Task attempt is missing, or one with a higher `sequence` is
+    already written (`FAILED_PRECONDITION`).
     """
 
 class StreamErrorReason(
@@ -122,7 +123,8 @@ STREAM_ERROR_REASON_ALREADY_EXISTS: StreamErrorReason.ValueType  # 10
 STREAM_ERROR_REASON_STORE_CORRUPT: StreamErrorReason.ValueType  # 11
 """Stored data is invalid. Retrying cannot repair it (`DATA_LOSS`)."""
 STREAM_ERROR_REASON_OUT_OF_SEQUENCE: StreamErrorReason.ValueType  # 12
-"""The Store can't write the batch in the order of its `sequence`. An earlier batch of the same
-Workflow Task attempt is missing, or a later one is already written (`FAILED_PRECONDITION`).
+"""The Store can't write the batch in the order of its `sequence`. A batch with a lower
+`sequence` from the same Workflow Task attempt is missing, or one with a higher `sequence` is
+already written (`FAILED_PRECONDITION`).
 """
 global___StreamErrorReason = StreamErrorReason

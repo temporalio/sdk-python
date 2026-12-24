@@ -80,9 +80,12 @@ class AppendRecordsRequest(google.protobuf.message.Message):
 
     A Store writes a batch one time, also when it gets the batch again.
 
-    - A retry repeats the request id. A Store remembers the request ids of recent batches. If it
-      still remembers the id, it returns the original response and does not write the batch again.
-      A retry with an empty or forgotten request id can write the batch a second time.
+    - A retry repeats the request id. A Store remembers the request ids of the recent batches that
+      it wrote. If it still remembers the id, it returns the original response and does not write
+      the batch again. A retry with an empty or forgotten request id can write the batch a second
+      time.
+    - A Store keeps nothing about a batch that it refused, because the SDK sends a refused batch of
+      a `workflow` Producer again, with the same request id, attempt and `sequence`.
     - A Worker that replays a Workflow sends an append again, with the same `workflow` Producer,
       attempt and `sequence`. A Store recognizes that batch by its `sequence`, so it doesn't keep
       the request id of each batch of a Workflow.
