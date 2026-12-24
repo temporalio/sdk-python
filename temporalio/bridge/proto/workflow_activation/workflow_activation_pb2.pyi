@@ -50,9 +50,10 @@ class WorkflowActivation(google.protobuf.message.Message):
     3. random-seed-updates
     4. signals/updates
     5. all others
-    6. Stream flush results and local activity resolutions
-    7. queries
-    8. evictions
+    6. local activity resolutions
+    7. Stream flush results
+    8. queries
+    9. evictions
 
     This is because:
     * Patches are expected to apply to the entire activation
@@ -66,10 +67,10 @@ class WorkflowActivation(google.protobuf.message.Message):
      in that same activation (prime example: cancelling not-wait-for-cancel activities). So, we do
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
-    * Stream flush results go in the local activity slot, for the same reason. Within the slot,
-     results of both kinds are in the order Core receives them. Each result's marker records the
-     index of its activation (counted from 0 within its workflow task) and its position in the slot.
-     Replay delivers the result in the activation with that index, at that position.
+    * Stream flush results go right after the local activity resolutions, for the same reason. Within
+     one activation, they are in the order Core receives them. Each result's marker records the index
+     of its activation (counted from 0 within its workflow task). Replay delivers the result in the
+     activation with that index, in the order of the markers.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 

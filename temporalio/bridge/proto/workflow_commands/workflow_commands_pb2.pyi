@@ -1970,11 +1970,11 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 class AppendToStream(google.protobuf.message.Message):
     """Appends Records to a Stream.
 
-    Core calls the Store for the append after the Store wrote each earlier append of the run to the
-    Stream, and doesn't wait for the result. If the Store refuses the append, Core keeps it and sends
-    it again. The append has no separate History event, and lang receives no job for it. A later
-    `FlushStream` tells Workflow code whether the Store wrote the Records. Core doesn't wait for a
-    pending append when a command ends the Workflow.
+    Core sends the appends of the run to the Stream in order, one Store call at a time, and doesn't
+    wait for the result. If the Store refuses the append, Core keeps it and sends it again. The
+    append has no separate History event, and lang receives no job for it. A later `FlushStream`
+    tells Workflow code whether the Store wrote the Records. Core doesn't wait for a pending append
+    when a command ends the Workflow.
 
     Lang can also send this command before it completes the activation, with the Worker's
     `submit_stream_commands` call. The command fails the Workflow Task in a run with Workflow Task
