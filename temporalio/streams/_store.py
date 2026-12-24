@@ -148,6 +148,10 @@ class StreamStore(ABC):
         such as after a Workflow reset. For a batch that starts before that Record, raise
         ``OUT_OF_SEQUENCE``.
 
+        Write the Records of a batch and update these values in one atomic step. If
+        the Store fails between the two, a repeat of the batch writes its Records a
+        second time.
+
         Keep the values until the Store drops the idle Producer. A Store that fences
         can keep them for the newest attempt only, because it refuses the older ones.
 
@@ -172,8 +176,7 @@ class StreamStore(ABC):
           starts the calls in that order, so the order is fixed before the first
           ``await`` of this method.
         * Batching: a Store can send several waiting calls in one request. It still
-          recognizes a repeat of each call by its own request id or positions, because
-          a replay can send the same Records again in other batches.
+          recognizes a repeat of each call by its own request id or positions.
         * Refusal: raise the refusal for one call, and continue with the calls after it.
           Write none of its Records. Keep nothing about the refused call, not its
           ``request_id`` and not its positions, because Core sends the same Records

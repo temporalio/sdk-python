@@ -173,8 +173,9 @@ two ways out:
 - Core makes one Store call at a time for the appends of a run to a Stream. A call can
   have the Records of several appends of one Workflow Task attempt. If the Store refuses
   a call with several appends, no flush raises that refusal, and Core immediately makes a
-  call with only the oldest append. If the refusal is `TOO_LARGE`, Core also logs a
-  warning, and then makes a separate call for each append of the run to the Stream.
+  call with only the oldest append. If the refusal is `TOO_LARGE`, the limits of the
+  Store are lower than the limits of `StreamConfig`. Core then logs a warning, and makes
+  a separate call for each append of the run to the Stream.
 - A Store outage during a create or a describe raises a `RuntimeError`, and a call
   with no Store to go to raises a `ValueError`. Like any other error of Workflow code,
   they fail the Workflow Task unless Workflow code catches them or the Workflow's
