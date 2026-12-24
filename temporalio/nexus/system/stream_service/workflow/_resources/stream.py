@@ -50,7 +50,7 @@ class Stream(typing.Generic[BodyT]):
         self,
         *records: BodyT,
     ) -> None:
-        """Append values, which the Store writes later. A refusal fails the next flush."""
+        """Append values without waiting for the Store. A flush reports a refusal."""
         request = AppendRecordsRequest(
             stream_ref=self.stream_ref,
             records=[AppendRecord(body=value) for value in records],
@@ -61,8 +61,10 @@ class Stream(typing.Generic[BodyT]):
     async def flush(
         self,
     ) -> FlushStreamResponse:
-        """Wait for earlier appends and return the last offset. It fails if the Store
-        refused one of them.
+        """Wait for the appends so far and return the last offset. In Workflow code, the
+        SDK sends a refused append again, and a flush fails if the Store still refuses
+        it. In client or Activity code, the SDK doesn't send a refused append again, and
+        the next flush fails.
         """
         request = FlushStreamRequest(
             stream_ref=self.stream_ref,
