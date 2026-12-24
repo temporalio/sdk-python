@@ -81,26 +81,98 @@ request id, so the Store writes the Records twice.
 
 ## Workflow calls
 
+`append` doesn't wait for the Store, and a pending append doesn't hold the Workflow Task.
+`flush` keeps the Workflow Task open until the Store wrote each append before it. It returns
+the last offset. The Store writes the appends of a run to a Stream in the order of the
+calls, also across Workflow Tasks.
+
+### A refused append
+
+```python
+stream.append(a)
+stream.append(b)
+await stream.flush()
+```
+
+Suppose the Store refuses `a`, such as with `NOT_FOUND` for a Stream that doesn't exist.
+
+1. `a` stays pending, and `b` waits for it. The Store doesn't write `b` before `a`.
+2. The flush raises the refusal as a `StreamError`. The Workflow Task doesn't fail.
+3. Workflow code fixes the cause and flushes again.
+4. Core sends `a` again, and then `b`. The flush returns.
+
+Don't append `a` or `b` again after the failed flush. Both are still pending, so the Store
+would write them twice.
+
+With no flush, Core sends a refused append again after a backoff of 1 second up to
+1 minute. It logs a warning for the refusal.
+
+A flush raises `STORE_UNAVAILABLE` if the Store has no response for the oldest pending
+append within the `outage_deadline` of `WorkflowStreamStoreConfig`. The appends stay
+pending then too, so flush again after a Timer.
+
+This loop creates a missing Stream, and waits for the end of an outage:
+
+```python
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.api.enums.v1 import StreamErrorReason
+from temporalio.nexus.system.stream_service import StreamIdConflictPolicy
+from temporalio.streams import StreamError
+from temporalio.streams.workflow import create_stream
+
+stream.append(order)
+delay = timedelta(seconds=30)
+while True:
+    try:
+        offset = (await stream.flush()).last_offset
+        break
+    except StreamError as err:
+        if err.reason == StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND:
+            # Another Workflow can create the Stream first, so take an existing one.
+            policy = StreamIdConflictPolicy.StreamIdConflictPolicyUseExisting
+            await create_stream(id="orders", body_type=str, id_conflict_policy=policy)
+            continue
+        if err.reason != StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE:
+            raise
+    # The append is still pending, so flush again instead of appending the order again.
+    # Without the Timer, the flush fails immediately until the service is back.
+    await workflow.sleep(delay)
+    delay = min(delay * 2, timedelta(minutes=10))
+```
+
+### A refusal that stays
+
+A refusal whose cause stays blocks the Stream for the rest of the run. Workflow code has
+two ways out:
+
+- Continue-As-New. Core drops the pending appends, and the new run starts with none.
+- Fail the Workflow Task. Core drops the pending appends of the failed attempt, and the
+  retry makes its appends again as a new attempt. An uncaught `StreamError` fails the
+  Workflow. To fail only the Workflow Task, raise another error, such as
+  `raise RuntimeError("retry the Workflow Task") from err`. This works only while the
+  Workflow Task that made the refused append is open. A refused append of a completed
+  Workflow Task stays pending through each retry.
+
+### Other rules
+
+- An append with no value, or one over a limit of `StreamConfig`, fails the Workflow Task
+  with the cause `WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE`. Workflow code gets no error.
+  The Workflow Task fails on each retry until a Worker with fixed code or higher limits
+  runs it.
+- If other appends to a Store are pending and new ones would pass its
+  `max_pending_append_bytes`, Core holds the new ones and keeps the Workflow Task
+  open. If they don't fit by the Workflow Task heartbeat, Core fails the Workflow
+  Task with the same cause, and Workflow code gets no error. A flush can still raise the
+  failure of an append that Core sent before it held the new ones.
 - Appends are at-least-once. A Workflow Task retry can write its appends again, as a
   later attempt of the same Producer. After an eviction, the next Workflow Task sends
   the appends that have no result again. Each one has the `sequence` of its first call,
   so the Store doesn't write it twice.
-- Core calls the Store for each append immediately. A pending append doesn't hold the
-  Workflow Task, and a refused append fails no Workflow Task. Only the next flush of
-  its Stream raises the refusal.
-- A flush keeps the Workflow Task open until each append before it has a result. It
-  raises `STORE_UNAVAILABLE` when the oldest pending append of its Stream has been the
-  oldest for the `outage_deadline` of `WorkflowStreamStoreConfig`. The appends stay
-  pending, so retry with another flush after a Timer, not with another append.
-- The Store writes the appends of a Workflow Task to a Stream in order. So after a
-  refused append, it can refuse the later ones with `OUT_OF_SEQUENCE`. A flush raises
-  only the first refusal, and Workflow code can append the Records again after it. If
-  the open Workflow Task appended to the Stream, Core starts a new Workflow Task before
-  the flush raises, so the Store takes the new appends.
-- If other appends to a Store are pending and new ones would pass its
-  `max_pending_append_bytes`, Core holds the new ones and keeps the Workflow Task
-  open. If they don't fit by the Workflow Task heartbeat, Core fails the Workflow
-  Task, and Workflow code gets no error.
+- Core calls the Store for an append after the Store wrote each append that the run made
+  to the Stream before it. After the Store wrote one append of a Workflow Task attempt,
+  Core makes the calls for the rest of that attempt without waiting.
 - A Store outage during a create or a describe raises a `RuntimeError`, and a call
   with no Store to go to raises a `ValueError`. Like any other error of Workflow code,
   they fail the Workflow Task unless Workflow code catches them or the Workflow's
@@ -109,5 +181,5 @@ request id, so the Store writes the Records twice.
 - Core has no command for create and describe, so they run as Local Activities and
   pass through Worker interceptors.
 - Flush before the Workflow completes. Core sends the command that ends the Workflow
-  immediately, and drops the appends that have no result.
+  immediately, and drops the pending appends.
 - A read from Workflow code raises `NotImplementedError`.

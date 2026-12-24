@@ -24,17 +24,18 @@ class StreamError(ApplicationError):
     this SDK doesn't support (yet). A blind retry rarely helps with those, so the
     caller decides what to do.
 
-    In Workflow code, a flush raises ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` when
-    the oldest pending append of the Stream has been the oldest for the
-    ``outage_deadline`` of :py:class:`temporalio.streams.WorkflowStreamStoreConfig`.
-    The appends stay pending, so retry with another flush after a Timer, not with
-    another append. A Store outage during a create or a describe raises
-    :exc:`RuntimeError` instead.
+    In Workflow code, a flush raises the refusal of the oldest pending append of the
+    Stream. It raises ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` if the Store has no
+    response for that append within the ``outage_deadline`` of
+    :py:class:`temporalio.streams.WorkflowStreamStoreConfig`. The appends stay pending
+    in both cases. Flush again after the cause of a refusal is gone, or after a Timer
+    for an outage. If Workflow code appends again, the Store writes the Records twice.
+    A Store outage during a create or a describe raises :exc:`RuntimeError` instead.
 
     ``STREAM_ERROR_REASON_OUT_OF_SEQUENCE`` is about an append of Workflow code that
-    the Store can't write in order. An earlier append of the same Workflow Task is
-    missing, or a later one is in the Stream. The Store didn't write the Records.
-    Workflow code can append them again after the flush that raises the error.
+    the Store can't write in the order of its ``sequence``. An append with a lower
+    ``sequence`` from the same Workflow Task attempt is missing, or one with a higher
+    ``sequence`` is already written. The Store didn't write the Records.
 
     .. warning::
         This API is experimental and subject to change.

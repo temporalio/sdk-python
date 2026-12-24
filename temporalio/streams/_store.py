@@ -110,7 +110,7 @@ class StreamStore(ABC):
 
         Return the offset of the last Record in the batch, or leave it empty.
 
-        A Store gets an append a second time in two cases:
+        A Store gets an append a second time in three cases:
 
         * The Store sends its own request again, such as through an outage. The
           ``request_id`` identifies the batch. Remember the request ids of the batches
@@ -120,6 +120,9 @@ class StreamStore(ABC):
           that has no result in History. The append has the same Producer, attempt and
           ``sequence`` as in the first run. This can be long after the first try, so
           the ``sequence`` identifies the batch.
+        * Core sends an append of Workflow code again after this method raised an error
+          for it. The append has the same ``request_id``, Producer, attempt and
+          ``sequence``.
 
         No other caller sends an append again. An empty request id matches no batch.
 
@@ -144,10 +147,18 @@ class StreamStore(ABC):
         Keep the values until the Store drops the idle Producer. A Store that fences
         can keep them for the newest attempt only, because it refuses the older ones.
 
-        The SDK calls this method for each append as soon as the append arrives, and
-        it doesn't wait for the answer to one call before it makes the next one. It
-        doesn't retry a call, and it takes an error as the refusal of that append. So
-        a Store handles these cases:
+        In Workflow code, Core calls this method for an append after the Store wrote
+        each append that the run made to the Stream before it. After the Store wrote one
+        append of a Workflow Task attempt, Core makes the calls for the rest of that
+        attempt without waiting for the results. If a call raises an error, Core makes
+        the same call again, after a backoff or at the next flush of the Stream. Until
+        the Store wrote that append, Core makes no new call for the appends after it.
+
+        In client or Activity code, the SDK calls this method for each append
+        immediately, without waiting for the results of the calls before it. It doesn't
+        make a call again after an error.
+
+        A Store handles these cases:
 
         * Order: write the calls for one Stream in the order of the calls. The SDK
           starts the calls in that order, so the order is fixed before the first
@@ -155,9 +166,12 @@ class StreamStore(ABC):
         * Batching: a Store can send several waiting calls in one request. It still
           recognizes a repeat of each call by its own request id or ``sequence``,
           because a replay can send the same appends again in other groups.
-        * Refusal: raise the refusal for one call, and go on with the calls after it.
-          If the Store already wrote an append of the same Workflow Task attempt to the
-          Stream, the ``sequence`` rule then refuses the later ones.
+        * Refusal: raise the refusal for one call, and continue with the calls after it.
+          Keep nothing about the refused call, not its ``request_id`` and not its
+          ``sequence``, because Core makes the call again with the same values. If the
+          Store already wrote an append of the same Workflow Task attempt to the Stream,
+          the ``sequence`` rule then refuses the calls after the refused one. Core makes
+          those calls again after it.
         * Outage: keep the waiting calls and retry them, so that they stay pending
           until the Store answers. If the Store gave up instead, the later calls
           could reach the Stream first. So Workflow code gets ``STORE_CORRUPT``
@@ -246,30 +260,34 @@ class StreamSelectContext:
 class WorkflowStreamStoreConfig:
     """Config of the Store calls that SDK Core makes for Workflow code.
 
-    Core calls the Store for each append immediately, and keeps the append pending
-    until the Store returns its result. A flush returns once each append before it
-    has a result. Client and Activity code don't use this config.
+    An append is pending until the Store wrote it, also after a refusal. A flush waits
+    for the pending appends to its Stream. Client and Activity code don't use this
+    config.
 
     .. warning::
         This API is experimental and subject to change.
     """
 
     outage_deadline: timedelta = timedelta(minutes=1)
-    """How long the oldest pending append of a Stream can wait for its result before
-    a flush of the Stream raises ``STORE_UNAVAILABLE``. The appends stay pending.
+    """How long the oldest pending append of a Stream can have no response before a
+    flush of the Stream raises ``STORE_UNAVAILABLE``. The appends stay pending.
 
-    The time starts when an append becomes the oldest pending one, so a slow Store
-    that keeps writing doesn't reach the deadline. Core takes whole milliseconds and
-    drops the rest. Must be at least 1 millisecond.
+    The time restarts when the Store writes the oldest pending append, so a slow Store
+    that keeps writing doesn't reach the deadline. It also restarts when Core sends a
+    refused append again. Core takes whole milliseconds and drops the rest. Must be at
+    least 1 millisecond.
     """
 
     max_pending_append_bytes: int = 64 * 1024 * 1024
-    """Most bytes of Records that a Workflow run can have in appends to the Store
-    that have no result yet. If other appends to the Store are pending and new ones
-    would pass the limit, Core holds the new ones and keeps the Workflow Task open
-    until they fit. If they don't fit by the Workflow Task heartbeat, Core fails the
-    Workflow Task, and Workflow code gets no error. A run with no other pending
-    append to the Store can append past the limit. Must be at least one.
+    """Most bytes of Records that a Workflow run can have in pending appends to the
+    Store. If other appends to the Store are pending and new ones would pass the limit,
+    Core holds the new ones and keeps the Workflow Task open until they fit. If they
+    don't fit by the Workflow Task heartbeat, Core fails the Workflow Task with the cause
+    ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``, and Workflow code gets no error.
+
+    A flush can still raise the failure of an append that Core sent before it held the
+    new ones. A run with no other pending append to the Store can append past the limit.
+    Must be at least one.
     """
 
     def __post_init__(self) -> None:
@@ -307,7 +325,10 @@ class StreamConfig:
 
     The SDK checks each append against :py:attr:`max_record_bytes`,
     :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
-    gets it, and raises ``STREAM_ERROR_REASON_TOO_LARGE`` for any violation.
+    gets it. In client or Activity code, an append over one of them fails the next flush
+    with ``STREAM_ERROR_REASON_TOO_LARGE``. In Workflow code, it fails the Workflow Task
+    with the cause ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``, and Workflow code gets
+    no error.
 
     A Worker keeps the Stream config of the client that it was created with for the
     Stream calls of Workflow code. A client that replaces the Worker's client changes
