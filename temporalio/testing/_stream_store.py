@@ -19,14 +19,14 @@ _Attempt = tuple[int, ...]
 
 @dataclass
 class _Written:
-    """The appends that one Workflow Task attempt wrote to a Stream. Their ``sequence``
-    values go from ``first`` to ``highest``, with none missing.
+    """The Records that one Workflow Task attempt wrote to a Stream. Their positions go
+    from ``first`` to ``last``, with none missing.
     """
 
     first: int
-    highest: int
+    last: int
     last_offset: bytes
-    """The last offset of the batch with the highest ``sequence``."""
+    """The offset of the Record at ``last``."""
 
 
 @dataclass
@@ -90,7 +90,7 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         Args:
             name: The Store name in a :py:class:`temporalio.streams.StreamConfig`.
             retention: How long a Stream lives after its create or its last append
-                that wrote a batch. Defaults to 7 days. An append that the Store
+                that wrote a Record. Defaults to 7 days. An append that the Store
                 wrote before, or a create of an existing Stream, doesn't restart it.
             fence: Whether the Store fences. If true, an append fails with
                 ``STREAM_ERROR_REASON_FENCED`` once a later attempt of its
@@ -143,18 +143,22 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         if self._fence and attempt < writer.newest:
             raise _fenced(request.stream_id)
         written = writer.written.get(attempt)
-        if written and sequence != written.highest + 1:
-            if sequence < written.first or sequence > written.highest:
+        last = sequence + len(request.records) - 1
+        repeated = 0
+        if written:
+            if sequence < written.first or sequence > written.last + 1:
                 raise temporalio.streams.StreamError(
-                    f"The append has the sequence {sequence}, and its Workflow Task "
-                    f"attempt wrote {written.first} to {written.highest} to the Stream "
-                    f"'{request.stream_id}'",
+                    f"The append has the Records {sequence} to {last} of its Workflow "
+                    f"Task attempt, and the Store wrote {written.first} to "
+                    f"{written.last} to the Stream '{request.stream_id}'",
                     reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OUT_OF_SEQUENCE,
                 )
-            # The Store wrote this append before.
-            return temporalio.api.streamservice.v1.AppendRecordsResponse(
-                last_offset=written.last_offset if sequence == written.highest else b""
-            )
+            if last <= written.last:
+                return temporalio.api.streamservice.v1.AppendRecordsResponse(
+                    last_offset=written.last_offset if last == written.last else b""
+                )
+            # A replay can send written Records and new ones in one batch.
+            repeated = written.last + 1 - sequence
         first = len(stream.records) + 1
         stream.records.extend(
             temporalio.api.stream.v1.StreamRecord(
@@ -162,12 +166,12 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
                 body=record.body,
                 offset=(first + at).to_bytes(8, "big"),
             )
-            for at, record in enumerate(request.records)
+            for at, record in enumerate(request.records[repeated:])
         )
         # Only a Workflow Producer has a `sequence`.
         if sequence:
             writer.written[attempt] = _Written(
-                written.first if written else sequence, sequence, stream.last_offset
+                written.first if written else sequence, last, stream.last_offset
             )
         writer.newest = max(writer.newest, attempt)
         stream.expires_at = self._expiry()
