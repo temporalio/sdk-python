@@ -1472,7 +1472,7 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     POLLER_GROUP_ID_FIELD_NUMBER: builtins.int
     POLLER_GROUP_INFOS_FIELD_NUMBER: builtins.int
     POLLER_GROUPS_INFO_FIELD_NUMBER: builtins.int
-    LOCAL_TIMERS_AND_ACTIVITIES_FIELD_NUMBER: builtins.int
+    LOCAL_WORKFLOW_EXECUTION_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """A unique identifier for this task"""
     previous_started_event_id: builtins.int
@@ -1507,7 +1507,7 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
     """This poller group ID identifies the owner of the workflow task awaiting for query response.
     Corresponding RespondQueryTaskCompleted should pass this value for proper routing.
     """
-    local_timers_and_activities: builtins.bool
+    local_workflow_execution: builtins.bool
     """True if the worker may execute opted-in timers and regular Workflow Activities locally while
     processing this Workflow Task. The worker reports local execution in RespondWorkflowTaskCompleted.
     The offer is fixed at task start and applies only to this attempt.
@@ -1637,7 +1637,7 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
         | None = ...,
         poller_groups_info: temporalio.api.taskqueue.v1.message_pb2.PollerGroupsInfo
         | None = ...,
-        local_timers_and_activities: builtins.bool = ...,
+        local_workflow_execution: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1671,8 +1671,8 @@ class PollWorkflowTaskQueueResponse(google.protobuf.message.Message):
             b"backlog_count_hint",
             "history",
             b"history",
-            "local_timers_and_activities",
-            b"local_timers_and_activities",
+            "local_workflow_execution",
+            b"local_workflow_execution",
             "messages",
             b"messages",
             "next_page_token",
@@ -1856,7 +1856,7 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
         """A list of commands generated when driving the workflow code in response to the new task.
         Local execution commands are ordered with ordinary commands and take effect only if this
         completion commits. The worker may use them only if this task advertised
-        local_timers_and_activities. Time offsets on these commands are non-negative
+        local_workflow_execution. Time offsets on these commands are non-negative
         and relative to the started_time of the Workflow Task, not to when the server processes them.
         """
 

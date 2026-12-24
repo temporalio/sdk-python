@@ -65,6 +65,7 @@ class NamespaceInfo(google.protobuf.message.Message):
         STANDALONE_NEXUS_OPERATION_BATCH_OPERATIONS_FIELD_NUMBER: builtins.int
         STANDALONE_NEXUS_OPERATION_NEXUS_HANDLER_CALLBACKS_FIELD_NUMBER: builtins.int
         ACTIVITY_COMPLETION_WITH_START_FIELD_NUMBER: builtins.int
+        LOCAL_WORKFLOW_EXECUTION_FIELD_NUMBER: builtins.int
         eager_workflow_start: builtins.bool
         """True if the namespace supports eager workflow start."""
         sync_update: builtins.bool
@@ -116,6 +117,11 @@ class NamespaceInfo(google.protobuf.message.Message):
         (-- api-linter: core::0140::prepositions=disabled
             aip.dev/not-precedent: Uses the name of the operation. --)
         """
+        local_workflow_execution: builtins.bool
+        """True if the namespace has local execution of timers and activities enabled. This is a
+        precondition only. The server still decides per Workflow Task whether to offer local
+        execution, through PollWorkflowTaskQueueResponse.local_workflow_execution.
+        """
         def __init__(
             self,
             *,
@@ -139,6 +145,7 @@ class NamespaceInfo(google.protobuf.message.Message):
             standalone_nexus_operation_batch_operations: builtins.bool = ...,
             standalone_nexus_operation_nexus_handler_callbacks: builtins.bool = ...,
             activity_completion_with_start: builtins.bool = ...,
+            local_workflow_execution: builtins.bool = ...,
         ) -> None: ...
         def ClearField(
             self,
@@ -149,6 +156,8 @@ class NamespaceInfo(google.protobuf.message.Message):
                 b"async_update",
                 "eager_workflow_start",
                 b"eager_workflow_start",
+                "local_workflow_execution",
+                b"local_workflow_execution",
                 "poller_autoscaling",
                 b"poller_autoscaling",
                 "poller_autoscaling_auto_enroll",

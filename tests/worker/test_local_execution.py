@@ -113,7 +113,7 @@ async def test_local_execution_with_activity_completion_with_start(
         if event.HasField("workflow_task_started_event_attributes")
     ]
     assert len(starts) == 3
-    assert sum(not task.local_timers_and_activities for task in starts) == continuations
+    assert sum(not task.local_workflow_execution for task in starts) == continuations
 
     async with asyncio.timeout(30):
         await temporalio.worker.Replayer(

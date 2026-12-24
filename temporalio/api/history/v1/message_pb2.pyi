@@ -968,7 +968,7 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
     WORKER_VERSION_FIELD_NUMBER: builtins.int
     BUILD_ID_REDIRECT_COUNTER_FIELD_NUMBER: builtins.int
     SESSION_INFO_FIELD_NUMBER: builtins.int
-    LOCAL_TIMERS_AND_ACTIVITIES_FIELD_NUMBER: builtins.int
+    LOCAL_WORKFLOW_EXECUTION_FIELD_NUMBER: builtins.int
     scheduled_event_id: builtins.int
     """The id of the `WORKFLOW_TASK_SCHEDULED` event this task corresponds to"""
     identity: builtins.str
@@ -998,7 +998,7 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
     when rebuilding it from events.
     Deprecated. This field should be cleaned up when versioning-2 API is removed. [cleanup-experimental-wv]
     """
-    local_timers_and_activities: builtins.bool
+    local_workflow_execution: builtins.bool
     """The local execution offer recorded at the start of this Workflow Task attempt.
     Used by the server to restore the offer when it rebuilds mutable state from history.
     Workers read the offer from PollWorkflowTaskQueueResponse, not from history.
@@ -1044,7 +1044,7 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
         | None = ...,
         build_id_redirect_counter: builtins.int = ...,
         session_info: temporalio.api.session.v1.message_pb2.SessionInfo | None = ...,
-        local_timers_and_activities: builtins.bool = ...,
+        local_workflow_execution: builtins.bool = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -1061,8 +1061,8 @@ class WorkflowTaskStartedEventAttributes(google.protobuf.message.Message):
             b"history_size_bytes",
             "identity",
             b"identity",
-            "local_timers_and_activities",
-            b"local_timers_and_activities",
+            "local_workflow_execution",
+            b"local_workflow_execution",
             "request_id",
             b"request_id",
             "scheduled_event_id",
