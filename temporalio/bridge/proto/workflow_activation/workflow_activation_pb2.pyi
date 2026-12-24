@@ -1687,10 +1687,11 @@ class ResolveStreamFlush(google.protobuf.message.Message):
     def failed(self) -> global___StreamFlushFailure:
         """The `FlushStream` failed, for one of these reasons:
 
-        * The Store refused one of the appends whose results this `FlushStream` reports. The
-          failure is the first of those refusals.
-        * The Store refused none of them, and an append has been the oldest pending one of the
-          Stream for the `outage_deadline` of the Store. The reason is `STORE_UNAVAILABLE`.
+        * The Store refused the oldest pending append of the Stream. The failure is that refusal.
+        * The oldest pending append of the Stream had no response for the `outage_deadline` of
+          the Store. The reason is `STORE_UNAVAILABLE`.
+
+        The appends stay pending in both cases, and the next `FlushStream` waits for them again.
         """
 
     def __init__(
@@ -1732,7 +1733,9 @@ class StreamFlushed(google.protobuf.message.Message):
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     last_offset: builtins.bytes
     """The last offset that the Store returned for the run's appends to the Stream before the flush.
-    Empty if the Store returned none.
+    Empty if the Store returned none. Also empty after a replay, for a flush that new Workflow
+    code adds before an append that History has a result for. Core then knows only the offset of
+    a later append, and a reader that starts after that offset would miss Records.
     """
     def __init__(
         self,

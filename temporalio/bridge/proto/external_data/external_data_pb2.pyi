@@ -4,12 +4,10 @@ isort:skip_file
 """
 
 import builtins
-import collections.abc
 import typing
 
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
-import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
@@ -189,9 +187,9 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     * For the result of a `FlushStream`. The marker has the `seq` and the result of the
       `FlushStream`, and replay delivers the result from it.
     * For a Workflow Task completion. The marker has `seq` 0, and lang receives no job for it. It
-      records the watermark of one Stream, which is the `seq` up to which every append to the Stream
-      has a result. Its result is `flushed`. Core records one for each Stream that has an append or
-      an append result that no earlier marker records.
+      records the watermark of one Stream, which is the `seq` up to which the Store wrote every
+      append to the Stream. Its result is `flushed`. Core records one for each Stream that has an
+      append or an append result that no earlier marker records.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -204,7 +202,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     FLUSHED_FIELD_NUMBER: builtins.int
     FAILURE_FIELD_NUMBER: builtins.int
     APPENDED_THROUGH_FIELD_NUMBER: builtins.int
-    REFUSALS_FIELD_NUMBER: builtins.int
     COUNT_FIELD_NUMBER: builtins.int
     SEQ_HASH_FIELD_NUMBER: builtins.int
     seq: builtins.int
@@ -230,8 +227,8 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
 
     In a marker with `seq` 0, the watermark of the Stream.
 
-    If the result is `flushed`, every append to the Stream up to this `seq` has a result, so Core
-    doesn't send those appends again after a replay.
+    If the result is `flushed`, the Store wrote every append to the Stream up to this `seq`, so
+    Core doesn't send those appends again after a replay.
     """
     count: builtins.int
     """The number of appends to the Stream that no earlier marker counts. The marker of a
@@ -255,17 +252,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
 
     @property
     def failure(self) -> global___StreamFailure: ...
-    @property
-    def refusals(
-        self,
-    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
-        global___StreamRefusal
-    ]:
-        """The first refused append of the Stream that no `FlushStream` reported yet. Only a marker with
-        `seq` 0 sets it. Replay restores the refusal, and the next `FlushStream` of the Stream reports
-        it.
-        """
-
     def __init__(
         self,
         *,
@@ -277,7 +263,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
         flushed: global___StreamFlushOffset | None = ...,
         failure: global___StreamFailure | None = ...,
         appended_through: builtins.int = ...,
-        refusals: collections.abc.Iterable[global___StreamRefusal] | None = ...,
         count: builtins.int | None = ...,
         seq_hash: builtins.bytes = ...,
     ) -> None: ...
@@ -313,8 +298,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
             b"failure",
             "flushed",
             b"flushed",
-            "refusals",
-            b"refusals",
             "result",
             b"result",
             "seq",
@@ -337,33 +320,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     ) -> typing.Literal["flushed", "failure"] | None: ...
 
 global___StreamFlushMarkerData = StreamFlushMarkerData
-
-@typing.final
-class StreamRefusal(google.protobuf.message.Message):
-    """One refused append."""
-
-    DESCRIPTOR: google.protobuf.descriptor.Descriptor
-
-    SEQ_FIELD_NUMBER: builtins.int
-    FAILURE_FIELD_NUMBER: builtins.int
-    seq: builtins.int
-    """The `seq` of the refused `AppendToStream`."""
-    @property
-    def failure(self) -> global___StreamFailure: ...
-    def __init__(
-        self,
-        *,
-        seq: builtins.int = ...,
-        failure: global___StreamFailure | None = ...,
-    ) -> None: ...
-    def HasField(
-        self, field_name: typing.Literal["failure", b"failure"]
-    ) -> builtins.bool: ...
-    def ClearField(
-        self, field_name: typing.Literal["failure", b"failure", "seq", b"seq"]
-    ) -> None: ...
-
-global___StreamRefusal = StreamRefusal
 
 @typing.final
 class StreamFlushOffset(google.protobuf.message.Message):
