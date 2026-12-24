@@ -3,19 +3,19 @@
 Workflow code must do the same thing each time it replays, but a Store call is I/O
 whose answer can change. So Workflow code never calls a Store itself:
 
-* An append is a command with no result. Core calls the Store for it immediately,
-  and a pending append doesn't hold the Workflow Task. History has no event for an
-  append. At each Workflow Task completion, Core records which appends of each
-  Stream have a result, in a ``core_stream_flush`` marker with ``seq`` 0. A long
-  series of appends with no await goes to Core before the activation completes, so
-  the Store gets the first ones while Workflow code runs.
-* A flush is a command too. Core resolves it once each append before it has a
-  result, or with ``STORE_UNAVAILABLE`` at an outage, and records the result in a
-  ``core_stream_flush`` marker in History. Only a flush reports a refused append,
-  and a refusal fails no Workflow Task. If the open Workflow Task appended to the
-  Stream, Core reports the refusal in a new one, because the Store can refuse each
-  later append of the open one. A replay takes the result from the marker and
-  doesn't call the Store, so it writes nothing.
+* An append is a command with no result. Core calls the Store for it after the Store
+  wrote each append that the run made to the Stream before it. A pending append
+  doesn't hold the Workflow Task, and History has no event for it. At each Workflow
+  Task completion, Core records the last append of each Stream that the Store wrote,
+  in a ``core_stream_flush`` marker with ``seq`` 0. A long series of appends with no
+  await goes to Core before the activation completes, so the Store gets the first
+  ones while Workflow code runs.
+* A flush is a command too. Core resolves it once the Store wrote each append before
+  it. If the Store refuses the oldest pending one, or has an outage, Core resolves the
+  flush with that failure. The appends stay pending, and Core sends a refused one
+  again. Core records the result in a ``core_stream_flush`` marker in History. A
+  replay takes the result from the marker and doesn't call the Store, so it writes
+  nothing.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
@@ -79,9 +79,6 @@ _STREAM_COMMANDS = ("append_to_stream", "flush_stream")
 
 _T = TypeVar("_T")
 
-_Stream = tuple[str, str]
-"""The Store name and the id of a Stream."""
-
 
 class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     """The Stream calls of one Workflow run. Appends and flushes become Core
@@ -101,10 +98,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self._instance = instance
         self._stream_config = stream_config
         self._submit = submit
-        self._flushes: dict[int, tuple[_Stream, asyncio.Future[StreamFlushed]]] = {}
-        # For each Stream, the first refusal that no flush has raised, and the seq of
-        # the flush that Core resolved with it.
-        self._refusals: dict[_Stream, tuple[int, StreamError]] = {}
+        self._flushes: dict[int, asyncio.Future[StreamFlushed]] = {}
         # The appends in the current completion, and the bytes of their bodies.
         self._held_appends = 0
         self._held_bytes = 0
@@ -172,21 +166,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         flush = instance._add_command().flush_stream
         flush.seq = seq
         flush.stream.id, flush.stream.store = request.stream_ref.id, store.name()
-        stream = (store.name(), request.stream_ref.id)
-        result = instance.create_future()
-        self._flushes[seq] = (stream, result)
-        try:
-            flushed = await _wait(result)
-        except asyncio.CancelledError:
-            # Core resolved the flush in the activation that cancelled the caller. A
-            # refusal then waits for the next flush.
-            if (
-                result.done()
-                and not result.cancelled()
-                and isinstance(refusal := result.exception(), StreamError)
-            ):
-                self._keep(stream, seq, refusal)
-            raise
+        self._flushes[seq] = instance.create_future()
+        flushed = await _wait(self._flushes[seq])
         return _model_from_proto(
             sdk.FlushStreamResponse(last_offset=flushed.last_offset),
             models.FlushStreamResponse,
@@ -250,36 +231,16 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         flush = self._flushes.pop(job.seq, None)
         if flush is None:
             raise RuntimeError(f"Failed finding Stream flush for sequence {job.seq}")
-        stream, future = flush
-        error = (
-            StreamError(job.failed.message, reason=job.failed.reason)
-            if job.HasField("failed")
-            else None
-        )
-        # Core reports a refusal once. If the caller of this flush is gone, the refusal
-        # waits for the next flush of the Stream.
-        if future.done():
-            if error is not None:
-                self._keep(stream, job.seq, error)
+        # Workflow code cancelled the flush. If it failed, its appends are still pending,
+        # and the next flush waits for them.
+        if flush.done():
             return
-        # As in Core, a flush reports the first refusal that no flush reported, and the
-        # later ones count as reported with it.
-        kept = self._refusals.pop(stream, None)
-        if kept is not None:
-            future.set_exception(kept[1])
-        elif error is not None:
-            future.set_exception(error)
+        if job.HasField("failed"):
+            flush.set_exception(
+                StreamError(job.failed.message, reason=job.failed.reason)
+            )
         else:
-            future.set_result(job.flushed)
-
-    def _keep(self, stream: _Stream, seq: int, refusal: StreamError) -> None:
-        # Core reports the appends of an outage again in the next flush, so only a
-        # refusal waits for a caller.
-        if refusal.reason == StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE:
-            return
-        kept = self._refusals.get(stream)
-        if kept is None or seq < kept[0]:
-            self._refusals[stream] = (seq, refusal)
+            flush.set_result(job.flushed)
 
     async def _call_store(
         self,
@@ -399,9 +360,6 @@ class _StreamCommandSender:  # pyright: ignore[reportUnusedClass]
 async def _wait(result: asyncio.Future[_T]) -> _T:
     """Wait for the result of a call. A cancel of the caller ends the wait
     immediately and cancels ``result``.
-
-    Core still resolves a cancelled flush. ``resolve_flush`` keeps a refusal for the
-    next flush and drops any other result.
     """
     try:
         # `await result` would get the cancel of a Local Activity as an Activity

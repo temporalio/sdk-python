@@ -36,7 +36,6 @@ from temporalio.bridge.proto.activity_result import (
 )
 from temporalio.bridge.proto.activity_result import Success as ActivitySuccess
 from temporalio.bridge.proto.workflow_activation import (
-    CancelWorkflow,
     FireTimer,
     InitializeWorkflow,
     RemoveFromCache,
@@ -233,12 +232,7 @@ async def test_stream_payloads_take_the_codec_with_no_context_and_no_storage() -
     assert calls == [("decode", context, 1)] * 2
 
 
-_REFUSALS = [
-    StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND,
-    StreamErrorReason.STREAM_ERROR_REASON_ALREADY_EXISTS,
-    StreamErrorReason.STREAM_ERROR_REASON_EXPIRED,
-    StreamErrorReason.STREAM_ERROR_REASON_FENCED,
-]
+_REFUSAL = StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
 _UNAVAILABLE = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
 _STORE_CALL = "__temporal_stream_store_call"
 
@@ -342,13 +336,9 @@ def _resolve_call(
     job = WorkflowActivationJob()
     if call.operation == "flush":
         job.resolve_stream_flush.seq = seq
-        if call.refusal is not None:
-            job.resolve_stream_flush.failed.reason = call.refusal
-            job.resolve_stream_flush.failed.message = "The Store refused the call"
-        else:
-            job.resolve_stream_flush.flushed.CopyFrom(
-                StreamFlushed(last_offset=b"last%d" % seq)
-            )
+        job.resolve_stream_flush.flushed.CopyFrom(
+            StreamFlushed(last_offset=b"last%d" % seq)
+        )
         return job
 
     job.resolve_activity.seq = seq
@@ -498,7 +488,7 @@ async def test_stream_calls_keep_call_order_and_their_results_in_reverse_jobs(
             _Call("flush", "created"),
             _Call("create", "cancelled", cancel=True),
             _Call("flush", "cancelled-flush", "a", cancel=True),
-            _Call("describe", "refused", "a", refusal=_REFUSALS[0]),
+            _Call("describe", "refused", "a", refusal=_REFUSAL),
         ],
     ]
     _Script.phases, _Script.intercepted, _Script.local_activities = phases, [], []
@@ -579,7 +569,7 @@ async def test_stream_calls_keep_call_order_and_their_results_in_reverse_jobs(
         b"last2",
         "cancelled",
         "cancelled",
-        _REFUSALS[0],
+        _REFUSAL,
     ]
     assert not instance._streams._flushes
     assert selects == [
@@ -598,56 +588,6 @@ async def test_stream_calls_keep_call_order_and_their_results_in_reverse_jobs(
             instance, WorkflowActivationJob(remove_from_cache=RemoveFromCache())
         )
     ).HasField("successful")
-
-
-@pytest.mark.parametrize("replaying", [False, True])
-async def test_a_refusal_that_reaches_a_cancelled_flush_fails_the_next_flush_of_its_stream(
-    replaying: bool,
-) -> None:
-    # Core reports the appends of an outage again in the next flush, so the SDK keeps
-    # no outage.
-    outage = _Call("flush", "s", "a", cancel=True, refusal=_UNAVAILABLE)
-    first = _Call("flush", "s", "a", cancel=True, refusal=_REFUSALS[0])
-    second = _Call("flush", "s", "a", cancel=True, refusal=_REFUSALS[1])
-    other = _Call("flush", "other", "a")
-    refused = _Call("flush", "s", "a", refusal=_REFUSALS[2])
-    last = _Call("flush", "s", "a")
-    flushes = [outage, first, second, other, refused, last]
-    _Script.phases = [
-        [_Call("append", "s", "a", [1]), outage, first, second],
-        flushes[3:],
-    ]
-    _Script.intercepted, _Script.local_activities = [], []
-    instance = _new_instance(
-        _ScriptWorkflow, temporalio.streams.StreamConfig([MemoryStreamStore(name="a")])
-    )
-    completion = await _activate(
-        instance,
-        WorkflowActivationJob(initialize_workflow=InitializeWorkflow()),
-        replaying=replaying,
-    )
-    assert [
-        command.flush_stream.seq
-        for command in completion.successful.commands
-        if command.HasField("flush_stream")
-    ] == [1, 2, 3, 4, 5, 6]
-    # Core answers in command order. As in Core, a flush reports the first refusal
-    # that no flush reported, and the later ones count as reported with it.
-    completion = await _activate(
-        instance,
-        *(_resolve_call(call, seq) for seq, call in enumerate(flushes, 1)),
-        replaying=replaying,
-    )
-    [command] = completion.successful.commands
-    assert command.HasField("complete_workflow_execution")
-    assert [call.outcome for call in flushes] == [
-        "cancelled",
-        "cancelled",
-        "cancelled",
-        b"last4",
-        _REFUSALS[0],
-        b"last6",
-    ]
 
 
 @workflow.defn
@@ -773,49 +713,6 @@ async def test_an_activation_hands_its_stream_commands_to_core_at_each_threshold
                     "start_timer",
                 ]
                 handed.clear()
-
-
-@workflow.defn
-class _FlushAfterCancelWorkflow:
-    @workflow.run
-    async def run(self) -> list[Any]:
-        stream = temporalio.streams.workflow.get_stream(ModelRef[int](id="s"))
-        stream.append(1)
-        outcomes: list[Any] = []
-        try:
-            outcomes.append((await stream.flush()).last_offset)
-        except asyncio.CancelledError:
-            outcomes.append("cancelled")
-        try:
-            outcomes.append((await stream.flush()).last_offset)
-        except StreamError as err:
-            outcomes.append(err.reason)
-        return outcomes
-
-
-@pytest.mark.parametrize("cancel_first", [False, True])
-async def test_a_cancel_in_the_activation_of_a_refusal_leaves_it_to_the_next_flush(
-    cancel_first: bool,
-) -> None:
-    instance = _new_instance(
-        _FlushAfterCancelWorkflow,
-        temporalio.streams.StreamConfig([MemoryStreamStore(name="a")]),
-    )
-    await _activate(
-        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
-    )
-    refused = _Call("flush", "s", refusal=_REFUSALS[0])
-    cancel = WorkflowActivationJob(cancel_workflow=CancelWorkflow())
-    # Python applies every job of an activation before the cancelled caller runs.
-    jobs = [cancel, _resolve_call(refused, 1)]
-    await _activate(instance, *(jobs if cancel_first else reversed(jobs)))
-    completion = await _activate(instance, _resolve_call(_Call("flush", "s"), 2))
-    [command] = completion.successful.commands
-    payload = command.complete_workflow_execution.result
-    assert temporalio.converter.PayloadConverter.default.from_payload(payload) == [
-        "cancelled",
-        _REFUSALS[0],
-    ]
 
 
 @workflow.defn
