@@ -323,7 +323,7 @@ async def _call_method(
     ``STORE_UNAVAILABLE``. A response of the wrong type becomes ``STORE_CORRUPT``.
     """
     task = asyncio.current_task()
-    # A task that caught an earlier cancel keeps its count above zero.
+    # A task that caught a cancel before this call keeps its count above zero.
     cancels = task.cancelling() if task else 0
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
@@ -507,8 +507,8 @@ _create_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
 
 @contextlib.contextmanager
 def _create_call() -> Iterator[None]:  # pyright: ignore[reportUnusedFunction]
-    """Give one create call one request id, so the Store writes a resend of an
-    interceptor once.
+    """Give one create call one request id, so the Store creates the Stream once if an
+    interceptor retries the call.
     """
     token = _create_request_id.set(str(uuid.uuid4()))
     try:
@@ -608,9 +608,9 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         Producer reports the result.
 
         ``rpc_timeout`` bounds the Store call of the append. When it runs out, the
-        SDK drops this append and each later pending append of its Producer to the
-        Stream, the newest first, as for a cancelled flush. The next flush
-        reports the drop.
+        SDK drops this append, and each pending append that its Producer made to the
+        Stream after this one. It drops the newest first, as for a cancelled flush. The
+        next flush reports the drop.
         """
         stream_config = _stream_config(self._client)
         store = stream_config._store_for(request.stream_ref, self._client.namespace)
@@ -708,7 +708,7 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
 
 @dataclasses.dataclass(eq=False)
 class _Call:
-    """One append of a line, from its call until a flush takes its result."""
+    """One append of a line, from its call until the line takes its result."""
 
     seq: int
     encode: Callable[[], Coroutine[Any, Any, AppendRecordsRequest]]
@@ -738,22 +738,22 @@ class _Line:
     Activities.
 
     The Store gets each append immediately, in call order, and no append waits for
-    an earlier one. A flush waits until each append before it has a result. It reports
-    the first failure among the appends that no flush reported, or else the last
-    offset of the line. A refusal doesn't stop the later appends.
+    the ones before it. A flush waits until each append before it has a result. It
+    reports the first failure among them that no flush reported, or else the last
+    offset of the line. A refusal doesn't stop the appends after it.
 
-    The appends wait for the Store until it answers. A cancelled flush drops every
-    pending append of the line. An append whose ``rpc_timeout`` runs out drops itself
-    and every later pending append. The line drops them the newest first, so the
-    Store doesn't write an append without the earlier ones. The next flush reports
+    An append stays pending until the Store responds. If a flush is cancelled, the line
+    drops all its pending appends. If the ``rpc_timeout`` of an append runs out, the
+    line drops that append and the pending ones after it. It drops the newest first, so
+    the Store doesn't write an append without the ones before it. The next flush reports
     the drop.
     """
 
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._next_seq = 1
-        # The appends that no flush took the result of, in call order. Results leave
-        # from the front only, so the flushes get them in call order.
+        # The appends whose result the line hasn't taken yet, in call order. The line
+        # takes results only from the front, so the flushes get them in call order.
         self._calls: collections.deque[_Call] = collections.deque()
         # The appends that wait for the codec before their Store call.
         self._unstarted: collections.deque[_Call] = collections.deque()
@@ -884,7 +884,7 @@ class _Line:
         try:
             self._resolve(call, await call.write(append))
         except asyncio.CancelledError:
-            # The end of asyncio.run, for one, cancels the call. A dropped call
+            # For example, the end of asyncio.run cancels the call. A dropped call
             # already has its result.
             self._resolve(
                 call,
@@ -914,7 +914,7 @@ class _Line:
         if since is not None and since.result is not None:
             return
         # Cancel the newest first, so the Store doesn't write an append without the
-        # earlier ones.
+        # ones before it.
         for call in reversed(self._calls):
             if call.result is None:
                 if call.task is not None:
@@ -953,8 +953,8 @@ class _Line:
                 )
 
     def _abandon(self, flush: _Flush) -> None:
-        """Leave the failure of a flush whose caller didn't get it to the next flush.
-        As in Core, the later failures count as reported with it.
+        """Give the failure of a flush whose caller didn't get it to the next flush.
+        That flush reports only this failure, even if an append after it failed too.
         """
         if flush in self._flushes:
             at = self._flushes.index(flush)

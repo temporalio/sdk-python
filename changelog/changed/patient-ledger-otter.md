@@ -1,1 +1,1 @@
-A Stream Store recognizes each Record of Workflow code that a replay sends again by its position, and refuses a batch after a missing Record with `STREAM_ERROR_REASON_OUT_OF_SEQUENCE`. `MemoryStreamStore` follows this rule and remembers no request ids of appends.
+When a replay sends a Record of Workflow code again, a Stream Store recognizes the Record by its position. The Store refuses a batch after a missing Record with `STREAM_ERROR_REASON_OUT_OF_SEQUENCE`. `MemoryStreamStore` follows this rule and remembers no request ids of appends.

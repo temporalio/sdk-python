@@ -116,14 +116,14 @@ class StreamStore(ABC):
           ``request_id`` identifies the batch. Remember the request ids of the batches
           that the Store can still send again, with their responses. A Store that never
           sends a request again needs none.
-        * A Workflow replays, such as on a new Worker, and Core sends the Records again
-          that have no result in History. They have the same Producer, attempt and
-          positions as in the first run, but a replay can group them in other batches.
+        * After a replay, such as on a new Worker, Core again sends the Records that have
+          no result in History. They have the same Producer, attempt and positions
+          as in the first run, but a replay can group them in other batches.
           This can be long after the first try, so the positions identify the Records,
           not the ``request_id``.
-        * Core sends the Records of the oldest append of Workflow code again after this
-          method raised an error for their batch. If that batch had more appends, the
-          new one has another ``request_id``.
+        * If this method raises an error for a batch of Workflow code, Core sends the
+          Records of the oldest append in the batch again. If the batch had more
+          appends, the new batch has another ``request_id``.
 
         No other caller sends an append again. An empty request id matches no batch.
 
@@ -182,14 +182,14 @@ class StreamStore(ABC):
           ``request_id`` and not its positions, because Core sends the same Records
           again.
         * Outage: keep the waiting calls and retry them, so that they stay pending
-          until the Store answers. If the Store gave up instead, the later calls
+          until the Store responds. If the Store gave up instead, the calls after them
           could reach the Stream first. So Workflow code gets ``STORE_CORRUPT``
           for an append that raises ``STORE_UNAVAILABLE`` or an exception that
           isn't a :py:class:`temporalio.streams.StreamError`.
         * Drop: if the SDK cancels a call, don't write it, unless the Store already
           sent the request for it. When the SDK drops several calls, it cancels the
-          newest call first, so the Store doesn't write a later call without the
-          earlier ones.
+          newest call first, so the Store doesn't write a call without the ones before
+          it.
 
         A Store that doesn't batch can queue each call for its Stream before its first
         ``await``, and keep the call in that queue while it retries.
@@ -339,9 +339,9 @@ class StreamConfig:
     with the cause ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``, and Workflow code gets
     no error.
 
-    A Worker keeps the Stream config of the client that it was created with for the
-    Stream calls of Workflow code. A client that replaces the Worker's client changes
-    only the Stream calls of Activity code, so give it the same Stream config.
+    For the Stream calls of Workflow code, a Worker keeps the Stream config of the
+    client that it was created with. If you replace the Worker's client, only the Stream
+    calls of Activity code change, so give the new client the same Stream config.
 
     .. warning::
         This API is experimental and subject to change.
@@ -364,11 +364,12 @@ class StreamConfig:
     Return an instance from :py:attr:`stores`. Several Stores need a selector.
     Without one, the only Store gets these calls.
 
-    A replay of Workflow code calls the selector again. So return the same Store
-    for the same call. Clients and Workflow code both call the selector, Workflow
-    code on the Worker's Workflow threads, so make it thread-safe, and don't block
-    or do I/O in it. Replayed appends fail if the selected Store differs from
-    History.
+    A replay of Workflow code calls the selector again, so return the same Store for
+    the same call. If the Store of an append or a flush differs from the one in History,
+    the replay fails.
+
+    Clients call the selector, and Workflow code calls it on the Worker's Workflow
+    threads. So make it thread-safe, and don't block or do I/O in it.
     """
 
     max_record_bytes: int = 1536 * 1024

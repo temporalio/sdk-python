@@ -346,8 +346,8 @@ async def encode_completion(
 ) -> temporalio.converter._extstore.StorageOperationMetrics:
     """Encode all payloads in the completion.
 
-    The Record bodies of Stream commands are encoded with
-    ``context_free_data_converter``, which must have no serialization context.
+    ``context_free_data_converter`` encodes the Record bodies of Stream commands. It
+    must have no serialization context.
 
     Returns:
         Metrics from any external storage store operations that occurred.

@@ -53,7 +53,7 @@ class WorkerStreams:
     of the Stream config, or ``None`` with no Stream config."""
     default_workflow_store_config: tuple[int, int] | None
     """The ``outage_deadline`` in milliseconds and the ``max_pending_append_bytes`` of
-    each Store with no Workflow Store config of its own, or ``None`` for Core's
+    each Store that isn't in :py:attr:`workflow_store_configs`, or ``None`` for Core's
     defaults."""
     workflow_store_configs: Sequence[tuple[str, tuple[int, int]]]
     """The Workflow Store configs of single Stores, by Store name, in the form of

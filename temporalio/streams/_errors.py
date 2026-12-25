@@ -33,9 +33,10 @@ class StreamError(ApplicationError):
     A Store outage during a create or a describe raises :exc:`RuntimeError` instead.
 
     ``STREAM_ERROR_REASON_OUT_OF_SEQUENCE`` is about a batch of Workflow code that
-    doesn't continue the Records that the Store wrote for its Workflow Task attempt.
-    It leaves a gap after the last one, or it starts before the first one. The Store
-    didn't write the batch.
+    leaves a gap after the last Record that the Store wrote for its Workflow Task
+    attempt, or that starts before the first one. For example, the Store wrote Records
+    2 to 4, and the batch starts at Record 6 or at Record 1. The Store didn't write the
+    batch.
 
     .. warning::
         This API is experimental and subject to change.

@@ -459,8 +459,8 @@ async def test_a_client_append_calls_the_store_at_once_and_a_flush_reports_the_f
     stream.append(3)
     flushing = asyncio.create_task(stream.flush())
     await third.wait()
-    # Each append reached the Store before the first one has its answer, and the
-    # flush waits for that answer.
+    # Each append reached the Store before the Store responded to the first one, and
+    # the flush waits for that response.
     assert [type(request) for request in store.requests] == [
         proto.CreateStreamRequest,
         *[proto.AppendRecordsRequest] * 3,
@@ -481,7 +481,7 @@ async def test_a_client_append_calls_the_store_at_once_and_a_flush_reports_the_f
 class _ModelAppend:
     seq: int
     answer_at: float | None
-    """When the Store answers, or ``None`` for a Store call that hangs."""
+    """When the Store responds, or ``None`` for a Store call that hangs."""
     timeout_at: float | None
     """When the ``rpc_timeout`` of the append runs out, or ``None`` for none."""
     refused: bool
@@ -514,8 +514,8 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
 
     async def script(rng: random.Random) -> None:
         loop = asyncio.get_running_loop()
-        # Steps come at whole seconds plus ticks. Answers and timeouts of appends come
-        # a quarter and three quarters later, so none coincide.
+        # Steps come at whole seconds plus ticks. Store responses come at a quarter past
+        # a second and timeouts at three quarters, so none coincide.
         tick = 1 / 1024
         delays: dict[int, tuple[float | None, bool]] = {}
         store_calls: list[tuple[int, float]] = []
@@ -686,7 +686,8 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
                 )
             await asyncio.sleep(tick)
         advance(loop.time())
-        # The cancel of a last flush after every answer ends what still waits.
+        # The sleep lets each remaining response and timeout come. Then the cancel of a
+        # last flush drops the appends that hang.
         start_flush()
         await asyncio.sleep(100)
         advance(loop.time())

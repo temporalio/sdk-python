@@ -654,7 +654,7 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
         bodies
     )
 
-    # The codec refuses a body that it encoded with another context
+    # The codec rejects a body that it encoded with another context
     stream = client.get_stream(StreamRef[int](id="bodies"))
     page = await stream.read_page(max_records=len(bodies))
     assert [record.body for record in page.records] == bodies
@@ -918,11 +918,11 @@ async def test_workflow_appends_and_a_flush_keep_call_order_and_replay(
         workflows=[_AppendFlushWorkflow], stream_config=client._config["stream_config"]
     )
     await replayer.replay_workflow(ran.history)
-    # The replay takes the flush answer from History and calls no Store.
+    # The replay takes the flush result from History and calls no Store.
     assert len(store.calls) == calls
     page = await client.get_stream(StreamRef[int](id="ordered")).read_page()
     assert [record.body for record in page.records] == [1, 2, 3, 4]
-    # The flush answers for the appends before it, not for the later one.
+    # The flush returns the offset of the last append before it, not of the one after.
     assert ran.result == page.records[2].offset.hex()
 
 
@@ -969,7 +969,7 @@ async def test_a_create_in_a_later_run_of_the_chain_is_the_same_create(
     client: Client,
 ) -> None:
     store = FaultStore()
-    # The Store loses the answer of the first create of each run, so the Workflow Task
+    # The Store loses the response to the first create of each run, so the Workflow Task
     # fails after its create ran, and its next attempt makes the create again.
     faults = [loses_answer(), lambda call: call(), loses_answer()]
     store.faults["create_stream"].extend(faults)
