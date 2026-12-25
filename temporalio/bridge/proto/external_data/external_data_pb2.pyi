@@ -184,12 +184,12 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
 
     Core records this marker in two cases:
 
-    * For the result of a `FlushStream`. The marker has the `seq` and the result of the
-      `FlushStream`, and replay delivers the result from it.
-    * For a Workflow Task completion. The marker has `seq` 0, and lang receives no job for it. It
-      records the watermark of one Stream, which is the `seq` up to which the Store wrote every
-      append to the Stream. Its result is `flushed`. Core records one for each Stream that has an
-      append or an append result that no earlier marker records.
+    * A `FlushStream` resolves. The marker has the `seq` and the result of the `FlushStream`, and
+      replay delivers the result from it.
+    * Core completes a Workflow Task. The marker has `seq` 0 and a `flushed` result, and lang
+      receives no job for it. It records the watermark of one Stream, which is the `seq` up to which
+      the Store wrote every append to the Stream. Core records one marker for each Stream that has an
+      append or an append result that no marker before it records.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -202,7 +202,7 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     FAILURE_FIELD_NUMBER: builtins.int
     APPENDED_THROUGH_FIELD_NUMBER: builtins.int
     COUNT_FIELD_NUMBER: builtins.int
-    SEQ_HASH_FIELD_NUMBER: builtins.int
+    APPEND_HASH_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """The `seq` of the `FlushStream` command, or 0 for the marker of a Workflow Task completion."""
     stream_id: builtins.str
@@ -226,18 +226,19 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     Core doesn't send those appends again after a replay.
     """
     count: builtins.int
-    """The number of appends to the Stream that no earlier marker counts. The marker of a
+    """The number of appends to the Stream that no marker before this one counts. The marker of a
     `FlushStream` counts them up to `appended_through`, and a marker with `seq` 0 counts them up
     to the completion.
 
     Replay fails as nondeterministic if Workflow code issued a different number of appends.
     """
-    seq_hash: builtins.bytes
-    """A 64-bit FNV-1a hash of the `seq` of each append that `count` counts, in issue order. Each
-    `seq` is hashed as 4 little-endian bytes, and the hash is stored as 8 bytes, most significant
-    first.
+    append_hash: builtins.bytes
+    """A 64-bit FNV-1a hash of the appends that `count` counts, in issue order. Core hashes the `seq`
+    and the number of Records of each append, each as 4 little-endian bytes. It stores the hash as
+    8 bytes with the most significant byte first.
 
-    Replay fails as nondeterministic if Workflow code issued different appends to the Stream.
+    Replay fails as nondeterministic if Workflow code issued different appends to the Stream, or
+    an append with another number of Records.
     """
     @property
     def flushed(self) -> global___StreamFlushOffset:
@@ -258,7 +259,7 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
         failure: global___StreamFailure | None = ...,
         appended_through: builtins.int = ...,
         count: builtins.int | None = ...,
-        seq_hash: builtins.bytes = ...,
+        append_hash: builtins.bytes = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -282,6 +283,8 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
             b"_count",
             "activation_index",
             b"activation_index",
+            "append_hash",
+            b"append_hash",
             "appended_through",
             b"appended_through",
             "count",
@@ -294,8 +297,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
             b"result",
             "seq",
             b"seq",
-            "seq_hash",
-            b"seq_hash",
             "store",
             b"store",
             "stream_id",

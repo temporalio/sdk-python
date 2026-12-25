@@ -1734,9 +1734,11 @@ class StreamFlushed(google.protobuf.message.Message):
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     last_offset: builtins.bytes
     """The last offset that the Store returned for the run's appends to the Stream before the flush.
-    Empty if the Store returned none. Also empty after a replay, for a flush that new Workflow
-    code adds before an append that History has a result for. Core then knows only the offset of
-    a later append, and a reader that starts after that offset would miss Records.
+    Empty if the Store returned none.
+
+    If new Workflow code adds a flush before an append that History has a result for, the offset
+    is also empty after a replay. Core then knows only the offset of an append after the flush,
+    and a reader that starts after that offset would miss Records.
     """
     def __init__(
         self,

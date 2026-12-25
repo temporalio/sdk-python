@@ -1970,15 +1970,17 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 class AppendToStream(google.protobuf.message.Message):
     """Appends Records to a Stream.
 
-    Core sends the appends of the run to the Stream in order, one Store call at a time, and doesn't
-    wait for the result. If the Store refuses the append, Core keeps it and sends it again. The
-    append has no separate History event, and lang receives no job for it. A later `FlushStream`
-    tells Workflow code whether the Store wrote the Records. Core doesn't wait for a pending append
-    when a command ends the Workflow.
+    Core sends the appends of the run to the Stream in order, one Store call at a time. If the Store
+    refuses the append, Core keeps it and sends it again. The append has no separate History event,
+    and lang receives no job for it. A `FlushStream` after the append tells Workflow code whether the
+    Store wrote the Records.
+
+    Core completes the Workflow Task without waiting for the append. When a command ends the
+    Workflow, Core doesn't wait for a pending append either.
 
     Lang can also send this command before it completes the activation, with the Worker's
-    `submit_stream_commands` call. The command fails the Workflow Task in a run with Workflow Task
-    chunking on.
+    `submit_stream_commands` call. If the run has Workflow Task chunking on, Core fails the Workflow
+    Task for this command.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -2031,8 +2033,9 @@ class FlushStream(google.protobuf.message.Message):
 
     The `FlushStream` fails if the Store refuses the oldest pending append of the Stream, or if that
     append has no response for the `outage_deadline` of the Store. The appends stay pending in both
-    cases, and Core sends a refused append again. Like `AppendToStream`, the command fails the
-    Workflow Task in a run with Workflow Task chunking on.
+    cases, and Core sends a refused append again.
+
+    If the run has Workflow Task chunking on, Core fails the Workflow Task for this command.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
