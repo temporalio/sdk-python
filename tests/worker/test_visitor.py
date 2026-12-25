@@ -577,7 +577,11 @@ async def test_bridge_encoding():
     )
 
     await temporalio.bridge.worker.encode_completion(
-        comp, data_converter, True, storage_concurrency_limit=1
+        comp,
+        data_converter,
+        True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=data_converter,
     )
 
     cmd = comp.successful.commands[0]

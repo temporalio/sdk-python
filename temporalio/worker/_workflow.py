@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import dataclasses
+import functools
 import logging
 import os
 import sys
@@ -18,6 +19,7 @@ import temporalio.api.common.v1
 import temporalio.api.enums.v1
 import temporalio.bridge.proto.common
 import temporalio.bridge.proto.workflow_activation
+import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.proto.workflow_completion
 import temporalio.bridge.runtime
 import temporalio.bridge.worker
@@ -26,6 +28,7 @@ import temporalio.converter
 import temporalio.converter._extstore
 import temporalio.converter._serialization_context
 import temporalio.exceptions
+import temporalio.streams
 import temporalio.workflow
 from temporalio.bridge.worker import PollShutdownError
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
@@ -52,6 +55,7 @@ from ._workflow_instance import (
     WorkflowRunner,
     _WorkflowExternFunctions,
 )
+from ._workflow_streams import _StreamCommandSender
 
 logger = logging.getLogger(__name__)
 
@@ -137,6 +141,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
         encode_headers: bool,
         max_workflow_task_external_storage_concurrency: int,
         default_workflow_logic_flags: frozenset[_WorkflowLogicFlag] | None = None,
+        stream_config: temporalio.streams.StreamConfig | None = None,
     ) -> None:
         # Debug mode is enabled if specified or if the TEMPORAL_DEBUG env var is truthy
         debug_mode = debug_mode or bool(os.environ.get("TEMPORAL_DEBUG"))
@@ -196,6 +201,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             )
         )
 
+        self._stream_config = stream_config
         self._workflow_failure_exception_types = workflow_failure_exception_types
         self._patch_activation_callback = patch_activation_callback
         self._running_workflows: dict[str, _RunningWorkflow] = {}
@@ -441,8 +447,13 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 )
             if not workflow:
                 assert init_job
+                stream_commands = _StreamCommandSender(
+                    functools.partial(self._submit_stream_commands, act.run_id)
+                )
                 workflow = _RunningWorkflow(
-                    self._create_workflow_instance(act, init_job), workflow_id
+                    self._create_workflow_instance(act, init_job, stream_commands),
+                    workflow_id,
+                    stream_commands,
                 )
                 self._running_workflows[act.run_id] = workflow
 
@@ -471,6 +482,8 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                     raise
 
                 if not completed:
+                    if workflow.stream_commands:
+                        workflow.stream_commands.close()
                     # Cancel only work the executor hasn't started. If it has
                     # started, keep its wrapper awaitable for safe eviction.
 
@@ -531,6 +544,22 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 workflow_context=workflow_context,
             )
 
+        # Core must have the commands that the activation handed off before it gets the
+        # completion.
+        if workflow and workflow.stream_commands:
+            try:
+                await workflow.stream_commands.sent()
+            except Exception as err:
+                logger.exception(
+                    "Failed handing Stream commands to Core on workflow with run ID %s",
+                    act.run_id,
+                )
+                # A failure of the activation came first, so it stays.
+                if not completion.HasField("failed"):
+                    completion.failed.failure.message = (
+                        f"Failed handing Stream commands to Core: {err}"
+                    )
+
         upload_metrics = temporalio.converter._extstore.StorageOperationMetrics()
         try:
             upload_metrics = await temporalio.bridge.worker.encode_completion(
@@ -538,6 +567,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
                 data_converter,
                 encode_headers=self._encode_headers,
                 storage_concurrency_limit=self._max_workflow_task_external_storage_concurrency,
+                context_free_data_converter=self._data_converter,
             )
         except Exception as err:
             logger.exception(
@@ -580,6 +610,16 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             logger.exception(
                 "Failed completing activation on workflow with run ID %s", act.run_id
             )
+
+    async def _submit_stream_commands(
+        self,
+        run_id: str,
+        commands: Sequence[temporalio.bridge.proto.workflow_commands.WorkflowCommand],
+    ) -> None:
+        await temporalio.bridge.worker.encode_stream_bodies(
+            commands, self._data_converter
+        )
+        self._bridge_worker().submit_stream_commands(run_id, commands)
 
     async def _handle_cache_eviction(
         self,
@@ -744,6 +784,7 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
         self,
         act: temporalio.bridge.proto.workflow_activation.WorkflowActivation,
         init: temporalio.bridge.proto.workflow_activation.InitializeWorkflow,
+        stream_commands: _StreamCommandSender,
     ) -> WorkflowInstance:
         # Get the definition
         defn = self._workflows.get(init.workflow_type, self._dynamic_workflow)
@@ -828,6 +869,8 @@ class _WorkflowWorker:  # type:ignore[reportUnusedClass]
             nexus_serialization_context=temporalio.converter._serialization_context._propagated_nexus_serialization_context(
                 init
             ),
+            stream_config=self._stream_config,
+            submit_stream_commands=stream_commands,
         )
         if defn.sandboxed:
             return self._workflow_runner.create_instance(det)
@@ -938,9 +981,11 @@ class _RunningWorkflow:
         self,
         instance: WorkflowInstance,
         workflow_id: str,
+        stream_commands: _StreamCommandSender | None = None,
     ):
         self.instance = instance
         self.workflow_id = workflow_id
+        self.stream_commands = stream_commands
         self.deadlocked_activation_task: Awaitable | None = None
         self._deadlock_can_be_interrupted_lock = threading.Lock()
         self._deadlock_can_be_interrupted = False

@@ -1,6 +1,7 @@
 """Tests of the memory Stream Store."""
 
 import asyncio
+import collections
 import random
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
@@ -16,13 +17,17 @@ import temporalio.api.common.v1
 import temporalio.api.enums.v1
 import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1
+import temporalio.client._stream_store
 import temporalio.streams
 import temporalio.testing
-from tests.helpers.streams import failure_note, run_with_virtual_clock
+from tests.helpers.streams import FaultStore, failure_note, run_with_virtual_clock
 
 _NOT_FOUND = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
 _EXPIRED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_EXPIRED
 _FENCED = temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED
+_OUT_OF_SEQUENCE = (
+    temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OUT_OF_SEQUENCE
+)
 _CALL = temporalio.streams.StreamStoreCallContext()
 
 # The attempts of each attempt message, earliest first. Where a later attempt wins on
@@ -106,22 +111,16 @@ def _writer(rng: random.Random, same: _Writer | None = None) -> _Writer:
 
 
 @dataclass
-class _ModelBatch:
-    writer: _Writer
-    request_id: str
-    response: temporalio.api.streamservice.v1.AppendRecordsResponse
-
-
-@dataclass
 class _ModelStream:
     request_id: str
     records: list[temporalio.api.stream.v1.StreamRecord] = field(default_factory=list)
-    batches: list[_ModelBatch] = field(default_factory=list)
+    origins: list[tuple[_Writer, int]] = field(default_factory=list)
+    """The writer of each Record, and its position in the Workflow Task attempt or 0."""
 
     def fenced(self, writer: _Writer) -> bool:
         return any(
-            batch.writer.ids == writer.ids and batch.writer.rank > writer.rank
-            for batch in self.batches
+            other.ids == writer.ids and other.rank > writer.rank
+            for other, _ in self.origins
         )
 
 
@@ -130,7 +129,6 @@ class _Model:
     """A plain model of the ``StreamStore`` rules. It keeps every write, and gives
     the answer that a Store must give."""
 
-    resend_window: int
     fence: bool
     streams: dict[str, _ModelStream] = field(default_factory=dict)
 
@@ -156,22 +154,28 @@ class _Model:
         self,
         request: temporalio.api.streamservice.v1.AppendRecordsRequest,
         writer: _Writer,
-        request_id: str,
     ) -> Any:
         stream = self.streams.get(request.stream_id)
         if stream is None:
             return _NOT_FOUND
-        own = [batch for batch in stream.batches if batch.writer.ids == writer.ids]
-        for batch in own[len(own) - min(len(own), self.resend_window) :]:
-            if request_id and (batch.writer.rank, batch.request_id) == (
-                writer.rank,
-                request_id,
-            ):
-                return batch.response
         if self.fence and stream.fenced(writer):
             return _FENCED
+        sequence = request.sequence
+        written = {
+            position: record.offset
+            for (other, position), record in zip(stream.origins, stream.records)
+            if position and other == writer
+        }
+        if written and not {sequence - 1, sequence} & written.keys():
+            return _OUT_OF_SEQUENCE
         response = temporalio.api.streamservice.v1.AppendRecordsResponse()
-        for record in request.records:
+        for at, record in enumerate(request.records):
+            position = sequence + at if sequence else 0
+            if position in written:
+                # Only the last Record of the attempt has an offset that a Store keeps.
+                last = position == max(written)
+                response.last_offset = written[position] if last else b""
+                continue
             offset = (len(stream.records) + 1).to_bytes(8, "big")
             response.last_offset = offset
             stream.records.append(
@@ -179,7 +183,7 @@ class _Model:
                     producer=request.producer, body=record.body, offset=offset
                 )
             )
-        stream.batches.append(_ModelBatch(writer, request_id, response))
+            stream.origins.append((writer, position))
         return response
 
     def read(self, request: temporalio.api.streamservice.v1.ReadRecordsRequest) -> Any:
@@ -214,7 +218,7 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
     )
 
     async def append(
-        task_id: int, started: int, attempt: int
+        task_id: int, started: int, attempt: int, sequence: int
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         request = temporalio.api.streamservice.v1.AppendRecordsRequest(
             stream_id="s",
@@ -223,6 +227,7 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
                     body=temporalio.api.common.v1.Payload()
                 )
             ],
+            sequence=sequence,
         )
         producer = request.producer.workflow
         producer.namespace, producer.workflow_id, producer.run_id = "ns", "wf", "run"
@@ -231,29 +236,43 @@ async def test_workflow_attempt_fencing_is_scoped_to_each_task() -> None:
         producer.attempt.attempt = attempt
         return await store.append_records(request, request_id="", context=_CALL)
 
-    await append(0, 11, 2)
-    await append(11, 19, 1)
+    await append(0, 11, 2, 1)
+    await append(11, 19, 1, 1)
     # A late write of the first task competes only with that task's attempts, so the
     # second task doesn't fence it.
-    await append(0, 11, 2)
-    assert await _answer(append(0, 3, 1)) == _FENCED
+    await append(0, 11, 2, 2)
+    assert await _answer(append(0, 3, 1, 1)) == _FENCED
 
 
-async def test_the_memory_store_keeps_the_rules_of_the_redis_store() -> None:
+async def test_the_memory_store_keeps_the_rules_of_a_stream_store() -> None:
     for seed in range(150):
         with failure_note(f"seed {seed}"):
             await _store_script(random.Random(seed))
 
 
 async def _store_script(rng: random.Random) -> None:
-    model = _Model(resend_window=rng.randrange(1, 4), fence=rng.random() < 0.5)
-    store = temporalio.testing.MemoryStreamStore(
-        resend_window=model.resend_window, fence=model.fence
-    )
+    model = _Model(fence=rng.random() < 0.5)
+    store = temporalio.testing.MemoryStreamStore(fence=model.fence)
     appends: list[
-        tuple[temporalio.api.streamservice.v1.AppendRecordsRequest, _Writer, str]
+        tuple[temporalio.api.streamservice.v1.AppendRecordsRequest, _Writer]
     ] = []
+    # Core counts the Records of each Workflow Task attempt to each Stream, also the
+    # ones that never reach the Store.
+    issued: collections.Counter[tuple[str, tuple[str | int, ...], int]] = (
+        collections.Counter()
+    )
     writers: list[_Writer] = []
+    # The SDK makes concurrent appends, so the appends between two other calls run as
+    # tasks, in the order of their calls. Some are cancelled before they start.
+    started: list[tuple[asyncio.Task[Any], Any, Message]] = []
+
+    async def settle() -> None:
+        await asyncio.gather(*(task for task, _, _ in started), return_exceptions=True)
+        for task, expected, request in started:
+            answer = "cancelled" if task.cancelled() else await _answer(task)
+            assert answer == expected, f"{request}"
+        started.clear()
+
     for step in range(50):
         stream_id = rng.choice("xy")
         # Most writes come from another attempt of a Producer that the script already has.
@@ -271,34 +290,51 @@ async def _store_script(rng: random.Random) -> None:
                     ),
                 )
                 request_id = rng.choice(["", "r1", "r2"])
+                await settle()
                 expected = model.create(request, request_id)
                 answer = await _answer(
                     store.create_stream(request, request_id=request_id, context=_CALL)
                 )
             case "append" | "again" as op:
+                # An attempt often appends to one Stream several times in a row.
+                if appends and rng.random() < 0.5:
+                    stream_id, writer = appends[-1][0].stream_id, appends[-1][1]
                 request = temporalio.api.streamservice.v1.AppendRecordsRequest(
                     stream_id=stream_id, producer=writer.producer
                 )
-                request_id = rng.choice(["", "r1", "r2", "r3"])
                 if op == "again" and appends:
                     # A late or a repeated try has the Producer, the attempt and the
-                    # request id of an earlier append, and it may have other Records.
-                    earlier, writer, request_id = rng.choice(appends)
+                    # sequence of an earlier append. A replay can group the Records in
+                    # another way, so the number of Records can differ.
+                    earlier, writer = rng.choice(appends)
                     request.CopyFrom(earlier)
                     del request.records[:]
                 # The SDK refuses a batch with no Record before a Store gets it.
-                for _ in range(rng.randrange(1, 3)):
+                count = rng.randrange(1, 5)
+                if not request.sequence and writer.ids[0] == "workflow":
+                    attempt = (stream_id, writer.ids, writer.rank)
+                    request.sequence = issued[attempt] + 1
+                    issued[attempt] += count
+                for at in range(count):
+                    position = request.sequence + at if request.sequence else 0
                     body = temporalio.api.common.v1.Payload(
-                        data=bytes([rng.randrange(256)])
+                        data=bytes([position, rng.randrange(256)])
                     )
                     request.records.append(
                         temporalio.api.stream.v1.AppendRecord(body=body)
                     )
-                appends.append((request, writer, request_id))
-                expected = model.append(request, writer, request_id)
-                answer = await _answer(
-                    store.append_records(request, request_id=request_id, context=_CALL)
+                appends.append((request, writer))
+                # The memory Store doesn't use the request id of an append, so each one
+                # has the same id.
+                task = asyncio.ensure_future(
+                    store.append_records(request, request_id="r", context=_CALL)
                 )
+                if rng.random() < 0.2:
+                    task.cancel()
+                    started.append((task, "cancelled", request))
+                else:
+                    started.append((task, model.append(request, writer), request))
+                continue
             case _:
                 request = temporalio.api.streamservice.v1.ReadRecordsRequest(
                     stream_id=stream_id,
@@ -307,15 +343,68 @@ async def _store_script(rng: random.Random) -> None:
                     ),
                     max_records=rng.randrange(4),
                 )
+                await settle()
                 expected = model.read(request)
                 answer = await _answer(store.read_records(request, context=_CALL))
         assert answer == expected, f"step {step}: {request}"
+    await settle()
+    # A Stream has each Record of a Workflow Task attempt once, with none missing
+    # between two of them.
+    for stream_id in model.streams:
+        everything = temporalio.api.streamservice.v1.ReadRecordsRequest(
+            stream_id=stream_id
+        )
+        written: dict[bytes, list[int]] = collections.defaultdict(list)
+        for record in (await store.read_records(everything, context=_CALL)).records:
+            position, _ = record.body.data
+            if position:
+                written[record.producer.SerializeToString()].append(position)
+        for positions in written.values():
+            first = positions[0]
+            assert positions == list(range(first, first + len(positions)))
+
+
+async def test_the_memory_store_writes_each_record_once_in_any_grouping() -> None:
+    for seed in range(150):
+        rng = random.Random(seed)
+        store = temporalio.testing.MemoryStreamStore()
+        await store.create_stream(
+            temporalio.api.streamservice.v1.CreateStreamRequest(stream_id="s"),
+            request_id="",
+            context=_CALL,
+        )
+        # After a Workflow reset, the first Record can have a position above 1.
+        first = rng.randrange(1, 4)
+        end = first + rng.randrange(20)
+        written = first - 1
+        with failure_note(f"seed {seed}"):
+            while written < end:
+                # A batch can repeat Records and have new ones, but it leaves no gap.
+                start = rng.randrange(first, written + 2)
+                last = rng.randrange(start, end + 1)
+                request = temporalio.api.streamservice.v1.AppendRecordsRequest(
+                    stream_id="s",
+                    sequence=start,
+                    records=[
+                        temporalio.api.stream.v1.AppendRecord(
+                            body=temporalio.api.common.v1.Payload(data=bytes([at]))
+                        )
+                        for at in range(start, last + 1)
+                    ],
+                )
+                request.producer.workflow.SetInParent()
+                await store.append_records(request, request_id="", context=_CALL)
+                written = max(written, last)
+            everything = temporalio.api.streamservice.v1.ReadRecordsRequest(
+                stream_id="s"
+            )
+            page = await store.read_records(everything, context=_CALL)
+            positions = [record.body.data[0] for record in page.records]
+            assert positions == list(range(first, end + 1))
 
 
 def _streams(retention: int = 1) -> temporalio.testing.MemoryStreamStore:
-    return temporalio.testing.MemoryStreamStore(
-        retention=timedelta(seconds=retention), resend_window=1
-    )
+    return temporalio.testing.MemoryStreamStore(retention=timedelta(seconds=retention))
 
 
 _S = "s"
@@ -340,25 +429,27 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
             context=_CALL,
         )
         expires_at = loop.time() + retention
-        # The window of the client Producer has its last batch, so an append with the
-        # request id of that batch is a resend, which writes nothing.
-        last_batch: str | None = None
+        # Each append is the next one of a Workflow Task attempt, or its last one again.
+        # The Store wrote the last one before, so the retention doesn't restart.
+        appended = 0
         for step in range(12):
             await asyncio.sleep(rng.randrange(40))
             expired = loop.time() >= expires_at
             match rng.choice(["append", "append", "read", "describe", "create"]):
                 case "append":
-                    request_id = rng.choice(["", "r"])
+                    request = _client_append()
+                    request.producer.workflow.SetInParent()
+                    request.sequence = max(1, appended + rng.randrange(2))
                     append = streams.append_records(
-                        _client_append(), request_id=request_id, context=_CALL
+                        request, request_id="", context=_CALL
                     )
                     answer = await _answer(append)
                     expected: Any = (
                         temporalio.api.streamservice.v1.AppendRecordsResponse
                     )
-                    resend = bool(request_id) and request_id == last_batch
-                    if not expired and not resend:
-                        expires_at, last_batch = loop.time() + retention, request_id
+                    if not expired and request.sequence > appended:
+                        expires_at = loop.time() + retention
+                        appended = request.sequence
                 case "read":
                     read = temporalio.api.streamservice.v1.ReadRecordsRequest(
                         stream_id=_S
@@ -442,3 +533,30 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
             assert record.offset > first.last_offset
 
     run_with_virtual_clock(script())
+
+
+async def test_a_dropped_store_call_never_reaches_the_store() -> None:
+    store = FaultStore()
+
+    def on_task(_task: asyncio.Task[Any]) -> None:
+        raise asyncio.CancelledError
+
+    request = _client_append().SerializeToString()
+    with pytest.raises(asyncio.CancelledError):
+        await temporalio.client._stream_store._StoreCaller(store).append_records(
+            request, "id", on_task
+        )
+    assert not store.calls
+
+
+async def test_a_store_call_of_workflow_code_has_no_rpc_metadata() -> None:
+    store = FaultStore()
+    await store.memory.create_stream(
+        temporalio.api.streamservice.v1.CreateStreamRequest(stream_id=_S),
+        request_id="",
+        context=_CALL,
+    )
+    await temporalio.client._stream_store._StoreCaller(store).append_records(
+        _client_append().SerializeToString(), "id", lambda _task: None
+    )
+    assert store.contexts == [temporalio.streams.StreamStoreCallContext()]

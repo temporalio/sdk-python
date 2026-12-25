@@ -5,7 +5,7 @@ Nothing in this module should be considered stable. The API may change.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import (
     TypeAlias,
@@ -16,8 +16,10 @@ import temporalio.bridge.proto
 import temporalio.bridge.proto.activity_task
 import temporalio.bridge.proto.nexus
 import temporalio.bridge.proto.workflow_activation
+import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.proto.workflow_completion
 import temporalio.bridge.runtime
+import temporalio.bridge.streams
 import temporalio.bridge.temporal_sdk_bridge
 import temporalio.converter
 import temporalio.converter._extstore
@@ -60,6 +62,7 @@ class WorkerConfig:
     storage_drivers: set[str]
     disable_payload_error_limit: bool
     evict_cached_workflows_on_shutdown: bool
+    streams: temporalio.bridge.streams.WorkerStreams
 
 
 @dataclass
@@ -259,6 +262,18 @@ class Worker:
         """Record an activity heartbeat."""
         self._ref.record_activity_heartbeat(comp.SerializeToString())  # type: ignore[reportOptionalMemberAccess]
 
+    def submit_stream_commands(
+        self,
+        run_id: str,
+        commands: Sequence[temporalio.bridge.proto.workflow_commands.WorkflowCommand],
+    ) -> None:
+        """Hand Stream commands of a running activation to Core before its
+        completion.
+        """
+        self._ref.submit_stream_commands(  # type: ignore[reportOptionalMemberAccess]
+            run_id, [command.SerializeToString() for command in commands]
+        )
+
     def request_workflow_eviction(self, run_id: str) -> None:
         """Request a workflow be evicted."""
         self._ref.request_workflow_eviction(run_id)  # type: ignore[reportOptionalMemberAccess]
@@ -326,8 +341,13 @@ async def encode_completion(
     data_converter: temporalio.converter.DataConverter,
     encode_headers: bool,
     storage_concurrency_limit: int,
+    *,
+    context_free_data_converter: temporalio.converter.DataConverter,
 ) -> temporalio.converter._extstore.StorageOperationMetrics:
     """Encode all payloads in the completion.
+
+    ``context_free_data_converter`` encodes the Record bodies of Stream commands. It
+    must have no serialization context.
 
     Returns:
         Metrics from any external storage store operations that occurred.
@@ -339,15 +359,21 @@ async def encode_completion(
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
         skip_headers=not encode_headers,
+        skip_stream_bodies=True,
     ).visit(
         PayloadTransformVisitor(data_converter._encode_payload_sequence),
         completion,
+    )
+
+    await encode_stream_bodies(
+        completion.successful.commands, context_free_data_converter
     )
 
     if data_converter.external_storage:
         with metrics.track():
             await CommandAwarePayloadVisitor(
                 skip_search_attributes=True,
+                skip_stream_bodies=True,
                 concurrency_limit=storage_concurrency_limit,
             ).visit(
                 PayloadTransformVisitor(
@@ -358,9 +384,26 @@ async def encode_completion(
 
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
+        skip_stream_bodies=True,
     ).visit(
         PayloadTransformVisitor(data_converter._encode_reference_payload_sequence),
         completion,
     )
 
     return metrics
+
+
+async def encode_stream_bodies(
+    commands: Iterable[temporalio.bridge.proto.workflow_commands.WorkflowCommand],
+    data_converter: temporalio.converter.DataConverter,
+) -> None:
+    """Run the codec on the Record bodies of each command that appends to a Stream.
+
+    Any client or Workflow can read a Record, so ``data_converter`` must have no
+    serialization context, and external storage doesn't apply to a body. Each body
+    gets its own codec call, as in client code.
+    """
+    for command in commands:
+        for body in command.append_to_stream.bodies:
+            [encoded] = await data_converter._encode_payload_sequence([body])
+            body.CopyFrom(encoded)

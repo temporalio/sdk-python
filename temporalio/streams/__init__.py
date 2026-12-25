@@ -14,10 +14,13 @@ The rules of :py:class:`StreamStore` use these ideas:
   fails runs again as a later attempt of the same Producer. The Records of the
   failed attempt stay in the Stream, and readers can use the attempt to skip or
   replace them.
-* A **request id** marks one create or append call. When a caller loses the
-  answer, it sends the call again with the same request id. If the Store still
-  remembers that id, it returns the first result rather than writing the Records
-  twice.
+* A **request id** marks one create or append call. A call that is sent again has
+  the same request id. If the Store still remembers that id, it returns the first
+  result and writes nothing.
+* A **sequence** is the position of the first Record of a batch among the Records that
+  its Workflow Task attempt appends to a Stream. A replay can send Records again long
+  after the first try, and in other batches. The Store recognizes each Record by its
+  position, and writes it one time.
 * **Fencing** is optional. A Store that fences refuses a write once a later
   attempt of the same Producer has written to that Stream, so a stale attempt
   can't add Records after its retry did.
@@ -30,6 +33,10 @@ The rules of :py:class:`StreamStore` use these ideas:
 """
 
 # BEGIN GENERATED NEXUS SYSTEM EXPORTS
+from temporalio.nexus.system.stream_service import (
+    Producer,
+    StreamRef,
+)
 from temporalio.nexus.system.stream_service.client import (
     Stream,
     StreamServiceClientExtension,
@@ -43,6 +50,7 @@ from ._store import (
     StreamSelectContext,
     StreamStore,
     StreamStoreCallContext,
+    WorkflowStreamStoreConfig,
 )
 
 __all__ = [
@@ -51,9 +59,12 @@ __all__ = [
     "StreamSelectContext",
     "StreamStore",
     "StreamStoreCallContext",
+    "WorkflowStreamStoreConfig",
     "current_producer",
     # BEGIN GENERATED NEXUS SYSTEM __ALL__
+    "Producer",
     "Stream",
+    "StreamRef",
     "StreamServiceClientExtension",
     # END GENERATED NEXUS SYSTEM __ALL__
 ]

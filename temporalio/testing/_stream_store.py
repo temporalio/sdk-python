@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import bisect
-import collections
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -19,17 +18,25 @@ _Attempt = tuple[int, ...]
 
 
 @dataclass
-class _Batch:
-    attempt: _Attempt
-    request_id: str
-    response: temporalio.api.streamservice.v1.AppendRecordsResponse
+class _Written:
+    """The Records that one Workflow Task attempt wrote to a Stream. Their positions go
+    from ``first`` to ``last``, with none missing.
+    """
+
+    first: int
+    last: int
+    last_offset: bytes
+    """The offset of the Record at ``last``."""
 
 
 @dataclass
 class _Writer:
-    window: collections.deque[_Batch]
-
     newest: _Attempt = ()
+    """The latest attempt that wrote."""
+
+    written: dict[_Attempt, _Written] = field(default_factory=dict)
+    """What each attempt of a Workflow Producer wrote. It's empty for any other
+    Producer."""
 
 
 @dataclass
@@ -62,6 +69,11 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     :py:class:`temporalio.streams.StreamConfig`. A read with no ``max_records`` or
     no ``max_bytes`` has no limit of that kind.
 
+    An append writes before its first ``await``, so concurrent appends keep the
+    order of their calls, and a call cancelled before it starts writes nothing. The
+    Store has no outage and doesn't batch. It never sends a request again, so it
+    keeps no request id of an append.
+
     .. warning::
         This API is experimental and subject to change.
     """
@@ -71,7 +83,6 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         *,
         name: str = "memory",
         retention: timedelta | None = None,
-        resend_window: int | None = None,
         fence: bool = False,
     ) -> None:
         """Create a memory Store.
@@ -79,20 +90,14 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         Args:
             name: The Store name in a :py:class:`temporalio.streams.StreamConfig`.
             retention: How long a Stream lives after its create or its last append
-                that wrote a batch. Defaults to 7 days. A resend, or a create of
-                an existing Stream, doesn't restart it.
-            resend_window: Number of recent batches per Producer whose request
-                ids the Store remembers, so that it writes a resend only once.
-                Defaults to 16 and must be at least 1.
+                that wrote a Record. Defaults to 7 days. An append that the Store
+                wrote before, or a create of an existing Stream, doesn't restart it.
             fence: Whether the Store fences. If true, an append fails with
                 ``STREAM_ERROR_REASON_FENCED`` once a later attempt of its
                 Producer has written to the Stream.
         """
-        if resend_window is not None and resend_window < 1:
-            raise ValueError("resend_window must be greater than zero.")
         self._name = name
         self._retention = timedelta(days=7) if retention is None else retention
-        self._resend_window = 16 if resend_window is None else resend_window
         self._fence = fence
         self._streams: dict[str, _Stream] = {}
 
@@ -133,16 +138,27 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     ) -> temporalio.api.streamservice.v1.AppendRecordsResponse:
         """See base class."""
         stream = self._stream(request.stream_id)
-        key, attempt = _producer_key(request.producer), _attempt(request.producer)
-        writer = stream.writers.get(key)
-        if writer is None:
-            writer = _Writer(collections.deque(maxlen=self._resend_window))
-        if request_id:
-            for batch in writer.window:
-                if (batch.attempt, batch.request_id) == (attempt, request_id):
-                    return batch.response
+        attempt, sequence = _attempt(request.producer), request.sequence
+        writer = stream.writers.setdefault(_producer_key(request.producer), _Writer())
         if self._fence and attempt < writer.newest:
             raise _fenced(request.stream_id)
+        written = writer.written.get(attempt)
+        last = sequence + len(request.records) - 1
+        repeated = 0
+        if written:
+            if sequence < written.first or sequence > written.last + 1:
+                raise temporalio.streams.StreamError(
+                    f"The append has the Records {sequence} to {last} of its Workflow "
+                    f"Task attempt, and the Store wrote {written.first} to "
+                    f"{written.last} to the Stream '{request.stream_id}'",
+                    reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_OUT_OF_SEQUENCE,
+                )
+            if last <= written.last:
+                return temporalio.api.streamservice.v1.AppendRecordsResponse(
+                    last_offset=written.last_offset if last == written.last else b""
+                )
+            # A replay can send written Records and new ones in one batch.
+            repeated = written.last + 1 - sequence
         first = len(stream.records) + 1
         stream.records.extend(
             temporalio.api.stream.v1.StreamRecord(
@@ -150,17 +166,19 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
                 body=record.body,
                 offset=(first + at).to_bytes(8, "big"),
             )
-            for at, record in enumerate(request.records)
+            for at, record in enumerate(request.records[repeated:])
         )
-        response = temporalio.api.streamservice.v1.AppendRecordsResponse(
-            last_offset=stream.last_offset
-        )
-        writer.newest = attempt
-        writer.window.append(_Batch(attempt, request_id, response))
-        stream.writers[key] = writer
+        # Only a Workflow Producer has a `sequence`.
+        if sequence:
+            writer.written[attempt] = _Written(
+                written.first if written else sequence, last, stream.last_offset
+            )
+        writer.newest = max(writer.newest, attempt)
         stream.expires_at = self._expiry()
         self._notify(stream)
-        return response
+        return temporalio.api.streamservice.v1.AppendRecordsResponse(
+            last_offset=stream.last_offset
+        )
 
     async def read_records(
         self,
