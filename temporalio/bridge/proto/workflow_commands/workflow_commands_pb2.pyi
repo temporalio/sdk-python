@@ -24,6 +24,7 @@ import temporalio.api.common.v1.message_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.sdk.v1.event_group_marker_pb2
+import temporalio.api.sdk.v1.stream_pb2
 import temporalio.api.sdk.v1.user_metadata_pb2
 import temporalio.api.workflow.v1.message_pb2
 import temporalio.bridge.proto.child_workflow.child_workflow_pb2
@@ -105,6 +106,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     UPDATE_RESPONSE_FIELD_NUMBER: builtins.int
     SCHEDULE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     REQUEST_CANCEL_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
+    APPEND_TO_STREAM_FIELD_NUMBER: builtins.int
+    FLUSH_STREAM_FIELD_NUMBER: builtins.int
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
         """User metadata that may or may not be persisted into history depending on the command type.
@@ -181,6 +184,10 @@ class WorkflowCommand(google.protobuf.message.Message):
     def request_cancel_nexus_operation(
         self,
     ) -> global___RequestCancelNexusOperation: ...
+    @property
+    def append_to_stream(self) -> global___AppendToStream: ...
+    @property
+    def flush_stream(self) -> global___FlushStream: ...
     def __init__(
         self,
         *,
@@ -219,10 +226,14 @@ class WorkflowCommand(google.protobuf.message.Message):
         schedule_nexus_operation: global___ScheduleNexusOperation | None = ...,
         request_cancel_nexus_operation: global___RequestCancelNexusOperation
         | None = ...,
+        append_to_stream: global___AppendToStream | None = ...,
+        flush_stream: global___FlushStream | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
+            "append_to_stream",
+            b"append_to_stream",
             "cancel_child_workflow_execution",
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
@@ -237,6 +248,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"continue_as_new_workflow_execution",
             "fail_workflow_execution",
             b"fail_workflow_execution",
+            "flush_stream",
+            b"flush_stream",
             "modify_workflow_properties",
             b"modify_workflow_properties",
             "request_cancel_activity",
@@ -276,6 +289,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "append_to_stream",
+            b"append_to_stream",
             "cancel_child_workflow_execution",
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
@@ -292,6 +307,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"event_group_markers",
             "fail_workflow_execution",
             b"fail_workflow_execution",
+            "flush_stream",
+            b"flush_stream",
             "modify_workflow_properties",
             b"modify_workflow_properties",
             "request_cancel_activity",
@@ -354,6 +371,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             "update_response",
             "schedule_nexus_operation",
             "request_cancel_nexus_operation",
+            "append_to_stream",
+            "flush_stream",
         ]
         | None
     ): ...
@@ -1946,3 +1965,100 @@ class RequestCancelNexusOperation(google.protobuf.message.Message):
     def ClearField(self, field_name: typing.Literal["seq", b"seq"]) -> None: ...
 
 global___RequestCancelNexusOperation = RequestCancelNexusOperation
+
+@typing.final
+class AppendToStream(google.protobuf.message.Message):
+    """Appends Records to a Stream.
+
+    Core sends the appends of the run to the Stream in order, one Store call at a time. If the Store
+    refuses the append, Core keeps it and sends it again. The append has no separate History event,
+    and lang receives no job for it. A `FlushStream` after the append tells Workflow code whether the
+    Store wrote the Records.
+
+    Core completes the Workflow Task without waiting for the append. When a command ends the
+    Workflow, Core doesn't wait for a pending append either.
+
+    Lang can also send this command before it completes the activation, with the Worker's
+    `submit_stream_commands` call. If the run has Workflow Task chunking on, Core fails the Workflow
+    Task for this command.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    BODIES_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for appends, starting at 1. The Workflow Task fails if a
+    `seq` isn't greater than the previous one. The `seq` is part of the request id, so two
+    appends with the same `seq` would look like one append sent twice.
+    """
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    @property
+    def bodies(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        temporalio.api.common.v1.message_pb2.Payload
+    ]:
+        """The body of each Record to append."""
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+        bodies: collections.abc.Iterable[temporalio.api.common.v1.message_pb2.Payload]
+        | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "bodies", b"bodies", "seq", b"seq", "stream", b"stream"
+        ],
+    ) -> None: ...
+
+global___AppendToStream = AppendToStream
+
+@typing.final
+class FlushStream(google.protobuf.message.Message):
+    """Waits for every append that this Workflow run has made to the Stream.
+
+    Lang receives the result in a `ResolveStreamFlush` job of a later activation, and Core records
+    it in a `core_stream_flush` marker. A pending `FlushStream` keeps the Workflow Task open, like a
+    running Local Activity.
+
+    The `FlushStream` fails if the Store refuses the oldest pending append of the Stream, or if that
+    append has no response for the `outage_deadline` of the Store. The appends stay pending in both
+    cases, and Core sends a refused append again.
+
+    If the run has Workflow Task chunking on, Core fails the Workflow Task for this command.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for flushes, starting at 1. The Workflow Task fails if a
+    `seq` isn't greater than the previous one.
+    """
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["seq", b"seq", "stream", b"stream"]
+    ) -> None: ...
+
+global___FlushStream = FlushStream
