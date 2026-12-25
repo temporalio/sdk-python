@@ -177,9 +177,6 @@ another error, such as `raise RuntimeError("retry the Workflow Task") from err`.
   failure of an append that Core sent before it held the new ones.
 - Appends are at-least-once. A Workflow Task retry can write its appends again, as a
   later attempt of the same Producer.
-- After an eviction, the next Workflow Task again sends each append that has no result in
-  History. Their Records have the same positions as in the first call, so the Store
-  doesn't write them twice.
 - If the Store has an outage during a create or a describe, the call raises a
   `RuntimeError`. A call with no Store to go to raises a `ValueError`. Like any other
   error of Workflow code, they fail the Workflow Task unless Workflow code catches them
