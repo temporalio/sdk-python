@@ -180,13 +180,6 @@ another error, such as `raise RuntimeError("retry the Workflow Task") from err`.
 - After an eviction, the next Workflow Task again sends each append that has no result in
   History. Their Records have the same positions as in the first call, so the Store
   doesn't write them twice.
-- Core makes one Store call at a time for the appends of a run to a Stream. A call can
-  have the Records of several appends of one Workflow Task attempt.
-- If the Store refuses a call with several appends, no flush raises that refusal, and
-  Core immediately makes a call with only the oldest append.
-- If the Store refuses a call with several appends as `TOO_LARGE`, its limits are lower
-  than the limits of `StreamConfig`. Core then logs a warning, and makes a separate call
-  for each append of the run to the Stream.
 - If the Store has an outage during a create or a describe, the call raises a
   `RuntimeError`. A call with no Store to go to raises a `ValueError`. Like any other
   error of Workflow code, they fail the Workflow Task unless Workflow code catches them
