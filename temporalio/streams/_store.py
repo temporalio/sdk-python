@@ -125,7 +125,9 @@ class StreamStore(ABC):
           Records of the oldest append in the batch again. If the batch had more
           appends, the new batch has another ``request_id``.
 
-        No other caller sends an append again. An empty request id matches no batch.
+        No other caller sends an append again. An empty request id matches no batch. A
+        nonempty one identifies one batch, so a Store can match it without the Producer
+        or the attempt.
 
         The Records that one Workflow Task attempt appends to a Stream have the positions
         1, 2, 3 and so on. The ``sequence`` of a request is the position of its first
