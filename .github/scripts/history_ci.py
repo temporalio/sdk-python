@@ -105,12 +105,12 @@ def verify_wheel(version: str) -> None:
 
 def wheel_tests(version: str, arguments: list[str]) -> int:
     verify_wheel(version)
-    # Load the wheel before pytest adds the checkout to sys.path. Its package
-    # path then keeps both the Python SDK and native bridge on the wheel.
-    sys.path.insert(0, str(REPOSITORY))
+    # Spawned activity processes inherit sys.path, but not the imported wheel.
+    # Keep the checkout after site-packages in both the parent and its children.
+    sys.path.append(str(REPOSITORY))
     os.environ["TEMPORAL_INTEGRATION_TEST"] = "1"
     pytest = importlib.import_module("pytest")
-    return int(pytest.main(arguments))
+    return int(pytest.main(["--import-mode=append", *arguments]))
 
 
 def wheel_replay(
