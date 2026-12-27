@@ -62,6 +62,7 @@ from temporalio.converter._payload_converter import (
 )
 from temporalio.exceptions import (
     ApplicationError,
+    ApplicationErrorCategory,
     FailureError,
     NexusOperationError,
 )
@@ -899,6 +900,23 @@ async def test_failure_encoded_attributes():
         not in failure.application_failure_info.details.payloads[0].metadata
     )
     assert failure == orig_failure
+
+
+def test_application_error_unknown_category_still_converts():
+    converter = DataConverter.default
+    failure = Failure()
+    converter.failure_converter.to_failure(
+        ApplicationError("boom", type="Boom"), converter.payload_converter, failure
+    )
+    # A newer server or SDK can report a category this version does not know.
+    failure.application_failure_info.category = 99
+
+    err = converter.failure_converter.from_failure(failure, converter.payload_converter)
+
+    assert isinstance(err, ApplicationError)
+    assert err.message == "boom"
+    assert err.type == "Boom"
+    assert err.category == ApplicationErrorCategory.UNSPECIFIED
 
 
 def test_application_error_next_retry_delay_round_trip():

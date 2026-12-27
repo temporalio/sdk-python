@@ -1,0 +1,1 @@
+Convert an application failure whose error category this version does not recognize instead of raising `ValueError`, so a failure reported by a newer SDK or server still surfaces as an `ApplicationError`.
