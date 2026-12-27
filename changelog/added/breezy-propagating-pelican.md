@@ -1,0 +1,1 @@
+ **Experimental**: Added `enable_propagation` to `FastForwardConfig`, and an `enable_propagation` keyword to `TimeSkipper.fast_forward`, `TimeSkipper.fast_forward_schedule` and their `WorkflowEnvironment` counterparts, so a fast-forward's target time can be applied to the executions it starts — a parent's child workflows, or a schedule's actions.

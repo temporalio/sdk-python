@@ -190,7 +190,25 @@ def _get_serialization_context(  # pyright: ignore[reportUnusedFunction]
     return operation_info.serialization_context(request)
 
 
+def _get_storage_target(  # pyright: ignore[reportUnusedFunction]
+    service: str,
+    operation: str,
+    request: Any,
+) -> temporalio.converter.StorageDriverWorkflowInfo | None:
+    """Return the destination for a system Nexus operation's stored payloads."""
+    from .workflow_service import __nexus_operation_registry__
+
+    operation_info = __nexus_operation_registry__.get((service, operation))
+    if operation_info is None or operation_info.storage_target is None:
+        return None
+    return operation_info.storage_target(request)
+
+
 __all__ = [
     "TEMPORAL_SYSTEM_ENDPOINT",
     "is_system_endpoint",
 ]
+
+# `temporalio.workflow` and the generated Workflow modules of a system service import each
+# other. This module imports it last, so a program can import any of them first.
+import temporalio.workflow  # noqa: E402  # pyright: ignore[reportUnusedImport]

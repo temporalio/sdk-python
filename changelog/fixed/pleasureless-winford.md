@@ -1,0 +1,1 @@
+Core: The internal worker-command worker hides worker, poller, and Nexus task metrics by default. Set `TEMPORAL_ENABLE_WORKER_COMMAND_METRICS=true` at startup to export them with the full control queue as the `task_queue` label. Command poll and reply RPC metrics use `worker_commands=true` instead of the control queue label.

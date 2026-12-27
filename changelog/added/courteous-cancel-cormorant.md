@@ -1,0 +1,1 @@
+A workflow that raises `temporalio.exceptions.CancelledError` with details after its cancellation was requested now completes as cancelled with those details, which callers read from the `CancelledError` cause of the `WorkflowFailureError`.

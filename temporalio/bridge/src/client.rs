@@ -398,23 +398,11 @@ fn fixed_server_name_verifier(
     }))
 }
 
-/// The process default rustls provider if one is installed, else the build's
-/// compiled-in provider. Under a `fips` build lib.rs installs aws-lc-rs (FIPS)
-/// as the process default, so `get_default()` returns it and this fallback is
-/// not taken; the fallback is still made `cfg`-conditional because the `ring`
-/// module is absent in a FIPS build (`tokio-rustls/ring` off) and would
-/// otherwise fail to compile.
+/// The process default rustls provider if one is installed, else aws-lc-rs.
 fn crypto_provider() -> Arc<CryptoProvider> {
-    CryptoProvider::get_default().cloned().unwrap_or_else(|| {
-        #[cfg(feature = "fips")]
-        {
-            Arc::new(rustls::crypto::aws_lc_rs::default_provider())
-        }
-        #[cfg(not(feature = "fips"))]
-        {
-            Arc::new(rustls::crypto::ring::default_provider())
-        }
-    })
+    CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
 }
 
 /// Returns whether a PEM private key matches the first certificate in a PEM

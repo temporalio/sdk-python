@@ -1,0 +1,1 @@
+**Experimental**: When a workflow continues as new, storage drivers now receive the next run as the store target for its arguments, memo, and headers (the same workflow ID, the new workflow type if one is set, and no run ID), instead of the run that continued.
