@@ -88,7 +88,7 @@ class PollerPoolInfo(google.protobuf.message.Message):
     TARGET_POLLERS_FIELD_NUMBER: builtins.int
     target_pollers: builtins.int
     """Number of pollers this worker is targeting for this task queue and task type.
-    0 if unknown, such as a poller pool of fixed size.
+    0 if the SDK does not report a target.
     """
     def __init__(
         self,
@@ -944,6 +944,10 @@ class PollerGroupInfo(google.protobuf.message.Message):
     WEIGHT_FIELD_NUMBER: builtins.int
     id: builtins.str
     weight: builtins.float
+    """Weight for the worker to use to allocate polls. If using poller groups,
+    the worker should keep at least one pending poll per advertised poller group
+    (even if a poller's weight is 0), then allocate remaining pollers based upon weight.
+    """
     def __init__(
         self,
         *,

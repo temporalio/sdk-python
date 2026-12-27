@@ -14,7 +14,7 @@ _sym_db = _symbol_database.Default()
 
 
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b"\n)temporal/api/enums/v1/time_skipping.proto\x12\x15temporal.api.enums.v1*\xe2\x01\n\x18\x46\x61stForwardPollingResult\x12+\n'FAST_FORWARD_POLLING_RESULT_UNSPECIFIED\x10\x00\x12,\n(FAST_FORWARD_POLLING_RESULT_POLL_TIMEOUT\x10\x01\x12\x36\n2FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_COMPLETED\x10\x02\x12\x33\n/FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED\x10\x03\x42\x89\x01\n\x18io.temporal.api.enums.v1B\x11TimeSkippingProtoP\x01Z!go.temporal.io/api/enums/v1;enums\xaa\x02\x17Temporalio.Api.Enums.V1\xea\x02\x1aTemporalio::Api::Enums::V1b\x06proto3"
+    b"\n)temporal/api/enums/v1/time_skipping.proto\x12\x15temporal.api.enums.v1*\x9b\x02\n\x18\x46\x61stForwardPollingResult\x12+\n'FAST_FORWARD_POLLING_RESULT_UNSPECIFIED\x10\x00\x12,\n(FAST_FORWARD_POLLING_RESULT_POLL_TIMEOUT\x10\x01\x12\x36\n2FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_COMPLETED\x10\x02\x12\x33\n/FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED\x10\x03\x12\x37\n3FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE\x10\x04\x42\x89\x01\n\x18io.temporal.api.enums.v1B\x11TimeSkippingProtoP\x01Z!go.temporal.io/api/enums/v1;enums\xaa\x02\x17Temporalio.Api.Enums.V1\xea\x02\x1aTemporalio::Api::Enums::V1b\x06proto3"
 )
 
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, globals())
@@ -23,5 +23,5 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     DESCRIPTOR._options = None
     DESCRIPTOR._serialized_options = b"\n\030io.temporal.api.enums.v1B\021TimeSkippingProtoP\001Z!go.temporal.io/api/enums/v1;enums\252\002\027Temporalio.Api.Enums.V1\352\002\032Temporalio::Api::Enums::V1"
     _FASTFORWARDPOLLINGRESULT._serialized_start = 69
-    _FASTFORWARDPOLLINGRESULT._serialized_end = 295
+    _FASTFORWARDPOLLINGRESULT._serialized_end = 352
 # @@protoc_insertion_point(module_scope)

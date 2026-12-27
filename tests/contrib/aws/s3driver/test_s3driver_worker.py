@@ -471,9 +471,10 @@ async def test_s3_driver_parent_child_independent_key_namespaces(
 async def test_s3_store_failure_surfaces_in_workflow_history(
     env: WorkflowEnvironment, moto_server_url: str
 ) -> None:
-    """Verifies that an S3 store failure (nonexistent bucket) produces a
-    RuntimeError with bucket and key context that is visible in Temporal
-    workflow history via the WorkflowFailureError cause chain."""
+    """Verifies that an S3 store failure (nonexistent bucket) produces an
+    external storage failure caused by a RuntimeError with bucket and key
+    context that is visible in Temporal workflow history via the
+    WorkflowFailureError cause chain."""
     bad_bucket = "nonexistent-bucket"
     session = aioboto3.Session()
     async with session.client(
@@ -512,11 +513,14 @@ async def test_s3_store_failure_surfaces_in_workflow_history(
     assert isinstance(exc_info.value, WorkflowFailureError)
     activity_error = exc_info.value.__cause__
     assert isinstance(activity_error, ActivityError)
-    app_error = activity_error.__cause__
-    assert isinstance(app_error, ApplicationError)
-    assert app_error.type == "RuntimeError"
+    storage_error = activity_error.__cause__
+    assert isinstance(storage_error, ApplicationError)
+    assert storage_error.type == "ExternalStorageError"
+    driver_error = storage_error.__cause__
+    assert isinstance(driver_error, ApplicationError)
+    assert driver_error.type == "RuntimeError"
     # Key includes run_id which is only known at runtime; use substring checks.
-    msg = app_error.message
+    msg = driver_error.message
     assert f"S3StorageDriver store failed [bucket={bad_bucket}, key=" in msg
     assert f"/wt/LargeOutputNoRetryWorkflow/wi/{workflow_id}/ri/" in msg
     assert f"/d/sha256/{expected_hash}, client_region={CLIENT_REGION}]" in msg

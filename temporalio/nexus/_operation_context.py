@@ -97,7 +97,7 @@ class _SignalSlot:
         if self._taken:
             raise nexusrpc.HandlerError(
                 "Only one signal can be sent per Temporal operation handler invocation",
-                type=nexusrpc.HandlerErrorType.BAD_REQUEST,
+                type=nexusrpc.HandlerErrorType.INTERNAL,
             )
         self._taken = True
         try:

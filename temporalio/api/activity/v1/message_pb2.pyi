@@ -332,7 +332,7 @@ class ActivityExecutionInfo(google.protobuf.message.Message):
 
     @property
     def last_started_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
-        """Time the last attempt was started."""
+        """Time the current attempt started, or the final attempt if the activity has closed; unset while waiting for a retry."""
 
     @property
     def execution_duration(self) -> google.protobuf.duration_pb2.Duration:

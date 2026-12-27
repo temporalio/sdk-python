@@ -54,6 +54,7 @@ import temporalio.bridge.proto.workflow_commands
 import temporalio.bridge.proto.workflow_completion
 import temporalio.common
 import temporalio.converter
+import temporalio.converter._extstore
 import temporalio.converter._serialization_context
 import temporalio.exceptions
 import temporalio.nexus.system
@@ -352,6 +353,7 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         self._pending_nexus_operations: dict[int, _NexusOperationHandle] = {}
         self._pending_external_signals: dict[int, tuple[asyncio.Future, str]] = {}
         self._pending_external_cancels: dict[int, tuple[asyncio.Future, str]] = {}
+        self._continue_as_new_input: ContinueAsNewInput | None = None
         # Keyed by type
         self._curr_seqs: dict[str, int] = {}
         # TODO(cretz): Any concerns about not sharing this? Maybe the types I
@@ -1894,11 +1896,30 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         *,
         event_groups: Sequence[temporalio.workflow.EventGroup] | None = None,
     ) -> None:
+        # Encoding before creating a command or updating info so that we don't
+        # leave a partial command or partially updated info in case of encoding
+        # failure.
+        if isinstance(attributes, Mapping):
+            encoded = {
+                k: temporalio.converter.encode_search_attribute_values(vals)
+                for k, vals in attributes.items()
+            }
+        else:
+            # Deletes encode as a proper null
+            encoded = {
+                update.key.name: temporalio.converter.encode_typed_search_attribute_value(
+                    update.key, update.value
+                )
+                for update in attributes
+            }
+
         markers = _capture_event_group_markers(event_groups)
 
         command = self._add_command()
         command.event_group_markers.extend(markers)
         v = command.upsert_workflow_search_attributes
+        for k, payload in encoded.items():
+            v.search_attributes.indexed_fields[k].CopyFrom(payload)
 
         # Update the attrs on info, casting to their mutable forms first
         mut_attrs = cast(
@@ -1917,11 +1938,6 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             # lists remain as empty lists which matches what the server does.
             mut_attrs.update(attributes)
             for k, vals in attributes.items():
-                # Add to command
-                v.search_attributes.indexed_fields[k].CopyFrom(
-                    temporalio.converter.encode_search_attribute_values(vals)
-                )
-
                 # To apply to typed search attributes we remove, replace, or add. We
                 # don't know any of the key types, so we do our best.
                 index = next(
@@ -1958,13 +1974,6 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
         else:
             # Update typed and untyped keys, replacing typed as needed
             for update in attributes:
-                # Set on command (delete is a proper null)
-                v.search_attributes.indexed_fields[update.key.name].CopyFrom(
-                    temporalio.converter.encode_typed_search_attribute_value(
-                        update.key, update.value
-                    )
-                )
-
                 # Update typed and untyped in info
                 index = next(
                     (
@@ -2532,11 +2541,24 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 workflow_id=self._info.workflow_id,
             )
 
+        if (
+            command_info.command_field is not None
+            and command_info.command_type
+            == temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION
+        ):
+            # A child start's user metadata and event group markers have always been encoded with
+            # this workflow's context, and readers decode them that way
+            return temporalio.converter.WorkflowSerializationContext(
+                namespace=self._info.namespace,
+                workflow_id=self._info.workflow_id,
+            )
+
         if self._nexus_serialization_context and command_info.command_type in (
             temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION,
             temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION,
+            temporalio.api.enums.v1.command_type_pb2.CommandType.COMMAND_TYPE_CANCEL_WORKFLOW_EXECUTION,
         ):
-            # The result and closing failure go back to the Nexus caller
+            # The result, closing failure and cancellation details go back to the Nexus caller
             return self._nexus_serialization_context
 
         if (
@@ -2649,11 +2671,18 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
 
         COMMAND_TYPE = temporalio.api.enums.v1.command_type_pb2.CommandType
 
+        if command_info.command_field == "event_group_markers":
+            # The server keeps a command's event group markers only on this workflow's event
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace, target=current_wf
+            )
+
         if (
             command_info.command_type
             == COMMAND_TYPE.COMMAND_TYPE_START_CHILD_WORKFLOW_EXECUTION
             and command_info.command_seq in self._pending_child_workflows
         ):
+            # The server copies a child start's user metadata into the child too
             child = self._pending_child_workflows[command_info.command_seq]
             return StorageDriverStoreContext(
                 namespace=self._info.namespace,
@@ -2661,6 +2690,36 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                     id=child._input.id,
                     type=child._input.workflow,
                     namespace=self._info.namespace,
+                ),
+            )
+
+        elif command_info.command_field == "user_metadata":
+            # Every other command's user metadata stays only in this workflow's history
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace, target=current_wf
+            )
+
+        elif self._nexus_serialization_context and command_info.command_type in (
+            COMMAND_TYPE.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION,
+            COMMAND_TYPE.COMMAND_TYPE_FAIL_WORKFLOW_EXECUTION,
+        ):
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace,
+                target=temporalio.converter._extstore._nexus_storage_target(
+                    self._nexus_serialization_context
+                ),
+            )
+
+        elif (
+            command_info.command_type == COMMAND_TYPE.COMMAND_TYPE_PROTOCOL_MESSAGE
+            and command_info.update_protocol_instance_id in self._nexus_update_contexts
+        ):
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace,
+                target=temporalio.converter._extstore._nexus_storage_target(
+                    self._nexus_update_contexts[
+                        command_info.update_protocol_instance_id
+                    ]
                 ),
             )
 
@@ -2679,6 +2738,21 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
 
         elif (
             command_info.command_type
+            == COMMAND_TYPE.COMMAND_TYPE_CONTINUE_AS_NEW_WORKFLOW_EXECUTION
+            and self._continue_as_new_input is not None
+        ):
+            return StorageDriverStoreContext(
+                namespace=self._info.namespace,
+                target=StorageDriverWorkflowInfo(
+                    id=self._info.workflow_id,
+                    type=self._continue_as_new_input.workflow
+                    or self._info.workflow_type,
+                    namespace=self._info.namespace,
+                ),
+            )
+
+        elif (
+            command_info.command_type
             == COMMAND_TYPE.COMMAND_TYPE_COMPLETE_WORKFLOW_EXECUTION
             and self._info.parent is not None
             and self._info.continued_run_id is None
@@ -2692,10 +2766,36 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 ),
             )
 
-        else:
-            return StorageDriverStoreContext(
-                namespace=self._info.namespace, target=current_wf
+        elif (
+            command_info.command_type
+            == COMMAND_TYPE.COMMAND_TYPE_SCHEDULE_NEXUS_OPERATION
+            and command_info.command_seq in self._pending_nexus_operations
+        ):
+            operation = self._pending_nexus_operations[command_info.command_seq]._input
+            if not temporalio.nexus.system.is_system_endpoint(operation.endpoint):
+                return StorageDriverStoreContext(
+                    namespace=self._info.namespace,
+                    target=temporalio.converter._extstore._nexus_storage_target(
+                        temporalio.converter.NexusSerializationContext(
+                            endpoint=operation.endpoint,
+                            service=operation.service,
+                            operation=operation.operation_name,
+                        )
+                    ),
+                )
+            # No registered endpoint stands behind a System Nexus operation, and one
+            # that declares no target acts on no execution that could hold its payloads
+            target = temporalio.nexus.system._get_storage_target(
+                operation.service, operation.operation_name, operation.input
             )
+            if target is not None:
+                return StorageDriverStoreContext(
+                    namespace=self._info.namespace, target=target
+                )
+
+        return StorageDriverStoreContext(
+            namespace=self._info.namespace, target=current_wf
+        )
 
     def _instantiate_workflow_object(self) -> Any:
         if not self._workflow_input:
@@ -2958,7 +3058,24 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 self._cancel_reason is not None
                 and temporalio.exceptions.is_cancelled_exception(err)
             ):
-                self._add_command().cancel_workflow_execution.SetInParent()
+                # An activity or child cancellation's details belong to what was
+                # cancelled, not to the workflow.
+                try:
+                    details = (
+                        self._result_payload_converter.to_payloads(err.details)
+                        if isinstance(err, temporalio.exceptions.CancelledError)
+                        and err.details
+                        else []
+                    )
+                except Exception as conversion_err:
+                    # Raised from here, the error would be swallowed by the task,
+                    # leaving the workflow running with no command or task failure.
+                    self._current_activation_error = conversion_err
+                    return
+                command = self._add_command().cancel_workflow_execution
+                command.SetInParent()
+                if details:
+                    command.details.payloads.extend(details)
             elif self.workflow_is_failure_exception(err):
                 # All other failure errors fail the workflow
                 self._set_workflow_failure(err)
@@ -3637,6 +3754,10 @@ class _ActivityHandle(temporalio.workflow.ActivityHandle[Any]):
                     self._input.local_retry_threshold
                 )
             if local_backoff:
+                if local_backoff.HasField("local_activity_origin"):
+                    command.schedule_local_activity.local_activity_origin.CopyFrom(
+                        local_backoff.local_activity_origin
+                    )
                 command.schedule_local_activity.attempt = local_backoff.attempt
                 command.schedule_local_activity.original_schedule_time.CopyFrom(
                     local_backoff.original_schedule_time
@@ -3994,6 +4115,7 @@ class _ContinueAsNewError(temporalio.workflow.ContinueAsNewError):
         )
 
         command = self._instance._add_command()
+        self._instance._continue_as_new_input = self._input
         v = command.continue_as_new_workflow_execution
         v.SetInParent()
         if self._input.workflow:
