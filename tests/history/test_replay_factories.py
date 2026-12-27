@@ -15,7 +15,7 @@ def _replay_factories() -> Iterator[Callable[[], temporalio.worker.Replayer]]:
     for path in sorted(tests_root.rglob("test_*.py")):
         names = [
             node.name
-            for node in ast.parse(path.read_text()).body
+            for node in ast.parse(path.read_bytes(), filename=str(path)).body
             if isinstance(node, ast.FunctionDef)
             and node.name.startswith("make_")
             and node.name.endswith("_replayer")
