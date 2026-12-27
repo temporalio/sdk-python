@@ -165,6 +165,36 @@ def test_expected_failure_unexpected_pass_is_failure(
     assert capsys.readouterr().out.startswith("PASS ")
 
 
+def test_expected_typed_failure_requires_matching_sdk_type_and_cause(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    typed = {
+        **entry,
+        "sdk": ">=1.38.0",
+        "exception_type": "builtins.RuntimeError",
+        "message": "External storage retrieve failed:",
+        "cause": "BucketNotFoundError",
+    }
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [typed]}))
+    expected = replay._load_expected_failures(policy, directory)
+    assert expected == {case: typed}
+    matching = typed["message"] + " " + typed["cause"]
+    assert replay._report_replay_result(case, RuntimeError(matching), expected) == 0
+    assert capsys.readouterr().out.startswith("XFAIL ")
+    for failure in (
+        RuntimeError(typed["message"] + " OtherDriverError"),
+        ValueError(matching),
+        RuntimeError("wrong prefix: " + matching),
+    ):
+        assert replay._report_replay_result(case, failure, expected) == 1
+        assert capsys.readouterr().out.startswith("FAIL replay ")
+
+    typed["sdk"] = ">=99"
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [typed]}))
+    assert replay._load_expected_failures(policy, directory) == {}
+
+
 async def test_expected_failures_are_forwarded_only_to_their_shard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -215,9 +215,11 @@ Replay is strict by default. The approved-corpus CI check explicitly supplies
 `--expected-failures tests/history/expected-failures.json` for reviewed, existing
 compatibility limitations. Each entry names one immutable case, an exact Python
 minor version and implementation, the specific nondeterminism message, and a
-reason. There are no wildcard case selections or automatic additions.
+reason. A non-nondeterminism exception also requires an SDK version range, the
+qualified error type, a message prefix, and a specific cause. There are no
+wildcard case selections or automatic additions.
 
-Every history still executes. A matching `NondeterminismError` is reported as
+Every history still executes. A matching error is reported as
 `XFAIL` without failing the job. A different error, a load/setup/session failure,
 or an unexpected pass (`XPASS`) fails the job. An unexpected pass requires
 reviewing or removing the obsolete exception. Rules for other runtimes are

@@ -26,6 +26,9 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import Version
+
 
 def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
     return any(
@@ -34,6 +37,8 @@ def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
 
 
 def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str, str]]:
+    import temporalio
+
     policy = json.loads(path.read_text())
     if not isinstance(policy, dict) or policy.get("version") != 1:
         raise ValueError("Unsupported expected-failure policy version")
@@ -44,10 +49,13 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
     active = {}
     seen = set()
     runtime = f"{sys.version_info.major}.{sys.version_info.minor}"
+    sdk_version = Version(temporalio.__version__)
     for entry in entries:
+        typed = isinstance(entry, dict) and "exception_type" in entry
+        required = fields | {"exception_type", "cause", "sdk"} if typed else fields
         if (
             not isinstance(entry, dict)
-            or set(entry) != fields
+            or set(entry) != required
             or any(
                 not isinstance(value, str) or not value.strip()
                 for value in entry.values()
@@ -68,7 +76,23 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
         ):
             raise ValueError(f"Invalid expected-failure identity: {entry['case']}")
         prefix = "[TMPRL1100] Nondeterminism error: "
-        if (
+        sdk_matches = True
+        if typed:
+            if not re.fullmatch(
+                r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", entry["exception_type"]
+            ):
+                raise ValueError(
+                    "Typed expected failures need a qualified exception type"
+                )
+            try:
+                sdk_matches = SpecifierSet(entry["sdk"]).contains(
+                    sdk_version, prereleases=True
+                )
+            except InvalidSpecifier as error:
+                raise ValueError(
+                    f"Invalid SDK version range: {entry['sdk']}"
+                ) from error
+        elif (
             not entry["message"].startswith(prefix)
             or not entry["message"][len(prefix) :].strip()
         ):
@@ -87,6 +111,7 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
         if (
             entry["python"] == runtime
             and entry["implementation"] == platform.python_implementation()
+            and sdk_matches
         ):
             active[resolved] = entry
     return active
@@ -107,9 +132,16 @@ def _report_replay_result(
                 flush=True,
             )
             return 1
-        if isinstance(failure, temporalio.workflow.NondeterminismError) and rule[
-            "message"
-        ] in str(failure):
+        matches = (
+            f"{type(failure).__module__}.{type(failure).__qualname__}"
+            == rule["exception_type"]
+            and str(failure).startswith(rule["message"])
+            and rule["cause"] in str(failure)
+            if "exception_type" in rule
+            else isinstance(failure, temporalio.workflow.NondeterminismError)
+            and rule["message"] in str(failure)
+        )
+        if matches:
             print(f"XFAIL {path}: {rule['message']} ({rule['reason']})", flush=True)
             return 0
     if failure is not None:

@@ -2,6 +2,16 @@
   "version": 1,
   "expected_failures": [
     {
+      "case": "1.37.0/d3b7afcd74ced5e9e23d60c9896e65f995e4885ac08641bd2475257fb1223432/676d5ea8ee189260756a732b7d919eea62d41b1e313776f55f4955ae5d417e3d/manifest.json",
+      "python": "3.11",
+      "implementation": "CPython",
+      "sdk": ">=1.38.0",
+      "exception_type": "builtins.RuntimeError",
+      "message": "4: Workflow activation completion failed: Failure { failure: Some(Failure { message: \"External storage retrieve failed\", source: \"\", stack_trace:",
+      "cause": "type: \"BucketNotFoundError\", non_retryable: true",
+      "reason": "SDK 1.38.0 changed this intentional BucketNotFoundError during activation from a terminal workflow failure to a workflow task failure (sdk-python#2215)."
+    },
+    {
       "case": "1.37.0/44081ad02cf3de6f041090674c7f7eb1b7179b4f69d5240fc626af7a6dc37535/d3818cedc59e5c6dff5966b6e603c1c0bf4ce9a1738e5887f465274bde66b8e7/manifest.json",
       "python": "3.11",
       "implementation": "CPython",
