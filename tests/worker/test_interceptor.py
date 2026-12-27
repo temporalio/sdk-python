@@ -2,6 +2,7 @@ import asyncio
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any, NoReturn
 
 import nexusrpc
@@ -36,6 +37,7 @@ from temporalio.worker import (
     WorkflowInterceptorClassInput,
     WorkflowOutboundInterceptor,
 )
+from tests.helpers import assert_eventually
 from tests.helpers.nexus import make_nexus_endpoint_name
 
 
@@ -296,7 +298,11 @@ async def test_worker_interceptor(client: Client, env: WorkflowEnvironment):
             "Java test server: https://github.com/temporalio/sdk-java/issues/1424"
         )
     task_queue = f"task-queue-{uuid.uuid4()}"
-    await env.create_nexus_endpoint(make_nexus_endpoint_name(task_queue), task_queue)
+    await assert_eventually(
+        partial(
+            env.create_nexus_endpoint, make_nexus_endpoint_name(task_queue), task_queue
+        )
+    )
 
     async with Worker(
         client,
