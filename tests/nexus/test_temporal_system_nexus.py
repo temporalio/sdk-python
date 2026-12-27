@@ -56,16 +56,40 @@ from temporalio.worker._workflow_instance import UnsandboxedWorkflowRunner
 from tests.test_extstore import InMemoryTestDriver
 
 
+def _signal_with_start_storage(
+    namespace: str,
+) -> tuple[ExternalStorage, InMemoryTestDriver]:
+    caller_driver = InMemoryTestDriver("caller")
+    target_driver = InMemoryTestDriver("target")
+    target = StorageDriverWorkflowInfo(
+        namespace=namespace,
+        id="system-nexus-workflow-id",
+        type="test-workflow",
+    )
+    return (
+        ExternalStorage(
+            drivers=[caller_driver, target_driver],
+            driver_selector=lambda context, _: (
+                target_driver if context.target == target else caller_driver
+            ),
+            payload_size_threshold=1,
+        ),
+        target_driver,
+    )
+
+
 def make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer() -> (
     temporalio.worker.Replayer
 ):
+    namespace = "default"
+    storage, _ = _signal_with_start_storage(namespace)
     return temporalio.worker.Replayer(
         workflows=[ExternalHandleSignalWithStartWorkflowCaller],
-        data_converter=temporalio.converter.DataConverter(
+        namespace=namespace,
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
             payload_codec=RejectOuterSystemNexusCodec(),
-            external_storage=temporalio.converter.ExternalStorage(
-                drivers=[InMemoryTestDriver()], payload_size_threshold=1
-            ),
+            external_storage=storage,
         ),
         workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
         interceptors=[TracingWorkflowInterceptor()],
@@ -877,24 +901,12 @@ async def test_external_workflow_handle_signal_with_start_workflow_uses_system_n
 
     codec = RejectOuterSystemNexusCodec()
     interceptor_traces.clear()
-    caller_driver = InMemoryTestDriver("caller")
-    target_driver = InMemoryTestDriver("target")
-    target = StorageDriverWorkflowInfo(
-        namespace=env.client.namespace,
-        id="system-nexus-workflow-id",
-        type="test-workflow",
-    )
+    storage, target_driver = _signal_with_start_storage(env.client.namespace)
     caller_config = env.client.config()
     caller_config["data_converter"] = dataclasses.replace(
         temporalio.converter.default(),
         payload_codec=codec,
-        external_storage=ExternalStorage(
-            drivers=[caller_driver, target_driver],
-            driver_selector=lambda context, _: (
-                target_driver if context.target == target else caller_driver
-            ),
-            payload_size_threshold=1,
-        ),
+        external_storage=storage,
     )
     caller_client = Client(**caller_config)
     caller_task_queue = str(uuid.uuid4())
