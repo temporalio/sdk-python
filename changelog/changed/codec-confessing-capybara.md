@@ -1,0 +1,1 @@
+A payload codec that fails while encoding or decoding an external storage reference now raises its own error instead of an `ExternalStorageError`, so Workflow and Activity tasks fail as they do when the codec fails on any other payload, without the `EXTERNAL_STORAGE_FAILURE` cause. TMPRL1105 and TMPRL1106 are still `ExternalStorageError`s.

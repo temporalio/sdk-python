@@ -15,8 +15,10 @@ import google.protobuf.internal.enum_type_wrapper
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
+import temporalio.api.common.v1.message_pb2
 import temporalio.api.deployment.v1.message_pb2
 import temporalio.api.enums.v1.common_pb2
+import temporalio.api.session.v1.message_pb2
 
 if sys.version_info >= (3, 10):
     import typing as typing_extensions
@@ -39,7 +41,7 @@ class WorkerPollerInfo(google.protobuf.message.Message):
     """Set true if the number of concurrent pollers is auto-scaled"""
     target_pollers: builtins.int
     """Number of pollers this poller pool is currently targeting, which may differ from current_pollers.
-    0 if unknown, such as a poller pool of fixed size.
+    0 if the SDK does not report a target. See is_autoscaling for whether the target can change.
     """
     @property
     def last_successful_poll_time(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
@@ -232,6 +234,7 @@ class WorkerHeartbeat(google.protobuf.message.Message):
     PLUGINS_FIELD_NUMBER: builtins.int
     DRIVERS_FIELD_NUMBER: builtins.int
     ENVIRONMENT_FIELD_NUMBER: builtins.int
+    SESSION_OPTIONS_FIELD_NUMBER: builtins.int
     worker_instance_key: builtins.str
     """Worker identifier, should be unique for the namespace.
     It is distinct from worker identity, which is not necessarily namespace-unique.
@@ -312,6 +315,15 @@ class WorkerHeartbeat(google.protobuf.message.Message):
     def environment(self) -> global___EnvironmentInfo:
         """Information about the environment this SDK is running in."""
 
+    @property
+    def session_options(
+        self,
+    ) -> temporalio.api.session.v1.message_pb2.WorkerSessionOptions:
+        """The worker's session options, as sent on its polls. Lets the server recognize a multi-session worker that has
+        stopped, so it can move the workflows bound to it to other workers. Unset for a worker without sessions.
+        Not used in the case of single-session workers.
+        """
+
     def __init__(
         self,
         *,
@@ -342,6 +354,8 @@ class WorkerHeartbeat(google.protobuf.message.Message):
         plugins: collections.abc.Iterable[global___PluginInfo] | None = ...,
         drivers: collections.abc.Iterable[global___StorageDriverInfo] | None = ...,
         environment: global___EnvironmentInfo | None = ...,
+        session_options: temporalio.api.session.v1.message_pb2.WorkerSessionOptions
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -366,6 +380,8 @@ class WorkerHeartbeat(google.protobuf.message.Message):
             b"nexus_poller_info",
             "nexus_task_slots_info",
             b"nexus_task_slots_info",
+            "session_options",
+            b"session_options",
             "start_time",
             b"start_time",
             "workflow_poller_info",
@@ -409,6 +425,8 @@ class WorkerHeartbeat(google.protobuf.message.Message):
             b"sdk_name",
             "sdk_version",
             b"sdk_version",
+            "session_options",
+            b"session_options",
             "start_time",
             b"start_time",
             "status",
@@ -1084,30 +1102,81 @@ class WorkerCommand(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     CANCEL_ACTIVITY_FIELD_NUMBER: builtins.int
+    WORKFLOW_HEARTBEAT_NOTIFICATION_FIELD_NUMBER: builtins.int
     @property
     def cancel_activity(self) -> global___CancelActivityCommand: ...
+    @property
+    def workflow_heartbeat_notification(
+        self,
+    ) -> global___WorkflowHeartbeatNotificationCommand:
+        """Experimental. Request an early heartbeat of a running Workflow Task."""
+
     def __init__(
         self,
         *,
         cancel_activity: global___CancelActivityCommand | None = ...,
+        workflow_heartbeat_notification: global___WorkflowHeartbeatNotificationCommand
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_heartbeat_notification",
+            b"workflow_heartbeat_notification",
         ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_heartbeat_notification",
+            b"workflow_heartbeat_notification",
         ],
     ) -> None: ...
     def WhichOneof(
         self, oneof_group: typing.Literal["type", b"type"]
-    ) -> typing.Literal["cancel_activity"] | None: ...
+    ) -> (
+        typing.Literal["cancel_activity", "workflow_heartbeat_notification"] | None
+    ): ...
 
 global___WorkerCommand = WorkerCommand
+
+@typing.final
+class WorkflowHeartbeatNotificationCommand(google.protobuf.message.Message):
+    """Experimental. Request an early heartbeat of the current Workflow Task."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    TASK_TOKEN_FIELD_NUMBER: builtins.int
+    EXECUTION_FIELD_NUMBER: builtins.int
+    task_token: builtins.bytes
+    """The token of the Workflow Task returned to the worker."""
+    @property
+    def execution(self) -> temporalio.api.common.v1.message_pb2.WorkflowExecution: ...
+    def __init__(
+        self,
+        *,
+        task_token: builtins.bytes = ...,
+        execution: temporalio.api.common.v1.message_pb2.WorkflowExecution | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["execution", b"execution"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "execution", b"execution", "task_token", b"task_token"
+        ],
+    ) -> None: ...
+
+global___WorkflowHeartbeatNotificationCommand = WorkflowHeartbeatNotificationCommand
 
 @typing.final
 class CancelActivityCommand(google.protobuf.message.Message):
@@ -1135,30 +1204,110 @@ class WorkerCommandResult(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     CANCEL_ACTIVITY_FIELD_NUMBER: builtins.int
+    WORKFLOW_HEARTBEAT_NOTIFICATION_FIELD_NUMBER: builtins.int
     @property
     def cancel_activity(self) -> global___CancelActivityResult: ...
+    @property
+    def workflow_heartbeat_notification(
+        self,
+    ) -> global___WorkflowHeartbeatNotificationResult:
+        """Experimental. Result of a Workflow heartbeat notification."""
+
     def __init__(
         self,
         *,
         cancel_activity: global___CancelActivityResult | None = ...,
+        workflow_heartbeat_notification: global___WorkflowHeartbeatNotificationResult
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_heartbeat_notification",
+            b"workflow_heartbeat_notification",
         ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "cancel_activity", b"cancel_activity", "type", b"type"
+            "cancel_activity",
+            b"cancel_activity",
+            "type",
+            b"type",
+            "workflow_heartbeat_notification",
+            b"workflow_heartbeat_notification",
         ],
     ) -> None: ...
     def WhichOneof(
         self, oneof_group: typing.Literal["type", b"type"]
-    ) -> typing.Literal["cancel_activity"] | None: ...
+    ) -> (
+        typing.Literal["cancel_activity", "workflow_heartbeat_notification"] | None
+    ): ...
 
 global___WorkerCommandResult = WorkerCommandResult
+
+@typing.final
+class WorkflowHeartbeatNotificationResult(google.protobuf.message.Message):
+    """Experimental. Result of a WorkflowHeartbeatNotificationCommand.
+    A successful result acknowledges the notification, not completion of a Workflow Task heartbeat.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    class _Outcome:
+        ValueType = typing.NewType("ValueType", builtins.int)
+        V: typing_extensions.TypeAlias = ValueType
+
+    class _OutcomeEnumTypeWrapper(
+        google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[
+            WorkflowHeartbeatNotificationResult._Outcome.ValueType
+        ],
+        builtins.type,
+    ):
+        DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+        OUTCOME_UNSPECIFIED: WorkflowHeartbeatNotificationResult._Outcome.ValueType  # 0
+        OUTCOME_ACCEPTED: WorkflowHeartbeatNotificationResult._Outcome.ValueType  # 1
+        """The notification was accepted for the matching Workflow Task."""
+        OUTCOME_TASK_TOKEN_MISMATCH: (
+            WorkflowHeartbeatNotificationResult._Outcome.ValueType
+        )  # 2
+        """This notification is rejected because its token does not match the current Workflow Task or there is no current Workflow Task."""
+
+    class Outcome(_Outcome, metaclass=_OutcomeEnumTypeWrapper): ...
+    OUTCOME_UNSPECIFIED: WorkflowHeartbeatNotificationResult.Outcome.ValueType  # 0
+    OUTCOME_ACCEPTED: WorkflowHeartbeatNotificationResult.Outcome.ValueType  # 1
+    """The notification was accepted for the matching Workflow Task."""
+    OUTCOME_TASK_TOKEN_MISMATCH: (
+        WorkflowHeartbeatNotificationResult.Outcome.ValueType
+    )  # 2
+    """This notification is rejected because its token does not match the current Workflow Task or there is no current Workflow Task."""
+
+    OUTCOME_FIELD_NUMBER: builtins.int
+    CURRENT_TASK_TOKEN_FIELD_NUMBER: builtins.int
+    outcome: global___WorkflowHeartbeatNotificationResult.Outcome.ValueType
+    """The SDK's result for this notification."""
+    current_task_token: builtins.bytes
+    """The token of the Workflow Task currently held for the command's Workflow Execution, if any.
+    This field may be empty when outcome is OUTCOME_ACCEPTED.
+    """
+    def __init__(
+        self,
+        *,
+        outcome: global___WorkflowHeartbeatNotificationResult.Outcome.ValueType = ...,
+        current_task_token: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "current_task_token", b"current_task_token", "outcome", b"outcome"
+        ],
+    ) -> None: ...
+
+global___WorkflowHeartbeatNotificationResult = WorkflowHeartbeatNotificationResult
 
 @typing.final
 class CancelActivityResult(google.protobuf.message.Message):

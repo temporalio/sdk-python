@@ -632,6 +632,7 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
     LOCAL_RETRY_THRESHOLD_FIELD_NUMBER: builtins.int
     CANCELLATION_TYPE_FIELD_NUMBER: builtins.int
     INCLUDE_ARGUMENTS_IN_MARKER_FIELD_NUMBER: builtins.int
+    LOCAL_ACTIVITY_ORIGIN_FIELD_NUMBER: builtins.int
     seq: builtins.int
     """Lang's incremental sequence number, used as the operation identifier"""
     activity_id: builtins.str
@@ -708,6 +709,14 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
         core. Defaults to 1 minute.
         """
 
+    @property
+    def local_activity_origin(
+        self,
+    ) -> temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin:
+        """Pass the `local_activity_origin` from `DoBackoff` if this LA is scheduled because of a
+        timer-backed backoff attempt.
+        """
+
     def __init__(
         self,
         *,
@@ -731,10 +740,14 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
         local_retry_threshold: google.protobuf.duration_pb2.Duration | None = ...,
         cancellation_type: global___ActivityCancellationType.ValueType = ...,
         include_arguments_in_marker: builtins.bool = ...,
+        local_activity_origin: temporalio.bridge.proto.common.common_pb2.LocalActivityOrigin
+        | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
+            "local_activity_origin",
+            b"local_activity_origin",
             "local_retry_threshold",
             b"local_retry_threshold",
             "original_schedule_time",
@@ -766,6 +779,8 @@ class ScheduleLocalActivity(google.protobuf.message.Message):
             b"headers",
             "include_arguments_in_marker",
             b"include_arguments_in_marker",
+            "local_activity_origin",
+            b"local_activity_origin",
             "local_retry_threshold",
             b"local_retry_threshold",
             "original_schedule_time",

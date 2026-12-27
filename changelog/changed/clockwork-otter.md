@@ -1,0 +1,1 @@
+New Workflow runs preserve workflow task boundaries and activation timestamps on replay when the server supports SDK metadata. Existing runs without the recorded replay mode keep their previous behavior.

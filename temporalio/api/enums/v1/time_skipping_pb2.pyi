@@ -39,12 +39,15 @@ class _FastForwardPollingResultEnumTypeWrapper(
     FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED: (
         _FastForwardPollingResult.ValueType
     )  # 3
-    """The fast-forward can no longer complete, which usually indicates improper usage of
-    fast-forward on the client side. Possible reasons: the `fast_forward_id` does not match
-    the execution's current fast-forward, the execution ended before the fast-forward
-    completed, the fast-forward config was updated while the poll was in flight, etc.
+    """The fast-forward can no longer complete due to an error.
+    Possible causes include a `fast_forward_id` that does not match the execution's current fast-forward
+    or a change to the fast-forward configuration while the poll was in flight.
     See `failed_reason` in the response for the specific cause.
     """
+    FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE: (
+        _FastForwardPollingResult.ValueType
+    )  # 4
+    """The execution ended before the fast-forward could complete."""
 
 class FastForwardPollingResult(
     _FastForwardPollingResult, metaclass=_FastForwardPollingResultEnumTypeWrapper
@@ -52,8 +55,9 @@ class FastForwardPollingResult(
     """FastForwardPollingResult is the result of polling and waiting for a fast-forward to complete
     on a time-skipping execution.
     FAST_FORWARD_POLLING_RESULT_POLL_TIMEOUT and FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_COMPLETED
-    are the normal poll outcomes; FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED means the
-    fast-forward can no longer complete.
+    are the normal poll outcomes. FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED indicates an error,
+    while FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE means the execution ended before the
+    fast-forward completed.
     Experimental. Might change in the future.
     """
 
@@ -66,10 +70,13 @@ FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_COMPLETED: (
 )  # 2
 """The fast-forward identified by the request's `fast_forward_id` reached its target time and completed."""
 FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_FAILED: FastForwardPollingResult.ValueType  # 3
-"""The fast-forward can no longer complete, which usually indicates improper usage of
-fast-forward on the client side. Possible reasons: the `fast_forward_id` does not match
-the execution's current fast-forward, the execution ended before the fast-forward
-completed, the fast-forward config was updated while the poll was in flight, etc.
+"""The fast-forward can no longer complete due to an error.
+Possible causes include a `fast_forward_id` that does not match the execution's current fast-forward
+or a change to the fast-forward configuration while the poll was in flight.
 See `failed_reason` in the response for the specific cause.
 """
+FAST_FORWARD_POLLING_RESULT_FAST_FORWARD_INCOMPLETE: (
+    FastForwardPollingResult.ValueType
+)  # 4
+"""The execution ended before the fast-forward could complete."""
 global___FastForwardPollingResult = FastForwardPollingResult

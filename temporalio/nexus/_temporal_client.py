@@ -602,7 +602,7 @@ class _TemporalNexusClient(TemporalNexusClient):  # pyright: ignore[reportUnused
         if self._started_async:
             raise HandlerError(
                 "Only one async operation can be started per operation handler invocation. Use TemporalNexusClient.client for additional workflow interactions",
-                type=HandlerErrorType.BAD_REQUEST,
+                type=HandlerErrorType.INTERNAL,
             )
 
         # Reserve the started flag before sending to prevent concurrent starts

@@ -1,0 +1,2 @@
+Experimental: when a Temporal operation handler starts more than one async operation or sends more than one signal per invocation, the resulting Nexus `HandlerError` is now `INTERNAL` (retryable) instead of `BAD_REQUEST`, since it is a handler bug rather than an invalid caller request.
+Experimental: `TemporalOperationHandler.cancel` now reports an undecodable operation token, or an activity token without a run ID, as a `BAD_REQUEST` Nexus `HandlerError` instead of `INTERNAL`, since the token comes from the caller's request.

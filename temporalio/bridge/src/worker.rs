@@ -65,6 +65,7 @@ pub struct WorkerConfig {
     plugins: Vec<(String, String)>,
     storage_drivers: HashSet<String>,
     disable_payload_error_limit: bool,
+    evict_cached_workflows_on_shutdown: bool,
 }
 
 #[derive(FromPyObject)]
@@ -781,6 +782,7 @@ fn convert_worker_config(
                 .collect::<HashSet<_>>(),
         )
         .disable_payload_error_limit(conf.disable_payload_error_limit)
+        .evict_cached_workflows_on_shutdown(conf.evict_cached_workflows_on_shutdown)
         .build()
         .map_err(|err| PyValueError::new_err(format!("Invalid worker config: {err}")))
 }

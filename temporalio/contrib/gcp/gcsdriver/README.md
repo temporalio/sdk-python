@@ -59,25 +59,36 @@ object unchanged.
 ## Object names and integrity
 
 Objects store the full Temporal payload, including metadata. Names include the
-namespace, available workflow or activity identifiers, and a SHA-256 hash:
+namespace and available workflow or activity identifiers, or the Nexus endpoint,
+service and operation, and a SHA-256 hash:
 
 ```text
 v0/ns/{namespace}/wt/{workflow-type}/wi/{workflow-id}/ri/{run-id}/d/sha256/{hex-digest}
 v0/ns/{namespace}/at/{activity-type}/ai/{activity-id}/ri/{run-id}/d/sha256/{hex-digest}
+v0/ep/{endpoint}/sv/{service}/op/{operation}/d/sha256/{hex-digest}
 v0/ns/{namespace}/d/sha256/{hex-digest}
 ```
 
-The last form is used when no target is available, with the namespace of the
-client or worker performing the operation. Empty or missing fields use
+The last form is used without a workflow or activity target, or a Nexus target
+with an endpoint, with the namespace of the client or worker performing the
+operation. Empty or missing fields use
 `null`, including an empty namespace on a workflow or activity target. Names
 preserve Unicode and escape characters that interfere with
 [GCS tools](https://cloud.google.com/storage/docs/objects#naming), including `/`
 and `%` within individual fields.
 
 Names over 1,024 UTF-8 bytes fall back to
-`v0/ns/{namespace}/d/sha256/{hex-digest}`, retaining the namespace for access policies.
+`v0/ns/{namespace}/d/sha256/{hex-digest}`, or `v0/ep/{endpoint}/d/sha256/{hex-digest}`
+for a Nexus operation, retaining the namespace or endpoint for access policies.
 Identical payload bytes in the same context reuse an object. Uploads never
 overwrite existing objects, and downloads verify the hash before decoding.
+
+A Nexus operation's payloads are scoped by endpoint, not namespace: the caller
+and the handler of an operation can run in different namespaces, and each reads
+what the other stores. Grant both access to the `v0/ep/{endpoint}/` prefix.
+Some of an operation's payloads can be stored without the endpoint, under the
+storing side's namespace instead, so also grant each side read access to the
+other side's `v0/ns/{namespace}/` prefix.
 
 ## Testing
 
