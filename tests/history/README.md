@@ -276,14 +276,16 @@ compatibility limitations. Rules name immutable cases, a specific error, and a
 reason. Omit `python` when the failure is independent of the Python version;
 otherwise, restrict it with a PEP 440 version range:
 `==3.11.*` selects a minor series, `>=3.11,<3.13` selects a bounded range, and
-`>=3.11` includes later supported versions. There are no wildcard case selections
-or automatic additions.
+`>=3.11` includes later supported versions. Use `sdk` with a PEP 440 range when
+the exception depends on the SDK under test, not the producing SDK in the case
+manifest. When both ranges are present, both must match. There are no wildcard
+case selections or automatic additions.
 
 `expected_failures` entries match a specific `NondeterminismError` message.
 Entries with an explicit `phase: "replay"` also require a qualified exception
 type and match the message prefix, allowing varying stack traces after that
 prefix. `expected_load_failures` groups share an exception type, exact message,
-reason, and optional Python range across an explicit list of case paths.
+reason, and optional version ranges across an explicit list of case paths.
 
 The runner attempts every case. Expected replay failures are reported as `XFAIL`;
 expected factory-import/configuration failures are reported as `XFAIL load` and

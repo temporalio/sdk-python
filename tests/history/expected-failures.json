@@ -2,6 +2,38 @@
   "version": 1,
   "expected_failures": [
     {
+      "case": "1.30.0/161dafb970d8895d894d06789441b569f15587661726ab87b4760cd8cf3f27e8/12e2f08913915220d90a7b2e94875cb6c2ab735370762f6b140b791222c2f042/manifest.json",
+      "sdk": ">=1.38.0",
+      "phase": "replay",
+      "exception_type": "builtins.RuntimeError",
+      "message": "4: Workflow activation completion failed: Failure { failure: Some(Failure { message: \"External storage retrieve failed\", source: \"\", stack_trace:",
+      "reason": "SDK 1.38.0 changed this intentional BucketNotFoundError during activation from a terminal workflow failure to a workflow task failure (sdk-python#2215)."
+    },
+    {
+      "case": "1.34.0/d21b7b654eaacab92b1be66990145199c8bf13e0a1f5ab0f29836531a11453f6/821af8850cd35ce1e5334419a914aad543c15f218265d634525b3c9d0048783c/manifest.json",
+      "sdk": ">=1.38.0",
+      "phase": "replay",
+      "exception_type": "builtins.RuntimeError",
+      "message": "4: Workflow activation completion failed: Failure { failure: Some(Failure { message: \"External storage retrieve failed\", source: \"\", stack_trace:",
+      "reason": "SDK 1.38.0 changed this intentional BucketNotFoundError during activation from a terminal workflow failure to a workflow task failure (sdk-python#2215)."
+    },
+    {
+      "case": "1.36.1/18870474c82a3e75e2c83d9f83b12957ee66ead7de04f991ec5de17ddd0b9e0c/6d58e35d62106682bc56409bc4b6bf693fd7d39588ed2e863938a8fd0f903812/manifest.json",
+      "sdk": ">=1.38.0",
+      "phase": "replay",
+      "exception_type": "builtins.RuntimeError",
+      "message": "4: Workflow activation completion failed: Failure { failure: Some(Failure { message: \"External storage retrieve failed\", source: \"\", stack_trace:",
+      "reason": "SDK 1.38.0 changed this intentional BucketNotFoundError during activation from a terminal workflow failure to a workflow task failure (sdk-python#2215)."
+    },
+    {
+      "case": "1.37.0/5e2158ab3b7a949e5125a2eff2b7643000b529d1e5b90e2f6e3e06f78d03ae9e/acb4a81faec0c03d974e62ff0cbecc19d0d3cba279d06be5b0539a3c07962778/manifest.json",
+      "sdk": ">=1.38.0",
+      "phase": "replay",
+      "exception_type": "builtins.RuntimeError",
+      "message": "4: Workflow activation completion failed: Failure { failure: Some(Failure { message: \"External storage retrieve failed\", source: \"\", stack_trace:",
+      "reason": "SDK 1.38.0 changed this intentional BucketNotFoundError during activation from a terminal workflow failure to a workflow task failure (sdk-python#2215)."
+    },
+    {
       "case": "1.30.0/2c989c12095de0324ec0fac2d9a96330d8d2f928b0249e339dde7e87fc094205/2dcecf6b84de5e00414be41269b6d68b8ee2d4cabe7ae57ebd651be490cd7af5/manifest.json",
       "python": ">=3.11,<3.12",
       "message": "[TMPRL1100] Nondeterminism error: Update machine does not handle this event: HistoryEvent(id: 6, TimerStarted)",

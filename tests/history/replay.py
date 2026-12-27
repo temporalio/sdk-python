@@ -37,6 +37,8 @@ def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
 
 
 def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str, str]]:
+    import temporalio
+
     policy = json.loads(path.read_text())
     if not isinstance(policy, dict) or policy.get("version") != 1:
         raise ValueError("Unsupported expected-failure policy version")
@@ -50,7 +52,7 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
     for group in loads:
         if (
             not isinstance(group, dict)
-            or set(group) - {"python"}
+            or set(group) - {"python", "sdk"}
             != {
                 "cases",
                 "exception_type",
@@ -75,6 +77,7 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
     active = {}
     seen = set()
     runtime = Version(platform.python_version())
+    sdk = Version(temporalio.__version__)
     for entry in entries:
         typed = (
             isinstance(entry, dict)
@@ -84,7 +87,7 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
         required = fields | {"phase", "exception_type"} if typed else fields
         if (
             not isinstance(entry, dict)
-            or set(entry) - {"python"} != required
+            or set(entry) - {"python", "sdk"} != required
             or any(
                 not isinstance(value, str) or not value.strip()
                 for value in entry.values()
@@ -103,12 +106,15 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
             or case.name != "manifest.json"
         ):
             raise ValueError(f"Invalid expected-failure identity: {entry['case']}")
-        try:
-            versions = SpecifierSet(entry["python"]) if "python" in entry else None
-        except InvalidSpecifier as error:
-            raise ValueError(
-                f"Invalid Python version range: {entry['python']}"
-            ) from error
+        ranges = {}
+        for field, label in (("python", "Python"), ("sdk", "SDK")):
+            if field in entry:
+                try:
+                    ranges[field] = SpecifierSet(entry[field])
+                except InvalidSpecifier as error:
+                    raise ValueError(
+                        f"Invalid {label} version range: {entry[field]}"
+                    ) from error
         prefix = "[TMPRL1100] Nondeterminism error: "
         if typed:
             if not re.fullmatch(
@@ -129,14 +135,17 @@ def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str,
             raise ValueError(
                 f"Expected failure references a missing corpus case: {case}"
             )
-        key = (entry["case"], str(versions) if versions is not None else None)
+        key = (entry["case"], str(ranges.get("python")), str(ranges.get("sdk")))
         if key in seen:
             raise ValueError(f"Duplicate expected failure: {case}")
         seen.add(key)
-        if versions is None or versions.contains(runtime, prereleases=True):
+        if all(
+            field not in ranges or ranges[field].contains(version, prereleases=True)
+            for field, version in (("python", runtime), ("sdk", sdk))
+        ):
             if resolved in active:
                 raise ValueError(
-                    f"Overlapping expected failures for Python {runtime}: {case}"
+                    f"Overlapping expected failures for Python {runtime}, SDK {sdk}: {case}"
                 )
             active[resolved] = entry
     return active

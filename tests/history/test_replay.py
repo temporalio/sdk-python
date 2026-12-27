@@ -126,6 +126,32 @@ def test_expected_failure_without_python_is_unconditional(
 
 
 @pytest.mark.parametrize(
+    "sdk,runtime,active",
+    [
+        ("1.37.0", "3.11.12", False),
+        ("1.38.0", "3.11.12", True),
+        ("1.39.0", "3.11.12", True),
+        ("1.38.0", "3.12.10", False),
+    ],
+)
+def test_expected_failure_sdk_and_python_scope(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sdk: str,
+    runtime: str,
+    active: bool,
+) -> None:
+    directory, case, policy, entry = _expected_policy(tmp_path)
+    entry.update(sdk=">=1.38.0", python="==3.11.*")
+    policy.write_text(json.dumps({"version": 1, "expected_failures": [entry]}))
+    monkeypatch.setattr(temporalio, "__version__", sdk)
+    monkeypatch.setattr(platform, "python_version", lambda: runtime)
+    assert replay._load_expected_failures(policy, directory) == (
+        {case: entry} if active else {}
+    )
+
+
+@pytest.mark.parametrize(
     "change",
     [
         {"case": "../recipe/case/manifest.json"},
@@ -137,6 +163,8 @@ def test_expected_failure_without_python_is_unconditional(
         {"python": "3.11"},
         {"python": ">=banana"},
         {"python": ""},
+        {"sdk": ">=banana"},
+        {"sdk": ""},
         {"implementation": "CPython"},
         {"message": ""},
         {"message": "[TMPRL1100] Nondeterminism error: "},
@@ -405,7 +433,10 @@ async def test_factory_import_failure_uses_load_policy(
         )
         == 0
     )
-    assert capsys.readouterr().out.startswith("XFAIL load ")
+    assert any(
+        line.startswith(f"XFAIL load {case}:")
+        for line in capsys.readouterr().out.splitlines()
+    )
     assert await replay._replay(tmp_path, [case], sdk_path) == 1
     assert capsys.readouterr().out.startswith("FAIL load ")
 
