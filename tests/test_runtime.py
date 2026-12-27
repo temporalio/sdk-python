@@ -18,6 +18,7 @@ import pytest
 
 import temporalio.bridge.metric
 import temporalio.bridge.runtime
+import temporalio.worker
 from temporalio import workflow
 from temporalio.client import Client
 from temporalio.runtime import (
@@ -41,6 +42,12 @@ from tests.helpers import (
 )
 
 
+def make_hello_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[HelloWorkflow],
+    )
+
+
 @workflow.defn
 class HelloWorkflow:
     @workflow.run
@@ -48,6 +55,7 @@ class HelloWorkflow:
         return f"Hello, {name}!"
 
 
+@pytest.mark.export_history(replay_factory=make_hello_workflow_history_replayer)
 async def test_different_runtimes(env: WorkflowEnvironment):
     # Create two workers in separate runtimes and run workflows on them.
     # Confirm they each have different Prometheus addresses.
@@ -267,6 +275,7 @@ async def test_runtime_task_fail_log_forwarding(env: WorkflowEnvironment):
         assert record.temporal_log.fields["run_id"] == handle.result_run_id  # type: ignore
 
 
+@pytest.mark.export_history(replay_factory=make_hello_workflow_history_replayer)
 async def test_prometheus_histogram_bucket_overrides(env: WorkflowEnvironment):
     # Set up a Prometheus configuration with custom histogram bucket overrides
     prom_addr = f"127.0.0.1:{find_free_port()}"
@@ -336,6 +345,7 @@ async def test_prometheus_histogram_bucket_overrides(env: WorkflowEnvironment):
     await assert_eventually(check_metrics)
 
 
+@pytest.mark.export_history(replay_factory=make_hello_workflow_history_replayer)
 async def test_opentelemetry_histogram_bucket_overrides(env: WorkflowEnvironment):
     # Set up an OpenTelemetry configuration with custom histogram bucket overrides
     import threading

@@ -25,6 +25,7 @@ from nexusrpc.handler import (
 )
 
 import temporalio.converter
+import temporalio.worker
 from temporalio import workflow
 from temporalio.api.common.v1 import Payload
 from temporalio.client import Client
@@ -40,6 +41,56 @@ from temporalio.types import MethodAsyncSingleParam
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 from tests.helpers.nexus import make_nexus_endpoint_name
 from tests.test_extstore import InMemoryTestDriver, RecordingPayloadCodec
+
+
+def _extstore_replayer(
+    driver: InMemoryTestDriver, *, payload_codec: PayloadCodec | None = None
+) -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BigResultOpCallerWorkflow, SizeOpCallerWorkflow],
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=payload_codec,
+            external_storage=temporalio.converter.ExternalStorage(
+                drivers=[driver],
+                payload_size_threshold=PAYLOAD_SIZE_THRESHOLD,
+            ),
+        ),
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+    )
+
+
+def make_nexus_operation_input_offloaded_and_retrieved_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(InMemoryTestDriver())
+
+
+def make_nexus_operation_input_reference_encoded_with_codec_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(
+        InMemoryTestDriver(),
+        payload_codec=RecordingPayloadCodec("binary/test-encoded"),
+    )
+
+
+def make_nexus_operation_transient_retrieve_failure_recovers_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(TransientFailureDriver(fail_first_retrieve=True))
+
+
+def make_nexus_operation_transient_store_failure_recovers_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(TransientFailureDriver(fail_first_store=True))
+
+
+def make_nexus_operation_store_failure_fails_operation_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(PermanentFailStoreDriver())
+
 
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
@@ -181,6 +232,9 @@ async def _run_caller(
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_input_offloaded_and_retrieved_replayer
+)
 async def test_nexus_operation_input_offloaded_and_retrieved(env: WorkflowEnvironment):
     """The offloaded operation input is retrieved before the handler runs."""
     if env.supports_time_skipping_v1:
@@ -194,6 +248,9 @@ async def test_nexus_operation_input_offloaded_and_retrieved(env: WorkflowEnviro
     assert driver._retrieve_calls >= 1
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_input_offloaded_and_retrieved_replayer
+)
 async def test_nexus_operation_sync_result_offloaded_and_retrieved(
     env: WorkflowEnvironment,
 ):
@@ -214,6 +271,9 @@ def _assert_encoded_reference(payload: Payload) -> None:
     assert payload.metadata["__temporal_external_storage_reference"] == b"true"
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_input_reference_encoded_with_codec_replayer
+)
 @pytest.mark.usefixtures("encode_storage_references")
 async def test_nexus_operation_input_reference_encoded_with_codec(
     env: WorkflowEnvironment,
@@ -243,6 +303,9 @@ async def test_nexus_operation_input_reference_encoded_with_codec(
     _assert_encoded_reference(scheduled.input)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_input_reference_encoded_with_codec_replayer
+)
 @pytest.mark.usefixtures("encode_storage_references")
 async def test_nexus_operation_result_reference_encoded_with_codec(
     env: WorkflowEnvironment,
@@ -272,6 +335,9 @@ async def test_nexus_operation_result_reference_encoded_with_codec(
     _assert_encoded_reference(completed.result)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_transient_retrieve_failure_recovers_replayer
+)
 async def test_nexus_operation_transient_retrieve_failure_recovers(
     env: WorkflowEnvironment,
 ):
@@ -286,6 +352,9 @@ async def test_nexus_operation_transient_retrieve_failure_recovers(
     assert driver.retrieve_attempts >= 2
 
 
+@pytest.mark.export_history(
+    replay_factory=make_nexus_operation_transient_store_failure_recovers_replayer
+)
 async def test_nexus_operation_transient_store_failure_recovers(
     env: WorkflowEnvironment,
 ):

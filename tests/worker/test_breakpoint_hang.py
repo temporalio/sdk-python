@@ -9,12 +9,19 @@ from unittest.mock import patch
 
 import pytest
 
+import temporalio.worker
 from temporalio import workflow
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox._restrictions import (
     RestrictedWorkflowAccessError,
 )
+
+
+def make_thread_capture_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ThreadCaptureWorkflow],
+    )
 
 
 @workflow.defn(sandboxed=False)
@@ -30,6 +37,9 @@ class ThreadCaptureWorkflow:
         return threading.current_thread().name
 
 
+@pytest.mark.export_history(
+    replay_factory=make_thread_capture_workflow_history_replayer
+)
 async def test_workflow_runs_on_pool_thread_without_debug_mode(client: Client):
     """Production behavior unchanged: workflows run on `temporal_workflow_*`."""
     task_queue = f"tq-{uuid.uuid4()}"
@@ -53,6 +63,9 @@ async def test_workflow_runs_on_pool_thread_without_debug_mode(client: Client):
     )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_thread_capture_workflow_history_replayer
+)
 async def test_workflow_runs_on_main_thread_in_debug_mode(client: Client):
     """debug_mode=True moves workflow activation to the asyncio main thread
     so pdb's input() reaches the controlling TTY."""

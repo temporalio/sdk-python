@@ -1,0 +1,22 @@
+{
+  "details": {
+    "data": {
+      "payloads": [
+        {
+          "data": "eyJzZXEiOjEsImF0dGVtcHQiOjEsImFjdGl2aXR5X2lkIjoiMSIsImFjdGl2aXR5X3R5cGUiOiJ3YWl0X2NhbmNlbCIsImNvbXBsZXRlX3RpbWUiOnsic2Vjb25kcyI6MTc5NjMyMTE3MSwibmFub3MiOjgwMDIzNDkxNn0sImJhY2tvZmYiOm51bGwsIm9yaWdpbmFsX3NjaGVkdWxlX3RpbWUiOnsic2Vjb25kcyI6MTc5NjMyMTE3MCwibmFub3MiOjM3MTM3MjAwMH19",
+          "metadata": {"encoding": "anNvbi9wbGFpbg=="}
+        }
+      ]
+    },
+    "result": {
+      "payloads": [
+        {
+          "data": "IkdvdCBjYW5jZWxsZWQgZXJyb3IsIGNhbmNlbGxlZD8gVHJ1ZSI=",
+          "metadata": {"encoding": "anNvbi9wbGFpbg=="}
+        }
+      ]
+    }
+  },
+  "markerName": "core_local_activity",
+  "workflowTaskCompletedEventId": "12"
+}
