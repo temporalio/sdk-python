@@ -25,13 +25,11 @@ from . import DEV_SERVER_DOWNLOAD_VERSION
 
 pytest_plugins = ["tests.history.plugin"]
 
-# If there is an integration test environment variable set, we must remove the
-# first path from the sys.path so we can import the wheel instead
 if os.getenv("TEMPORAL_INTEGRATION_TEST"):
-    assert sys.path[0] == os.getcwd(), (
-        "Expected first sys.path to be the current working dir"
-    )
-    sys.path.pop(0)
+    # The legacy wheel smoke runner prepends the checkout. The release-history
+    # runner uses append import mode so subprocesses also import the wheel.
+    if sys.path[0] == os.getcwd():
+        sys.path.pop(0)
     # Import temporalio and confirm it is prefixed with virtual env
     import temporalio
 

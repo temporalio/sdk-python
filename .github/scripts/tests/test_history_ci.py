@@ -219,17 +219,21 @@ class HistoryWorkflowTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "installed"):
                 history_ci.verify_wheel(VERSION)
 
-    def test_wheel_is_loaded_before_checkout_becomes_importable(self):
+    def test_wheel_tests_keep_checkout_after_installed_packages(self):
         original = list(sys.path)
         self.addCleanup(lambda: sys.path.__setitem__(slice(None), original))
         order: list[str] = []
 
+        def pytest_main(args):
+            self.assertEqual(args, ["--import-mode=append", "-m", "export_history"])
+            return 0
+
         def pytest_module(name):
             self.assertEqual(order, ["verified"])
             self.assertEqual(name, "pytest")
-            self.assertEqual(sys.path[0], str(history_ci.REPOSITORY))
+            self.assertEqual(sys.path, [*original, str(history_ci.REPOSITORY)])
             self.assertEqual(os.environ["TEMPORAL_INTEGRATION_TEST"], "1")
-            return SimpleNamespace(main=lambda args: 0)
+            return SimpleNamespace(main=pytest_main)
 
         with (
             patch.object(
