@@ -3,14 +3,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-# The OpenTelemetry Logs API specification is stable, but opentelemetry-python
-# exposes the logs bridge API only under the private opentelemetry._logs
-# module path (there is no public opentelemetry.logs as of 1.44; upstream
-# stabilization is tracked in opentelemetry-python#3361, open since 2023 with
-# the module surface unchanged since 1.26 apart from additive parameters).
-# _logs is therefore the import path OpenTelemetry itself documents, until
-# the Python SIG promotes it to a public namespace.
-from opentelemetry._logs import Logger, LoggerProvider
+# OpenTelemetry stabilized the logs bridge API as the public
+# opentelemetry.logs module in 1.46 and deprecated the private
+# opentelemetry._logs path (importing it warns, and fails suites that
+# turn warnings into errors). Prefer the public path, falling back to
+# the private one for the older versions in the supported range
+# (opentelemetry-api>=1.26).
+try:
+    from opentelemetry.logs import Logger, LoggerProvider
+except ModuleNotFoundError:  # opentelemetry-api < 1.46
+    from opentelemetry._logs import Logger, LoggerProvider  # type: ignore[no-redef]
 
 from temporalio import workflow
 
@@ -69,9 +71,9 @@ class ReplaySafeLoggerProvider(LoggerProvider):
         This class is experimental and may change in future versions.
         Use with caution in production environments. It wraps the
         OpenTelemetry Python logs bridge API, which upstream still ships
-        under the private ``opentelemetry._logs`` namespace (stabilization
-        is tracked in opentelemetry-python#3361); if that surface moves when
-        upstream stabilizes it, this class will follow it in a minor release.
+        under the private ``opentelemetry._logs`` namespace on
+        opentelemetry-api before 1.46, and as ``opentelemetry.logs``
+        from 1.46.
 
     This logger provider wraps an OpenTelemetry LoggerProvider and drops log
     records emitted (``Logger.emit()``) from workflow code while the workflow
@@ -89,9 +91,12 @@ class ReplaySafeLoggerProvider(LoggerProvider):
     Install this as the process-global logger provider before any library
     (e.g. ``google-adk``) obtains loggers::
 
-        opentelemetry._logs.set_logger_provider(
+        opentelemetry.logs.set_logger_provider(
             ReplaySafeLoggerProvider(my_logger_provider)
         )
+
+    (On opentelemetry-api before 1.46, use
+    ``opentelemetry._logs.set_logger_provider`` instead.)
 
     OpenTelemetry proxy loggers late-bind, so calling ``set_logger_provider``
     after such libraries are imported still routes their loggers through this
