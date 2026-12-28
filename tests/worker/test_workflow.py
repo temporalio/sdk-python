@@ -52,7 +52,7 @@ from temporalio._workflow_context import (
     _WorkflowLogicFlag,
 )
 from temporalio.api.common.v1 import Payload, Payloads, WorkflowExecution
-from temporalio.api.enums.v1 import EventType
+from temporalio.api.enums.v1 import EventType, PendingActivityState
 from temporalio.api.failure.v1 import Failure
 from temporalio.api.sdk.v1 import EnhancedStackTrace
 from temporalio.api.workflowservice.v1 import (
@@ -1441,6 +1441,79 @@ async def test_workflow_cancel_details(
         assert isinstance(err.value.cause, CancelledError)
         assert err.value.cause.details == (
             ("cleaned up", 42) if outcome == "details" else ()
+        )
+
+
+@dataclass
+class CancelDetails:
+    step: str
+    count: int
+
+
+@activity.defn
+async def complete_cancel_details_async() -> None:
+    activity.raise_complete_async()
+
+
+@workflow.defn
+class ReraiseActivityCancelDetailsWorkflow:
+    @workflow.run
+    async def run(self, activity_id: str) -> None:
+        try:
+            await workflow.execute_activity(
+                complete_cancel_details_async,
+                activity_id=activity_id,
+                start_to_close_timeout=timedelta(minutes=1),
+                cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
+            )
+        except ActivityError as err:
+            # A cause received from Temporal has details that are not decoded yet
+            assert isinstance(err.cause, CancelledError)
+            assert err.cause.raw_details is not None
+            assert err.cause.detail(0, CancelDetails) == CancelDetails(
+                step="cleanup", count=42
+            )
+            raise err.cause
+
+
+async def test_workflow_cancel_reraises_received_cancel_details(client: Client):
+    activity_id = f"activity-{uuid.uuid4()}"
+    # A failed assertion in the workflow fails it instead of retrying its task
+    async with new_worker(
+        client,
+        ReraiseActivityCancelDetailsWorkflow,
+        activities=[complete_cancel_details_async],
+        workflow_failure_exception_types=[AssertionError],
+    ) as worker:
+        handle = await client.start_workflow(
+            ReraiseActivityCancelDetailsWorkflow.run,
+            activity_id,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+
+        async def activity_state() -> PendingActivityState.ValueType:
+            info = await assert_pending_activity_exists_eventually(handle, activity_id)
+            return info.state
+
+        await assert_eq_eventually(
+            PendingActivityState.PENDING_ACTIVITY_STATE_STARTED, activity_state
+        )
+        await handle.cancel()
+        await assert_eq_eventually(
+            PendingActivityState.PENDING_ACTIVITY_STATE_CANCEL_REQUESTED,
+            activity_state,
+        )
+        await client.get_async_activity_handle(
+            workflow_id=handle.id, run_id=handle.run_id, activity_id=activity_id
+        ).report_cancellation(CancelDetails(step="cleanup", count=42))
+        with pytest.raises(WorkflowFailureError) as err:
+            await handle.result()
+        assert isinstance(err.value.cause, CancelledError)
+        assert err.value.cause.details == ({"step": "cleanup", "count": 42},)
+        assert err.value.cause.raw_details is not None
+        assert err.value.cause.detail(0, CancelDetails) == CancelDetails(
+            step="cleanup", count=42
         )
 
 
@@ -10799,6 +10872,100 @@ async def test_activity_failure_with_encoded_payload_is_decoded_in_workflow(
             task_queue=worker.task_queue,
         )
         assert result == "Handled encrypted failure successfully"
+
+
+@dataclass
+class ActivityFailureDetails:
+    error_code: str
+    id: str
+
+
+@activity.defn
+async def activity_that_fails_with_dataclass_details() -> str:
+    raise ApplicationError(
+        "Activity failed intentionally",
+        ActivityFailureDetails(error_code="NOT_FOUND", id="test-123"),
+        non_retryable=True,
+    )
+
+
+@workflow.defn
+class WorkflowWithFailingActivityDetailTypeHint:
+    @workflow.run
+    async def run(self) -> str:
+        try:
+            return await workflow.execute_activity(
+                activity_that_fails_with_dataclass_details,
+                schedule_to_close_timeout=timedelta(seconds=3),
+                retry_policy=RetryPolicy(maximum_attempts=1),
+            )
+        except ActivityError as err:
+            assert isinstance(err.cause, ApplicationError)
+            assert err.cause.details[0] == {"error_code": "NOT_FOUND", "id": "test-123"}
+            assert err.cause.detail(
+                0, ActivityFailureDetails
+            ) == ActivityFailureDetails(error_code="NOT_FOUND", id="test-123")
+            return "Handled typed failure details successfully"
+
+
+async def test_activity_failure_detail_with_type_hint_in_workflow(client: Client):
+    config = client.config()
+    config["data_converter"] = dataclasses.replace(
+        temporalio.converter.default(), payload_codec=FakeEncryptionCodec()
+    )
+    client = Client(**config)
+
+    async with new_worker(
+        client,
+        WorkflowWithFailingActivityDetailTypeHint,
+        activities=[activity_that_fails_with_dataclass_details],
+    ) as worker:
+        result = await client.execute_workflow(
+            WorkflowWithFailingActivityDetailTypeHint.run,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        assert result == "Handled typed failure details successfully"
+
+
+@workflow.defn
+class WorkflowWithUncaughtFailingActivity:
+    @workflow.run
+    async def run(self) -> str:
+        return await workflow.execute_activity(
+            activity_that_fails_with_dataclass_details,
+            schedule_to_close_timeout=timedelta(seconds=3),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
+async def test_activity_failure_detail_with_type_hint_in_client(client: Client):
+    config = client.config()
+    config["data_converter"] = dataclasses.replace(
+        temporalio.converter.default(), payload_codec=FakeEncryptionCodec()
+    )
+    client = Client(**config)
+
+    async with new_worker(
+        client,
+        WorkflowWithUncaughtFailingActivity,
+        activities=[activity_that_fails_with_dataclass_details],
+    ) as worker:
+        with pytest.raises(WorkflowFailureError) as err:
+            await client.execute_workflow(
+                WorkflowWithUncaughtFailingActivity.run,
+                id=f"workflow-{uuid.uuid4()}",
+                task_queue=worker.task_queue,
+            )
+    assert isinstance(err.value.cause, ActivityError)
+    assert isinstance(err.value.cause.cause, ApplicationError)
+    assert err.value.cause.cause.details[0] == {
+        "error_code": "NOT_FOUND",
+        "id": "test-123",
+    }
+    assert err.value.cause.cause.detail(
+        0, ActivityFailureDetails
+    ) == ActivityFailureDetails(error_code="NOT_FOUND", id="test-123")
 
 
 @workflow.defn
