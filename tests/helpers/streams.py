@@ -4,7 +4,15 @@ import asyncio
 import collections
 import selectors
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -161,7 +169,8 @@ class Hold:
 
 class FaultStore(temporalio.streams.StreamStore):
     """Stream Store around a :py:class:`MemoryStreamStore`, which logs each request
-    and runs the next fault of its method, if one is queued.
+    and runs the next fault of its method, if one is queued. Core also calls the two
+    watch methods for a Worker that reads no Stream, so they aren't in the log.
     """
 
     def __init__(self, name: str = "memory") -> None:
@@ -174,6 +183,12 @@ class FaultStore(temporalio.streams.StreamStore):
         self.faults: dict[str, collections.deque[Fault]] = collections.defaultdict(
             collections.deque
         )
+        self.watched: asyncio.Queue[temporalio.api.streamservice.v1.StreamWatch] = (
+            asyncio.Queue()
+        )
+        """The watch of each read that left one. Its run then waits for its notifier."""
+        self.open_iterators = 0
+        """The number of iterators of due watches that nobody closed."""
 
     @property
     def requests(self) -> list[Any]:
@@ -207,7 +222,11 @@ class FaultStore(temporalio.streams.StreamStore):
         *,
         context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.ReadRecordsResponse:
-        return await self._call("read_records", request, context)
+        response = await self._call("read_records", request, context)
+        # A fault can answer with a wrong response.
+        if getattr(response, "watched", False):
+            self.watched.put_nowait(request.watch)
+        return response
 
     async def describe_stream(
         self,
@@ -216,6 +235,27 @@ class FaultStore(temporalio.streams.StreamStore):
         context: temporalio.streams.StreamStoreCallContext,
     ) -> temporalio.api.streamservice.v1.DescribeStreamResponse:
         return await self._call("describe_stream", request, context)
+
+    async def due_watches(
+        self,
+        request: temporalio.api.streamservice.v1.DueWatchesRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
+    ) -> AsyncIterator[temporalio.api.streamservice.v1.DueWatch]:
+        self.open_iterators += 1
+        try:
+            async for watch in self.memory.due_watches(request, context=context):
+                yield watch
+        finally:
+            self.open_iterators -= 1
+
+    async def remove_watches(
+        self,
+        request: temporalio.api.streamservice.v1.RemoveWatchesRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
+    ) -> temporalio.api.streamservice.v1.RemoveWatchesResponse:
+        return await self.memory.remove_watches(request, context=context)
 
     async def _call(
         self,
