@@ -458,8 +458,8 @@ class StreamConfig:
     """
 
     max_record_bytes: int = 1536 * 1024
-    """Largest stored size of one Record, its Producer included, for an append or
-    a live Workflow read. Defaults to 1.5 MiB and must be at least one.
+    """Largest stored size of one Record in an append, its Producer included. Defaults
+    to 1.5 MiB and must be at least one. A read has no such limit.
     """
 
     max_batch_bytes: int = 4 * 1024 * 1024
