@@ -1,11 +1,12 @@
 """Tests of the Stream calls of one Workflow instance, with no server."""
 
 import asyncio
+import collections
 import dataclasses
 import gc
 import random
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,6 +21,7 @@ import temporalio.streams
 import temporalio.streams.workflow
 import temporalio.worker
 from temporalio import workflow
+from temporalio._workflow_context import _WorkflowLogicFlag
 from temporalio.api.common.v1 import ActivityType
 from temporalio.api.enums.v1 import RetryState, StreamErrorReason, TimeoutType
 from temporalio.api.failure.v1 import (
@@ -30,6 +32,7 @@ from temporalio.api.failure.v1 import (
 )
 from temporalio.api.sdk.v1 import CreateStreamResponse, StreamRef
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
+from temporalio.api.stream.v1 import StreamRecord
 from temporalio.api.streamservice.v1 import DescribeStreamResponse
 from temporalio.bridge.proto.activity_result import (
     ActivityResolution,
@@ -40,7 +43,9 @@ from temporalio.bridge.proto.workflow_activation import (
     InitializeWorkflow,
     RemoveFromCache,
     ResolveActivity,
+    ResolveStreamRead,
     StreamFlushed,
+    StreamRecords,
     WorkflowActivation,
     WorkflowActivationJob,
 )
@@ -220,16 +225,30 @@ async def test_stream_payloads_take_the_codec_with_no_context_and_no_storage() -
                     result=ActivityResolution(completed=ActivitySuccess(result=stored)),
                 )
             ),
+            WorkflowActivationJob(
+                resolve_stream_read=ResolveStreamRead(
+                    seq=1,
+                    records=StreamRecords(
+                        records=[StreamRecord(body=wrapped(body)) for body in bodies]
+                    ),
+                )
+            ),
         ]
     )
     calls.clear()
     await temporalio.bridge.worker.decode_activation(
-        activation, command_aware, decode_headers=True, storage_concurrency_limit=1
+        activation,
+        command_aware,
+        decode_headers=True,
+        storage_concurrency_limit=1,
+        context_free_data_converter=converter,
     )
-    [activity] = activation.jobs
+    activity, read = activation.jobs
+    records = read.resolve_stream_read.records.records
+    assert [record.body for record in records] == bodies
     assert activity.resolve_activity.result.completed.result == result
     assert driver._retrieve_calls == 1
-    assert calls == [("decode", context, 1)] * 2
+    assert calls == [("decode", context, 1)] * 2 + [("decode", None, 1)] * 2
 
 
 _REFUSAL = StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND
@@ -591,36 +610,342 @@ async def test_stream_calls_keep_call_order_and_their_results_in_reverse_jobs(
 
 
 @workflow.defn
-class _ReadWorkflow:
+class _UnusedReadWorkflow:
     @workflow.run
-    async def run(self) -> str:
-        try:
-            temporalio.streams.workflow.get_stream(ModelRef[int](id="s")).read()
-        except NotImplementedError as err:
-            return str(err)
-        return "read"
+    async def run(self) -> None:
+        stream = temporalio.streams.workflow.get_stream(ModelRef[int](id="s"))
+        stream.read()
+        bad: list[dict[str, Any]] = [{"after_offset": bytes(1025)}, {"max_records": -1}]
+        for arguments in bad:
+            with pytest.raises(StreamError) as raised:
+                await anext(stream.read(**arguments))
+            assert (
+                raised.value.reason
+                == StreamErrorReason.STREAM_ERROR_REASON_INVALID_ARGUMENT
+            )
 
 
-async def test_a_workflow_read_reaches_the_interceptors_and_raises_with_no_command() -> (
-    None
-):
+async def test_a_read_with_no_valid_anext_reaches_only_the_interceptors() -> None:
     _Script.intercepted = []
     instance = _new_instance(
-        _ReadWorkflow,
+        _UnusedReadWorkflow,
         temporalio.streams.StreamConfig([MemoryStreamStore(name="a")]),
         [_RecordingInbound],
     )
     completion = await _activate(
         instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
     )
-    assert [operation for operation, _ in _Script.intercepted] == ["read"]
+    assert [operation for operation, _ in _Script.intercepted] == ["read"] * 3
     [command] = completion.successful.commands
-    assert (
-        temporalio.converter.PayloadConverter.default.from_payload(
-            command.complete_workflow_execution.result
-        )
-        == "Workflow code can't read a Stream yet"
+    assert command.HasField("complete_workflow_execution")
+    # Core reads no Stream for the run, so its completions have no list.
+    assert not completion.successful.HasField("awaited_subscriptions")
+
+
+@workflow.defn
+class _ReadOnlyWorkflow:
+    def __init__(self) -> None:
+        stream = temporalio.streams.workflow.get_stream(ModelRef[int](id="s"))
+        self.records = stream.read()
+
+    @workflow.run
+    async def run(self) -> None:
+        await anext(self.records)
+        await workflow.wait_condition(lambda: False)
+
+    def _assert_read_only(self) -> None:
+        for call in (self.records.__anext__, self.records.aclose):
+            with pytest.raises(workflow.ReadOnlyContextError):
+                # A query and a validator can't await, so take the first step only.
+                next(iter(call().__await__()))
+
+    @workflow.query
+    def query(self) -> None:
+        self._assert_read_only()
+
+    @workflow.update
+    async def update(self) -> int:
+        return (await anext(self.records)).body
+
+    @update.validator
+    def validate_update(self) -> None:
+        self._assert_read_only()
+
+
+async def test_a_query_and_an_update_validator_cannot_use_an_iterator() -> None:
+    instance = _new_instance(
+        _ReadOnlyWorkflow, temporalio.streams.StreamConfig([MemoryStreamStore()])
     )
+    await _activate(
+        instance, WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
+    )
+    page = WorkflowActivationJob()
+    page.resolve_stream_read.seq = 1
+    for body in range(2):
+        page.resolve_stream_read.records.records.add(
+            body=temporalio.converter.PayloadConverter.default.to_payload(body),
+            offset=b"%d" % body,
+        )
+    await _activate(instance, page)
+
+    query = WorkflowActivationJob()
+    query.query_workflow.query_id = "q"
+    query.query_workflow.query_type = "query"
+    [answer] = (await _activate(instance, query)).successful.commands
+    assert answer.respond_to_query.HasField("succeeded"), answer
+
+    update = WorkflowActivationJob()
+    update.do_update.id = update.do_update.protocol_instance_id = "u"
+    update.do_update.name = "update"
+    update.do_update.run_validator = True
+    commands = (await _activate(instance, update)).successful.commands
+    outcomes = [command.update_response.WhichOneof("response") for command in commands]
+    assert outcomes == ["accepted", "completed"], commands
+    # The refused calls neither took the Record nor closed the iterator.
+    result = commands[1].update_response.completed
+    assert temporalio.converter.PayloadConverter.default.from_payload(result) == 1
+
+
+class _ReadScript:
+    readers: list[list[str]] = []
+    """What each reader does, in order."""
+
+
+@workflow.defn
+class _ReadScriptWorkflow:
+    """Readers of one Stream each, whose Records have the bodies 1, 2, 3 and so on."""
+
+    def __init__(self) -> None:
+        self.bodies: list[list[int]] = [[] for _ in _ReadScript.readers]
+        self.refusals = [0] * len(_ReadScript.readers)
+        self.waits: dict[int, asyncio.Future[Any]] = {}
+        self.closes: dict[int, bool] = {}
+        """Whether the last interrupt of a reader also closes its iterator."""
+
+    @workflow.run
+    async def run(self) -> None:
+        readers = enumerate(_ReadScript.readers)
+        await asyncio.gather(*(self.read(at, calls) for at, calls in readers))
+
+    async def read(self, at: int, calls: list[str]) -> None:
+        stream = temporalio.streams.workflow.get_stream(ModelRef[int](id=f"s{at}"))
+        records = stream.read()
+        offset = b""
+        for call in calls:
+            if call == "work":
+                await workflow.sleep(2)
+                continue
+            if call == "reopen":
+                await records.aclose()
+                records = stream.read(after_offset=offset)
+                continue
+            self.waits[at] = asyncio.ensure_future(anext(records))
+            try:
+                record = await asyncio.wait_for(
+                    self.waits[at], 3 if call == "timeout" else None
+                )
+                self.bodies[at].append(record.body)
+                offset = record.offset
+            except StreamError:
+                self.refusals[at] += 1
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                if self.closes[at]:
+                    await records.aclose()
+                    records = stream.read(after_offset=offset)
+                else:
+                    # A result can come in the activation of the interrupt, and then no
+                    # `anext` waits for it.
+                    await workflow.sleep(1)
+
+    @workflow.signal
+    def interrupt(self, at: int, closes: bool) -> None:
+        if at in self.waits:
+            self.closes[at] = closes
+            self.waits[at].cancel()
+
+    @workflow.query
+    def progress(self) -> int:
+        return sum(map(len, self.bodies))
+
+
+@dataclass
+class _Subscription:
+    """What Core knows about a subscription."""
+
+    reader: int
+    cursor: int
+    """The number of the last Record that the subscription got."""
+    backoff_ends: int = 0
+
+
+@dataclass
+class _ReadCore:
+    """Core's side of the Stream reads of a run, with results in a random order."""
+
+    rng: random.Random
+    instance: _WorkflowInstanceImpl
+    flags: list[int]
+    now: int = 0
+    """The Workflow time in milliseconds."""
+    subscriptions: dict[int, _Subscription] = field(default_factory=dict)
+    awaited: set[int] = field(default_factory=set)
+    timers: dict[int, int] = field(default_factory=dict)
+    """When each Timer ends."""
+    refused: list[int] = field(default_factory=list)
+    seen: collections.Counter[str] = field(default_factory=collections.Counter)
+    activations: list[tuple[WorkflowActivation, WorkflowActivationCompletion]] = field(
+        default_factory=list
+    )
+    completed: bool = False
+
+    async def activate(self, *jobs: WorkflowActivationJob) -> Success:
+        activation = WorkflowActivation(
+            run_id="run", jobs=jobs, available_internal_flags=self.flags
+        )
+        activation.timestamp.FromMilliseconds(self.now)
+        completion = await asyncio.to_thread(self.instance.activate, activation)
+        assert completion.HasField("successful"), completion
+        copy = WorkflowActivationCompletion()
+        copy.CopyFrom(completion)
+        self.activations.append((activation, copy))
+        return completion.successful
+
+    async def step(self, *jobs: WorkflowActivationJob) -> None:
+        """Run an activation, and check its completion against the rules of a read."""
+        success = await self.activate(*jobs)
+        bodies = self.instance._object.bodies
+        for command in success.commands:
+            match command.WhichOneof("variant"):
+                case "subscribe_stream":
+                    subscribe = command.subscribe_stream
+                    reader = int(subscribe.stream.id[1:])
+                    # The Records come in one activation, so the reader can take some after
+                    # it subscribed. The first one is the next one of the reader.
+                    cursor = int.from_bytes(subscribe.after_offset, "big")
+                    assert cursor == len(bodies[reader])
+                    self.subscriptions[subscribe.seq] = _Subscription(reader, cursor)
+                # In the same activation, a Signal can run before the job of a refusal or a
+                # Timer. So Workflow code can cancel what has already ended.
+                case "cancel_stream_subscription":
+                    closed = command.cancel_stream_subscription.seq
+                    self.subscriptions.pop(closed, None)
+                    self.seen["closed"] += 1
+                case "start_timer":
+                    after = command.start_timer.start_to_fire_timeout.ToTimedelta()
+                    ends = self.now + round(after.total_seconds() * 1000)
+                    self.timers[command.start_timer.seq] = ends
+                case "cancel_timer":
+                    self.timers.pop(command.cancel_timer.seq, None)
+                case "complete_workflow_execution":
+                    self.completed = True
+                case other:
+                    raise AssertionError(other)
+        readers = [open.reader for open in self.subscriptions.values()]
+        assert len(readers) == len(set(readers))
+        assert success.HasField("awaited_subscriptions")
+        self.awaited = set(success.awaited_subscriptions.seqs)
+        for seq in self.awaited:
+            subscription = self.subscriptions[seq]
+            assert subscription.cursor == len(bodies[subscription.reader])
+            assert self.now >= subscription.backoff_ends
+        for got in bodies:
+            assert got == list(range(1, len(got) + 1))
+
+    def result(self, seq: int) -> WorkflowActivationJob:
+        """Return the next page, a backoff or a refusal of a subscription."""
+        job = WorkflowActivationJob()
+        read, subscription = job.resolve_stream_read, self.subscriptions[seq]
+        read.seq = seq
+        kind = self.rng.choice(["records", "records", "backoff", "failed"])
+        self.seen[kind] += 1
+        if kind == "records":
+            converter = temporalio.converter.PayloadConverter.default
+            for _ in range(self.rng.randrange(1, 4)):
+                subscription.cursor += 1
+                read.records.records.add(
+                    body=converter.to_payload(subscription.cursor),
+                    offset=subscription.cursor.to_bytes(8, "big"),
+                )
+        elif kind == "backoff":
+            length = self.rng.randrange(1, 8000)
+            read.backoff.backoff_duration.FromMilliseconds(length)
+            subscription.backoff_ends = self.now + length
+        else:
+            read.failed.reason = _REFUSAL
+            self.refused.append(self.subscriptions.pop(seq).reader)
+        return job
+
+    def next_jobs(self) -> list[WorkflowActivationJob]:
+        """Return random jobs in the order of Core, with at least one of them."""
+        jobs: list[WorkflowActivationJob] = []
+        while not jobs:
+            if self.timers and self.rng.random() < 0.4:
+                self.now = max(self.now, min(self.timers.values()))
+                due = [seq for seq, at in self.timers.items() if at <= self.now]
+                for seq in due:
+                    del self.timers[seq]
+                    jobs.append(WorkflowActivationJob(fire_timer=FireTimer(seq=seq)))
+            else:
+                # A timer that ends in this time would come before the result.
+                until = min(self.timers.values(), default=self.now + 2000)
+                self.now = self.rng.randint(self.now, max(self.now, until))
+            if self.rng.random() < 0.15:
+                signal = WorkflowActivationJob()
+                signal.signal_workflow.signal_name = "interrupt"
+                reader = self.rng.randrange(len(_ReadScript.readers))
+                signal.signal_workflow.input.extend(
+                    temporalio.converter.PayloadConverter.default.to_payloads(
+                        [reader, self.rng.random() < 0.5]
+                    )
+                )
+                jobs.insert(0, signal)
+            for seq in sorted(self.awaited):
+                if self.rng.random() < 0.4:
+                    jobs.append(self.result(seq))
+        return jobs
+
+
+async def _read_script(rng: random.Random) -> collections.Counter[str]:
+    _ReadScript.readers = [
+        ["next"]
+        + rng.choices(["next", "timeout", "work", "reopen"], [6, 4, 2, 1], k=15)
+        for _ in range(rng.randrange(1, 4))
+    ]
+    config = temporalio.streams.StreamConfig([MemoryStreamStore()])
+    single_batch = _WorkflowLogicFlag.PROCESS_WORKFLOW_ACTIVATION_JOBS_AS_SINGLE_BATCH
+    core = _ReadCore(
+        rng,
+        _new_instance(_ReadScriptWorkflow, config),
+        rng.choice([[], [single_batch]]),
+    )
+    await core.step(WorkflowActivationJob(initialize_workflow=InitializeWorkflow()))
+    while not core.completed:
+        if rng.random() < 0.1:
+            query = WorkflowActivationJob()
+            query.query_workflow.query_id = "q"
+            query.query_workflow.query_type = "progress"
+            answer = await core.activate(query)
+            assert not answer.HasField("awaited_subscriptions")
+        await core.step(*core.next_jobs())
+    refusals = [core.refused.count(at) for at in range(len(_ReadScript.readers))]
+    for got, sent in zip(core.instance._object.refusals, refusals):
+        # An interrupt or a timeout can take the refusal of the call that it ends.
+        assert got <= sent
+    replay = _new_instance(_ReadScriptWorkflow, config)
+    for activation, completion in core.activations:
+        activation.is_replaying = True
+        assert await asyncio.to_thread(replay.activate, activation) == completion
+    return core.seen
+
+
+async def test_a_reader_gets_each_record_once_in_any_order_of_events() -> None:
+    seen: collections.Counter[str] = collections.Counter()
+    for seed in range(150):
+        with failure_note(f"seed {seed}"):
+            seen += await _read_script(random.Random(seed))
+    assert all(seen[kind] for kind in ("records", "backoff", "failed", "closed"))
 
 
 class _HandOff:
