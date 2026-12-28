@@ -5485,8 +5485,21 @@ class DescribeTaskQueueResponse(google.protobuf.message.Message):
     VERSIONING_INFO_FIELD_NUMBER: builtins.int
     CONFIG_FIELD_NUMBER: builtins.int
     EFFECTIVE_RATE_LIMIT_FIELD_NUMBER: builtins.int
+    FAIRNESS_ENABLED_FIELD_NUMBER: builtins.int
     TASK_QUEUE_STATUS_FIELD_NUMBER: builtins.int
     VERSIONS_INFO_FIELD_NUMBER: builtins.int
+    LOADED_SINGLE_SESSION_QUEUES_FIELD_NUMBER: builtins.int
+    fairness_enabled: builtins.bool
+    """Whether fairness is in effect for dispatching tasks on this task queue, as reported by
+    the root partition. When false, fairness keys and weights set on tasks do not affect
+    dispatch order.
+    """
+    loaded_single_session_queues: builtins.int
+    """EXPERIMENTAL. This field is subject to change or removal in the future.
+    The approximate count of loaded single-session queues in matching service for the whole namespace.
+    Meant for use of scaling controllers to limit concurrency of single-session workers.
+    Only set if `report_stats` is set on the request.
+    """
     @property
     def pollers(
         self,
@@ -5570,12 +5583,14 @@ class DescribeTaskQueueResponse(google.protobuf.message.Message):
         config: temporalio.api.taskqueue.v1.message_pb2.TaskQueueConfig | None = ...,
         effective_rate_limit: global___DescribeTaskQueueResponse.EffectiveRateLimit
         | None = ...,
+        fairness_enabled: builtins.bool = ...,
         task_queue_status: temporalio.api.taskqueue.v1.message_pb2.TaskQueueStatus
         | None = ...,
         versions_info: collections.abc.Mapping[
             builtins.str, temporalio.api.taskqueue.v1.message_pb2.TaskQueueVersionInfo
         ]
         | None = ...,
+        loaded_single_session_queues: builtins.int = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -5599,6 +5614,10 @@ class DescribeTaskQueueResponse(google.protobuf.message.Message):
             b"config",
             "effective_rate_limit",
             b"effective_rate_limit",
+            "fairness_enabled",
+            b"fairness_enabled",
+            "loaded_single_session_queues",
+            b"loaded_single_session_queues",
             "pollers",
             b"pollers",
             "stats",
@@ -9997,6 +10016,13 @@ class DescribeWorkerDeploymentVersionResponse(google.protobuf.message.Message):
 
     WORKER_DEPLOYMENT_VERSION_INFO_FIELD_NUMBER: builtins.int
     VERSION_TASK_QUEUES_FIELD_NUMBER: builtins.int
+    LOADED_SINGLE_SESSION_QUEUES_FIELD_NUMBER: builtins.int
+    loaded_single_session_queues: builtins.int
+    """EXPERIMENTAL. This field is subject to change or removal in the future.
+    The approximate count of loaded single-session queues in matching service for the whole namespace.
+    Meant for use of scaling controllers to limit concurrency of single-session workers.
+    Only set if `report_stats` is set on the request.
+    """
     @property
     def worker_deployment_version_info(
         self,
@@ -10018,6 +10044,7 @@ class DescribeWorkerDeploymentVersionResponse(google.protobuf.message.Message):
             global___DescribeWorkerDeploymentVersionResponse.VersionTaskQueue
         ]
         | None = ...,
+        loaded_single_session_queues: builtins.int = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -10028,6 +10055,8 @@ class DescribeWorkerDeploymentVersionResponse(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "loaded_single_session_queues",
+            b"loaded_single_session_queues",
             "version_task_queues",
             b"version_task_queues",
             "worker_deployment_version_info",
@@ -11902,12 +11931,18 @@ global___TriggerWorkflowRuleResponse = TriggerWorkflowRuleResponse
 
 @typing.final
 class RecordWorkerHeartbeatRequest(google.protobuf.message.Message):
+    """Reports heartbeats and task binding changes for a worker group.
+    See the RecordWorkerHeartbeat rpc for the full protocol (ordering, retries, acknowledgment).
+    """
+
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     NAMESPACE_FIELD_NUMBER: builtins.int
     IDENTITY_FIELD_NUMBER: builtins.int
     WORKER_HEARTBEAT_FIELD_NUMBER: builtins.int
     RESOURCE_ID_FIELD_NUMBER: builtins.int
+    VERSION_FIELD_NUMBER: builtins.int
+    HEARTBEAT_TIMEOUT_FIELD_NUMBER: builtins.int
     namespace: builtins.str
     """Namespace this worker belongs to."""
     identity: builtins.str
@@ -11920,6 +11955,15 @@ class RecordWorkerHeartbeatRequest(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.worker.v1.message_pb2.WorkerHeartbeat
     ]: ...
+    @property
+    def version(self) -> temporalio.api.worker.v1.message_pb2.HeartbeatVersion: ...
+    @property
+    def heartbeat_timeout(self) -> google.protobuf.duration_pb2.Duration:
+        """Requested heartbeat timeout shared by all workers in the group.
+        Unset or zero inherits the namespace default. Positive values request an override.
+        Negative values disable lease tracking for this group.
+        """
+
     def __init__(
         self,
         *,
@@ -11930,16 +11974,28 @@ class RecordWorkerHeartbeatRequest(google.protobuf.message.Message):
         ]
         | None = ...,
         resource_id: builtins.str = ...,
+        version: temporalio.api.worker.v1.message_pb2.HeartbeatVersion | None = ...,
+        heartbeat_timeout: google.protobuf.duration_pb2.Duration | None = ...,
     ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "heartbeat_timeout", b"heartbeat_timeout", "version", b"version"
+        ],
+    ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
+            "heartbeat_timeout",
+            b"heartbeat_timeout",
             "identity",
             b"identity",
             "namespace",
             b"namespace",
             "resource_id",
             b"resource_id",
+            "version",
+            b"version",
             "worker_heartbeat",
             b"worker_heartbeat",
         ],
@@ -11951,8 +12007,21 @@ global___RecordWorkerHeartbeatRequest = RecordWorkerHeartbeatRequest
 class RecordWorkerHeartbeatResponse(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
+    STATUS_FIELD_NUMBER: builtins.int
+    ACK_TOKEN_FIELD_NUMBER: builtins.int
+    status: temporalio.api.enums.v1.common_pb2.WorkerHeartbeatStatus.ValueType
+    ack_token: builtins.bytes
+    """On ACCEPTED, the token acknowledges the originating request's version.
+    The SDK sends it back as HeartbeatVersion.last_ack_token on its next request.
+    """
     def __init__(
         self,
+        *,
+        status: temporalio.api.enums.v1.common_pb2.WorkerHeartbeatStatus.ValueType = ...,
+        ack_token: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["ack_token", b"ack_token", "status", b"status"]
     ) -> None: ...
 
 global___RecordWorkerHeartbeatResponse = RecordWorkerHeartbeatResponse

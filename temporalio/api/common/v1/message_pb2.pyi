@@ -1253,18 +1253,27 @@ class Principal(google.protobuf.message.Message):
 
     TYPE_FIELD_NUMBER: builtins.int
     NAME_FIELD_NUMBER: builtins.int
+    AUTH_CONTEXT_FIELD_NUMBER: builtins.int
     type: builtins.str
     """Low-cardinality category of the principal (e.g., "jwt", "users")."""
     name: builtins.str
     """Identifier within that category (e.g., sub JWT claim, email address)."""
+    auth_context: builtins.bytes
+    """Opaque authorization attributes, set by the server's authorizer (e.g., a Temporal Cloud identity's stable ID).
+    Must not hold any sensitive data as Principal may be persisted in history.
+    """
     def __init__(
         self,
         *,
         type: builtins.str = ...,
         name: builtins.str = ...,
+        auth_context: builtins.bytes = ...,
     ) -> None: ...
     def ClearField(
-        self, field_name: typing.Literal["name", b"name", "type", b"type"]
+        self,
+        field_name: typing.Literal[
+            "auth_context", b"auth_context", "name", b"name", "type", b"type"
+        ],
     ) -> None: ...
 
 global___Principal = Principal

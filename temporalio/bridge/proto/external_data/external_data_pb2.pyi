@@ -258,29 +258,18 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
         flushed: global___StreamFlushOffset | None = ...,
         failure: global___StreamFailure | None = ...,
         appended_through: builtins.int = ...,
-        count: builtins.int | None = ...,
+        count: builtins.int = ...,
         append_hash: builtins.bytes = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
-            "_count",
-            b"_count",
-            "count",
-            b"count",
-            "failure",
-            b"failure",
-            "flushed",
-            b"flushed",
-            "result",
-            b"result",
+            "failure", b"failure", "flushed", b"flushed", "result", b"result"
         ],
     ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
-            "_count",
-            b"_count",
             "activation_index",
             b"activation_index",
             "append_hash",
@@ -303,11 +292,6 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
             b"stream_id",
         ],
     ) -> None: ...
-    @typing.overload
-    def WhichOneof(
-        self, oneof_group: typing.Literal["_count", b"_count"]
-    ) -> typing.Literal["count"] | None: ...
-    @typing.overload
     def WhichOneof(
         self, oneof_group: typing.Literal["result", b"result"]
     ) -> typing.Literal["flushed", "failure"] | None: ...
