@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import math
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import NamedTuple
 
 import google.protobuf.message
 
@@ -49,13 +52,19 @@ class _Stream:
 
     records: list[temporalio.api.stream.v1.StreamRecord] = field(default_factory=list)
     writers: dict[bytes, _Writer] = field(default_factory=dict)
-    changed: asyncio.Event = field(default_factory=asyncio.Event)
-    """The next append that writes sets this event and puts a new one here, so
-    that each wait ends at the first append after it starts."""
 
     @property
     def last_offset(self) -> bytes:
         return self.records[-1].offset if self.records else b""
+
+
+class _Watch(NamedTuple):
+    """The values that identify a watch."""
+
+    notifier: str
+    id: str
+    stream_id: str
+    after_offset: bytes
 
 
 class MemoryStreamStore(temporalio.streams.StreamStore):
@@ -73,6 +82,9 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     order of their calls, and a call cancelled before it starts writes nothing. The
     Store has no outage and doesn't batch. It never sends a request again, so it
     keeps no request id of an append.
+
+    The Store has watches, so Workflow code can read its Streams. If several watches are
+    due, the Streams don't take turns.
 
     .. warning::
         This API is experimental and subject to change.
@@ -100,6 +112,12 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         self._retention = timedelta(days=7) if retention is None else retention
         self._fence = fence
         self._streams: dict[str, _Stream] = {}
+        self._watches: dict[_Watch, float] = {}
+        """Each watch, with the event loop time at which the Store last sent it, or
+        minus infinity if it didn't send it yet."""
+        self._changed = asyncio.Event()
+        """The next append that writes sets this event and puts a new one here, so
+        that each wait ends at the first append after it starts."""
 
     def name(self) -> str:
         """See base class."""
@@ -175,7 +193,8 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
             )
         writer.newest = max(writer.newest, attempt)
         stream.expires_at = self._expiry()
-        self._notify(stream)
+        self._changed.set()
+        self._changed = asyncio.Event()
         return temporalio.api.streamservice.v1.AppendRecordsResponse(
             last_offset=stream.last_offset
         )
@@ -197,12 +216,23 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         start = bisect.bisect_right(
             stream.records, request.after_offset, key=lambda record: record.offset
         )
+        # No `await` comes between this check and the write of the watch, so no append can
+        # come between them either.
+        if request.HasField("watch") and start == len(stream.records):
+            watch = _Watch(
+                request.watch.notifier,
+                request.watch.id,
+                request.stream_id,
+                request.after_offset,
+            )
+            self._watches.setdefault(watch, -math.inf)
+            return temporalio.api.streamservice.v1.ReadRecordsResponse(watched=True)
         wait = request.wait.ToTimedelta().total_seconds()
         until = self._now() + wait
         while start == len(stream.records) and self._now() < until:
             try:
                 async with asyncio.timeout_at(min(until, stream.expires_at)):
-                    await stream.changed.wait()
+                    await self._changed.wait()
             except TimeoutError:
                 pass
             self._stream(request.stream_id)
@@ -230,6 +260,53 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
             last_offset=stream.last_offset
         )
 
+    async def due_watches(
+        self,
+        request: temporalio.api.streamservice.v1.DueWatchesRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
+    ) -> AsyncIterator[temporalio.api.streamservice.v1.DueWatch]:
+        """See base class."""
+        redeliver_after = 10.0
+        if request.HasField("redeliver_after"):
+            redeliver_after = request.redeliver_after.ToTimedelta().total_seconds()
+        while True:
+            # Another iterator can send a watch while this one waits, so look at the times
+            # of all watches again before each one.
+            due = [
+                (sent_at + redeliver_after, watch)
+                for watch, sent_at in self._watches.items()
+                if watch.notifier == request.notifier
+                and self._streams[watch.stream_id].last_offset > watch.after_offset
+            ]
+            first = min(due, key=lambda at: at[0], default=None)
+            if first and first[0] <= self._now():
+                watch = first[1]
+                self._watches[watch] = self._now()
+                yield temporalio.api.streamservice.v1.DueWatch(
+                    id=watch.id,
+                    stream_id=watch.stream_id,
+                    after_offset=watch.after_offset,
+                )
+                continue
+            try:
+                async with asyncio.timeout_at(first[0] if first else None):
+                    await self._changed.wait()
+            except TimeoutError:
+                pass
+
+    async def remove_watches(
+        self,
+        request: temporalio.api.streamservice.v1.RemoveWatchesRequest,
+        *,
+        context: temporalio.streams.StreamStoreCallContext,
+    ) -> temporalio.api.streamservice.v1.RemoveWatchesResponse:
+        """See base class."""
+        for due in request.watches:
+            watch = _Watch(request.notifier, due.id, due.stream_id, due.after_offset)
+            self._watches.pop(watch, None)
+        return temporalio.api.streamservice.v1.RemoveWatchesResponse()
+
     def _stream(self, stream_id: str) -> _Stream:
         stream = self._streams.get(stream_id)
         if stream is None:
@@ -249,10 +326,6 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
 
     def _expiry(self) -> float:
         return self._now() + self._retention.total_seconds()
-
-    def _notify(self, stream: _Stream) -> None:
-        stream.changed.set()
-        stream.changed = asyncio.Event()
 
 
 def _fenced(stream_id: str) -> temporalio.streams.StreamError:

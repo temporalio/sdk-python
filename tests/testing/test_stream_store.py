@@ -535,6 +535,191 @@ def test_a_read_waits_for_a_write_its_timeout_or_expiry(
     run_with_virtual_clock(script())
 
 
+@dataclass
+class _Reader:
+    """A Workflow run that reads one Stream."""
+
+    id: str
+    stream_id: str
+    notifier: str
+    offset: bytes = b""
+    parked: bool = False
+    """Whether the run left a watch and waits for its notifier."""
+
+
+@dataclass
+class _WatchScript:
+    """Runs that park with a watch, and Workers that each run a notifier, in a random
+    order of steps.
+    """
+
+    rng: random.Random
+    workers: asyncio.TaskGroup
+    store: temporalio.testing.MemoryStreamStore = field(
+        default_factory=temporalio.testing.MemoryStreamStore
+    )
+    readers: dict[str, _Reader] = field(default_factory=dict)
+    last_offsets: dict[str, bytes] = field(default_factory=dict)
+    open: list[
+        tuple[str, asyncio.Task[None], list[temporalio.api.streamservice.v1.DueWatch]]
+    ] = field(default_factory=list)
+    """The notifier of each open iterator, with its task and the watches that it
+    received and didn't handle yet."""
+    sent_at: dict[bytes, float] = field(default_factory=dict)
+    repeated: int = 0
+    lost: int = 0
+    """The number of watches that a Worker had when it crashed."""
+    redeliver_after: int | None = field(init=False)
+    """In seconds. ``None`` leaves the time to the Store."""
+
+    def __post_init__(self) -> None:
+        self.redeliver_after = self.rng.choice([None, 4])
+
+    async def append(self, stream_id: str) -> None:
+        request = _client_append()
+        request.stream_id = stream_id
+        response = await self.store.append_records(
+            request, request_id="", context=_CALL
+        )
+        self.last_offsets[stream_id] = response.last_offset
+
+    async def read(self, reader: _Reader) -> None:
+        request = temporalio.api.streamservice.v1.ReadRecordsRequest(
+            stream_id=reader.stream_id,
+            after_offset=reader.offset,
+            max_records=self.rng.randrange(3),
+            watch=temporalio.api.streamservice.v1.StreamWatch(
+                id=reader.id, notifier=reader.notifier
+            ),
+        )
+        page = await self.store.read_records(request, context=_CALL)
+        assert page.watched != bool(page.records)
+        if page.records:
+            reader.offset = page.records[-1].offset
+        reader.parked = page.watched
+
+    def open_iterator(self, notifier: str) -> None:
+        received: list[temporalio.api.streamservice.v1.DueWatch] = []
+
+        async def receive() -> None:
+            request = temporalio.api.streamservice.v1.DueWatchesRequest(
+                notifier=notifier
+            )
+            if self.redeliver_after:
+                request.redeliver_after.FromSeconds(self.redeliver_after)
+            async for watch in self.store.due_watches(request, context=_CALL):
+                assert self.readers[watch.id].notifier == notifier
+                assert self.last_offsets[watch.stream_id] > watch.after_offset
+                now, key = asyncio.get_running_loop().time(), watch.SerializeToString()
+                if key in self.sent_at:
+                    assert now - self.sent_at[key] >= (self.redeliver_after or 10)
+                    self.repeated += 1
+                self.sent_at[key] = now
+                received.append(watch)
+
+        self.open.append((notifier, self.workers.create_task(receive()), received))
+
+    def check_sent(self) -> None:
+        """Check that an open iterator doesn't keep a due watch back."""
+        notifiers = {notifier for notifier, _, _ in self.open}
+        for reader in self.readers.values():
+            last_offset = self.last_offsets.get(reader.stream_id, b"")
+            if (
+                reader.parked
+                and reader.notifier in notifiers
+                and last_offset > reader.offset
+            ):
+                watch = temporalio.api.streamservice.v1.DueWatch(
+                    id=reader.id,
+                    stream_id=reader.stream_id,
+                    after_offset=reader.offset,
+                )
+                assert watch.SerializeToString() in self.sent_at
+
+    async def handle(self) -> None:
+        notifier, _, received = self.rng.choice(self.open)
+        for watch in received:
+            self.readers[watch.id].parked = False
+        request = temporalio.api.streamservice.v1.RemoveWatchesRequest(
+            notifier=notifier, watches=received
+        )
+        received.clear()
+        await self.store.remove_watches(request, context=_CALL)
+
+    def crash(self) -> None:
+        at = self.rng.randrange(len(self.open))
+        _, worker, received = self.open.pop(at)
+        worker.cancel()
+        self.lost += len(received)
+
+
+def test_a_run_that_leaves_a_watch_misses_no_record() -> None:
+    async def script(rng: random.Random) -> tuple[int, int]:
+        async with asyncio.TaskGroup() as workers:
+            runs = _WatchScript(rng, workers)
+            for stream_id in "xy":
+                await runs.store.create_stream(
+                    temporalio.api.streamservice.v1.CreateStreamRequest(
+                        stream_id=stream_id
+                    ),
+                    request_id="",
+                    context=_CALL,
+                )
+            for reader in [
+                _Reader("a", "x", "n"),
+                _Reader("b", "x", "n"),
+                _Reader("c", "y", "n"),
+                _Reader("d", "x", "m"),
+            ]:
+                runs.readers[reader.id] = reader
+            for _ in range(80):
+                match rng.choice(["append", "read", "read", "open", "work", "time"]):
+                    case "append":
+                        await runs.append(rng.choice("xy"))
+                    case "read":
+                        reader = rng.choice(list(runs.readers.values()))
+                        if not reader.parked:
+                            await runs.read(reader)
+                    case "open" if len(runs.open) < 3:
+                        runs.open_iterator(rng.choice("nm"))
+                    case "work" if runs.open:
+                        if rng.random() < 0.3:
+                            runs.crash()
+                        else:
+                            await runs.handle()
+                    case _:
+                        # The clock is virtual, so this only gives the iterators their turn.
+                        await asyncio.sleep(rng.randrange(1, 6))
+                        runs.check_sent()
+            # No Worker crashes any more, and each notifier has one.
+            while runs.open:
+                runs.crash()
+            for _ in range(3):
+                for reader in runs.readers.values():
+                    while not reader.parked:
+                        await runs.read(reader)
+                for notifier in "nm":
+                    runs.open_iterator(notifier)
+                    await asyncio.sleep(11)
+                    await runs.handle()
+                    runs.crash()
+            for reader in runs.readers.values():
+                assert reader.parked
+                assert reader.offset == runs.last_offsets.get(reader.stream_id, b"")
+        return runs.repeated, runs.lost
+
+    repeated = lost = 0
+    for seed in range(200):
+        with failure_note(f"seed {seed}"):
+            seed_repeated, seed_lost = run_with_virtual_clock(
+                script(random.Random(seed))
+            )
+        repeated += seed_repeated
+        lost += seed_lost
+    # The rules are easy to keep if no Worker crashes with a watch.
+    assert repeated and lost
+
+
 async def test_a_dropped_store_call_never_reaches_the_store() -> None:
     store = FaultStore()
 
