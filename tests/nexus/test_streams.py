@@ -4,10 +4,10 @@ import asyncio
 import dataclasses
 import functools
 import random
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from typing import Any, assert_type, cast, get_args
+from typing import Any, assert_type, cast, get_args, get_type_hints
 from unittest.mock import Mock, patch
 
 import pytest
@@ -30,6 +30,11 @@ import temporalio.nexus.system.stream_service.client
 import temporalio.service
 import temporalio.streams
 import temporalio.testing
+from temporalio.bridge._visitor import PayloadVisitor
+from temporalio.bridge._visitor_functions import (
+    PayloadTransformVisitor,
+    VisitorFunctions,
+)
 from temporalio.streams._store import _StreamLimits
 from temporalio.types import ReturnType
 from tests.helpers.streams import (
@@ -787,6 +792,10 @@ async def test_a_bad_client_request_does_not_reach_the_store() -> None:
         no_id.read_page,
         no_id.describe,
         client.get_stream(ref(id="s")).append,
+        # The client shortens a wait to fit the rpc_timeout only after the check.
+        lambda: client.get_stream(ref(id="s")).read_page(
+            wait=timedelta(days=999_999_999), rpc_timeout=timedelta(seconds=5)
+        ),
     ]
     for call in calls:
         with pytest.raises(temporalio.streams.StreamError) as raised:
@@ -834,6 +843,149 @@ async def test_the_client_codec_gets_each_record_body_alone_before_the_limits() 
     assert raised.value.message == (
         f"Record 0 of the batch has {encoded} bytes, more than {encoded - 1}"
     )
+
+
+async def test_the_client_codec_visits_each_store_request_and_answer() -> None:
+    visited: list[str] = []
+    visit = PayloadVisitor.visit
+
+    async def logged_visit(
+        self: PayloadVisitor, fs: VisitorFunctions, root: Message
+    ) -> None:
+        visited.append(root.DESCRIPTOR.full_name)
+        await visit(self, fs, root)
+
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        data_converter=dataclasses.replace(
+            temporalio.converter.DataConverter.default, payload_codec=ContextCodec()
+        ),
+        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
+    )
+    with patch.object(PayloadVisitor, "visit", logged_visit):
+        stream = await client.create_stream(id="s", body_type=int)
+        await stream.append(1)
+        await stream.read_page()
+        await stream.describe()
+    # A message with no payload today goes through the codec too.
+    assert visited == [
+        f"temporal.api.streamservice.v1.{operation}{kind}"
+        for operation in (
+            "CreateStream",
+            "AppendRecords",
+            "ReadRecords",
+            "DescribeStream",
+        )
+        for kind in ("Request", "Response")
+    ]
+
+
+async def test_a_codec_error_reaches_the_caller_unchanged() -> None:
+    class BrokenCodec(temporalio.converter.PayloadCodec):
+        async def encode(
+            self, payloads: Sequence[temporalio.api.common.v1.Payload]
+        ) -> list[temporalio.api.common.v1.Payload]:
+            raise ValueError("encode failed")
+
+        async def decode(
+            self, payloads: Sequence[temporalio.api.common.v1.Payload]
+        ) -> list[temporalio.api.common.v1.Payload]:
+            raise ValueError("decode failed")
+
+    store = FaultStore()
+    config = temporalio.streams.StreamConfig([store])
+    plain = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient), stream_config=config
+    )
+    stream = await plain.create_stream(id="s", body_type=int)
+    await stream.append(1)
+    store.calls.clear()
+    broken = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        data_converter=dataclasses.replace(
+            temporalio.converter.DataConverter.default, payload_codec=BrokenCodec()
+        ),
+        stream_config=config,
+    ).get_stream(stream.stream_ref)
+    # The codec runs outside the Store call, so its error is no Store error.
+    with pytest.raises(ValueError, match="encode failed"):
+        await broken.append(2)
+    assert not store.calls
+    with pytest.raises(ValueError, match="decode failed"):
+        await broken.read_page()
+    assert len(store.calls) == 1
+
+
+def _set_each_payload(
+    message: Message,
+    payload: temporalio.api.common.v1.Payload,
+    outer: frozenset[str] = frozenset(),
+) -> int:
+    """Set each Payload of ``message`` to ``payload``, with one item in each repeated
+    field and map, and return how many it set.
+
+    A oneof gets only its first field that holds a Payload. A field whose type is
+    already above it in the tree stays empty, so a cycle such as ``Failure.cause``
+    ends.
+    """
+    count = 0
+    outer |= {message.DESCRIPTOR.full_name}
+    for field in message.DESCRIPTOR.fields:
+        child = field.message_type
+        is_map = False
+        if child is not None and child.GetOptions().map_entry:
+            is_map, child = True, child.fields_by_name["value"].message_type
+        oneof = field.containing_oneof
+        if (
+            child is None
+            or child.full_name in outer
+            or (oneof and message.WhichOneof(oneof.name))
+        ):
+            continue
+        value = getattr(message, field.name)
+        if is_map:
+            item = value["key"]
+        elif isinstance(value, Message):
+            item = value
+        else:
+            item = value.add()
+        if child.full_name == temporalio.api.common.v1.Payload.DESCRIPTOR.full_name:
+            item.CopyFrom(payload)
+            count += 1
+        elif added := _set_each_payload(item, payload, outer):
+            count += added
+        else:
+            # A field with no Payload must not take the oneof from a later field.
+            message.ClearField(field.name)
+    return count
+
+
+async def test_the_codec_reaches_each_payload_of_each_store_message() -> None:
+    # This test fails for a new Store message, or a new Payload field in one, until the
+    # generator runs again.
+    payload = temporalio.converter.DataConverter.default.payload_converter.to_payload(1)
+    counts: dict[type[Message], int] = {}
+    store = temporalio.streams.StreamStore
+    for method in sorted(store.__abstractmethods__ - {"name"}):
+        hints = get_type_hints(getattr(store, method))
+        for message_type in (hints["request"], hints["return"]):
+            assert issubclass(message_type, Message)
+            with failure_note(message_type.DESCRIPTOR.full_name):
+                original = message_type()
+                count = counts[message_type] = _set_each_payload(original, payload)
+                message, codec = message_type(), ContextCodec()
+                message.CopyFrom(original)
+                await PayloadVisitor().visit(
+                    PayloadTransformVisitor(codec.encode), message
+                )
+                assert codec.calls == [("encode", None, 1)] * count
+                await PayloadVisitor().visit(
+                    PayloadTransformVisitor(codec.decode), message
+                )
+                assert codec.calls[count:] == [("decode", None, 1)] * count
+                assert message == original
+    # The Record bodies of an append and of a read are payloads.
+    assert counts[proto.AppendRecordsRequest] and counts[proto.ReadRecordsResponse]
 
 
 _PRODUCER_KINDS: dict[str, dict[str, Any]] = {

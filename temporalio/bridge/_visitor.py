@@ -719,3 +719,29 @@ class PayloadVisitor:
         self, fs: VisitorFunctions, o: Any
     ) -> None:
         pass
+
+    async def _visit_temporal_api_streamservice_v1_CreateStreamRequest(
+        self, fs: VisitorFunctions, o: Any
+    ) -> None:
+        pass
+
+    async def _visit_temporal_api_streamservice_v1_CreateStreamResponse(
+        self, fs: VisitorFunctions, o: Any
+    ) -> None:
+        pass
+
+    async def _visit_temporal_api_streamservice_v1_AppendRecordsRequest(
+        self, fs: VisitorFunctions, o: Any
+    ):
+        for v in o.records:
+            await self._visit_temporal_api_stream_v1_AppendRecord(fs, v)
+
+    async def _visit_temporal_api_streamservice_v1_ReadRecordsRequest(
+        self, fs: VisitorFunctions, o: Any
+    ) -> None:
+        pass
+
+    async def _visit_temporal_api_streamservice_v1_DescribeStreamRequest(
+        self, fs: VisitorFunctions, o: Any
+    ) -> None:
+        pass

@@ -57,6 +57,7 @@ from temporalio.streams import StreamError
 from temporalio.types import ReturnType
 
 _ModelT = TypeVar("_ModelT")
+_RequestT = TypeVar("_RequestT", bound=google.protobuf.message.Message)
 _ResponseT = TypeVar("_ResponseT", bound=google.protobuf.message.Message)
 
 _definition = nexusrpc.get_service_definition(StreamService)
@@ -296,23 +297,36 @@ def _corrupt(message: str) -> StreamError:
 async def _call_method(
     store: temporalio.streams.StreamStore,
     operation: str,
-    call: Callable[[], Awaitable[object]],
+    request: _RequestT,
+    call: Callable[[_RequestT], Awaitable[object]],
     response_type: type[_ResponseT],
+    *,
+    check: Callable[[_RequestT], None],
+    codec: PayloadCodec | None,
     timeout: timedelta | None,
 ) -> _ResponseT:
-    """Call one Store method, and turn what goes wrong into a ``StreamError``.
+    """Encode ``request``, check it, send it to one Store method, and decode the
+    answer. Turn what goes wrong in the Store call into a ``StreamError``.
+
+    Every Store request and answer goes through the codec, so no code depends on which
+    messages carry payloads. ``check`` gets the encoded request, so the append limits
+    count encoded bytes. It can also change the request, as the read does with its
+    wait.
 
     An Activity's retry policy goes by the reason. So an unknown exception, or no
     answer within ``timeout``, becomes ``STORE_UNAVAILABLE``, which the policy
     retries. A response of the wrong type becomes ``STORE_CORRUPT``, which it doesn't.
     """
+    if codec:
+        await PayloadVisitor().visit(PayloadTransformVisitor(codec.encode), request)
+    check(request)
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
         async with asyncio.timeout(timeout.total_seconds() if timeout else None):
             try:
                 # A Store method that fails before its first await gets the same
                 # reason as one that fails later, so the call starts here.
-                response = await call()
+                response = await call(request)
             except StreamError:
                 raise
             except Exception as err:
@@ -332,11 +346,14 @@ async def _call_method(
             f"The Stream Store '{store.name()}' answered the {operation} call with "
             f"{type(response).__name__}, not with {response_type.__name__}"
         )
+    if codec:
+        await PayloadVisitor().visit(PayloadTransformVisitor(codec.decode), response)
     return response
 
 
 async def _create_stream(
     store: temporalio.streams.StreamStore,
+    codec: PayloadCodec | None,
     request: models.CreateStreamRequest[Any],
     request_id: str,
     context: temporalio.streams.StreamStoreCallContext,
@@ -349,13 +366,17 @@ async def _create_stream(
             request.id_conflict_policy or 0
         ),
     )
-    _check_create(create)
     response = await _call_method(
         store,
         "CreateStream",
-        lambda: store.create_stream(create, request_id=request_id, context=context),
+        create,
+        lambda create: store.create_stream(
+            create, request_id=request_id, context=context
+        ),
         CreateStreamResponse,
-        timeout,
+        check=_check_create,
+        codec=codec,
+        timeout=timeout,
     )
     _check_create_answer(create, response)
     # Each later call of the created Stream goes to this Store, whatever the
@@ -386,24 +407,22 @@ async def _append_records(
         request, converter.payload_converter, converter.failure_converter
     )
     assert isinstance(message, sdk.AppendRecordsRequest)
-    # The visitor finds each payload of the request, so the codec can't miss one.
-    if converter.payload_codec:
-        await PayloadVisitor().visit(
-            PayloadTransformVisitor(converter.payload_codec.encode), message
-        )
     append = AppendRecordsRequest(
         stream_id=request.stream_ref.id,
         records=message.records,
         producer=message.producer,
     )
-    # The limits count the encoded bytes of each Record.
-    _check_append(append, limits)
     return await _call_method(
         store,
         "AppendRecords",
-        lambda: store.append_records(append, request_id=request_id, context=context),
+        append,
+        lambda append: store.append_records(
+            append, request_id=request_id, context=context
+        ),
         AppendRecordsResponse,
-        timeout,
+        check=lambda append: _check_append(append, limits),
+        codec=converter.payload_codec,
+        timeout=timeout,
     )
 
 
@@ -423,34 +442,40 @@ async def _read_records(
     # A Store may take a zero wait as one with no end, such as Redis BLOCK 0.
     if request.wait:
         read.wait.FromTimedelta(request.wait)
-    _check_read(read)
-    _shorten_wait(read, timeout)
-    response = await _call_method(
+
+    def check_and_shorten(read: ReadRecordsRequest) -> None:
+        # The check gets the caller's wait, so a shorter wait can't hide a bad one.
+        _check_read(read)
+        _shorten_wait(read, timeout)
+
+    return await _call_method(
         store,
         "ReadRecords",
-        lambda: store.read_records(read, context=context),
+        read,
+        lambda read: store.read_records(read, context=context),
         ReadRecordsResponse,
-        timeout,
+        check=check_and_shorten,
+        codec=codec,
+        timeout=timeout,
     )
-    if codec:
-        await PayloadVisitor().visit(PayloadTransformVisitor(codec.decode), response)
-    return response
 
 
 async def _describe_stream(
     store: temporalio.streams.StreamStore,
+    codec: PayloadCodec | None,
     request: models.DescribeStreamRequest[Any],
     context: temporalio.streams.StreamStoreCallContext,
     timeout: timedelta | None,
 ) -> DescribeStreamResponse:
-    describe = DescribeStreamRequest(stream_id=request.stream_ref.id)
-    _check_stream_id(describe.stream_id)
     response = await _call_method(
         store,
         "DescribeStream",
-        lambda: store.describe_stream(describe, context=context),
+        DescribeStreamRequest(stream_id=request.stream_ref.id),
+        lambda describe: store.describe_stream(describe, context=context),
         DescribeStreamResponse,
-        timeout,
+        check=lambda describe: _check_stream_id(describe.stream_id),
+        codec=codec,
+        timeout=timeout,
     )
     _check_describe_answer(response)
     return response
@@ -523,6 +548,7 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
             "Client has no stream_config, which every Stream call requires."
         )
     converter = client.data_converter
+    codec = converter.payload_codec
     request = input.arg
     request_id = str(input._stream_request_id)
     context = temporalio.streams.StreamStoreCallContext(rpc_metadata=input.rpc_metadata)
@@ -530,7 +556,9 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
     response: google.protobuf.message.Message
     if isinstance(request, models.CreateStreamRequest):
         store = stream_config._store_for(request.new_stream_ref, client.namespace)
-        response = await _create_stream(store, request, request_id, context, timeout)
+        response = await _create_stream(
+            store, codec, request, request_id, context, timeout
+        )
     elif isinstance(request, models.AppendRecordsRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
         response = await _append_records(
@@ -544,12 +572,10 @@ async def _call_stream_store(  # pyright: ignore[reportUnusedFunction]
         )
     elif isinstance(request, models.ReadRecordsRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _read_records(
-            store, converter.payload_codec, request, context, timeout
-        )
+        response = await _read_records(store, codec, request, context, timeout)
     elif isinstance(request, models.DescribeStreamRequest):
         store = stream_config._store_for(request.stream_ref, client.namespace)
-        response = await _describe_stream(store, request, context, timeout)
+        response = await _describe_stream(store, codec, request, context, timeout)
     else:
         raise TypeError(f"{type(request).__name__} is not a Stream request")
     result_type = (
