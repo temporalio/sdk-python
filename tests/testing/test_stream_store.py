@@ -566,6 +566,10 @@ class _WatchScript:
     """The notifier of each open iterator, with its task and the watches that it
     received and didn't handle yet."""
     sent_at: dict[bytes, float] = field(default_factory=dict)
+    kept: dict[bytes, temporalio.api.streamservice.v1.DueWatch] = field(
+        default_factory=dict
+    )
+    """Each watch that a read left and that nobody removed."""
     repeated: int = 0
     lost: int = 0
     """The number of watches that a Worker had when it crashed."""
@@ -596,6 +600,11 @@ class _WatchScript:
         assert page.watched != bool(page.records)
         if page.records:
             reader.offset = page.records[-1].offset
+        else:
+            watch = temporalio.api.streamservice.v1.DueWatch(
+                id=reader.id, stream_id=reader.stream_id, after_offset=reader.offset
+            )
+            self.kept[watch.SerializeToString()] = watch
         reader.parked = page.watched
 
     def open_iterator(self, notifier: str) -> None:
@@ -622,24 +631,19 @@ class _WatchScript:
     def check_sent(self) -> None:
         """Check that an open iterator doesn't keep a due watch back."""
         notifiers = {notifier for notifier, _, _ in self.open}
-        for reader in self.readers.values():
-            last_offset = self.last_offsets.get(reader.stream_id, b"")
+        for key, watch in self.kept.items():
+            last_offset = self.last_offsets.get(watch.stream_id, b"")
             if (
-                reader.parked
-                and reader.notifier in notifiers
-                and last_offset > reader.offset
+                self.readers[watch.id].notifier in notifiers
+                and last_offset > watch.after_offset
             ):
-                watch = temporalio.api.streamservice.v1.DueWatch(
-                    id=reader.id,
-                    stream_id=reader.stream_id,
-                    after_offset=reader.offset,
-                )
-                assert watch.SerializeToString() in self.sent_at
+                assert key in self.sent_at
 
     async def handle(self) -> None:
         notifier, _, received = self.rng.choice(self.open)
         for watch in received:
             self.readers[watch.id].parked = False
+            self.kept.pop(watch.SerializeToString(), None)
         request = temporalio.api.streamservice.v1.RemoveWatchesRequest(
             notifier=notifier, watches=received
         )
@@ -678,7 +682,9 @@ def test_a_run_that_leaves_a_watch_misses_no_record() -> None:
                         await runs.append(rng.choice("xy"))
                     case "read":
                         reader = rng.choice(list(runs.readers.values()))
-                        if not reader.parked:
+                        # Another Worker can have the same run and read while the watch
+                        # of the first one is still there.
+                        if not reader.parked or rng.random() < 0.3:
                             await runs.read(reader)
                     case "open" if len(runs.open) < 3:
                         runs.open_iterator(rng.choice("nm"))
