@@ -844,8 +844,14 @@ class _ThreadExceptionRaiser:
     @contextmanager
     def active_thread(self) -> Iterator[None]:
         thread_id = threading.current_thread().ident
-        if thread_id is not None:
-            self.set_thread_id(thread_id)
+        with self._lock:
+            pending_exception = self._pending_exception
+            self._pending_exception = None
+            if pending_exception is None:
+                self._thread_id = thread_id
+        # The cancel arrived while the activity was still queued in the executor
+        if pending_exception is not None:
+            raise pending_exception()
         try:
             yield None
         finally:
