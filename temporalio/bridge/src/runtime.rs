@@ -19,7 +19,7 @@ use temporalio_common::telemetry::{
 };
 use temporalio_sdk_core::telemetry::MetricsCallBuffer;
 use temporalio_sdk_core::{CoreRuntime, TokioRuntimeBuilder};
-use tokio::task::JoinHandle;
+use tokio::{runtime::Handle, task::JoinHandle};
 use tokio_stream::StreamExt;
 use tracing::Level;
 use url::Url;
@@ -321,15 +321,27 @@ pub fn raise_in_thread(
     unsafe { pyo3::ffi::PyThreadState_SetAsyncExc(thread_id, exc.as_ptr()) == 1 }
 }
 
+/// Runs `fut` on the Tokio runtime of `handle`, and returns a Python awaitable for its result.
+pub(crate) fn future_into_py<'a, F, T>(
+    handle: &Handle,
+    py: Python<'a>,
+    fut: F,
+) -> PyResult<Bound<'a, PyAny>>
+where
+    F: Future<Output = PyResult<T>> + Send + 'static,
+    T: for<'py> IntoPyObject<'py> + Send + 'static,
+{
+    let _guard = handle.enter();
+    pyo3_async_runtimes::generic::future_into_py::<TokioRuntime, _, T>(py, fut)
+}
+
 impl Runtime {
     pub fn future_into_py<'a, F, T>(&self, py: Python<'a>, fut: F) -> PyResult<Bound<'a, PyAny>>
     where
         F: Future<Output = PyResult<T>> + Send + 'static,
         T: for<'py> IntoPyObject<'py> + Send + 'static,
     {
-        let handle = self.core.read()?.tokio_handle();
-        let _guard = handle.enter();
-        pyo3_async_runtimes::generic::future_into_py::<TokioRuntime, _, T>(py, fut)
+        future_into_py(&self.core.read()?.tokio_handle(), py, fut)
     }
 
     pub(crate) fn assert_same_process(&self, action: &'static str) -> PyResult<()> {

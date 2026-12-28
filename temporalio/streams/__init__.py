@@ -27,6 +27,8 @@ The rules of :py:class:`StreamStore` use these ideas:
 * An **offset** is the place of a Record in its Stream. Offsets are
   sorted in Stream order. A reader passes the last offset it got, and gets the
   Records after it (exclusive).
+* A **watch** says that a Workflow run waits for the next Record of a Stream. When the
+  Record comes, the Store sends the watch to a **notifier**, which wakes the run.
 
 .. warning::
     This package is experimental and subject to change.

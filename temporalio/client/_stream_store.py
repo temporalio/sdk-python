@@ -48,8 +48,12 @@ from temporalio.api.streamservice.v1 import (
     CreateStreamResponse,
     DescribeStreamRequest,
     DescribeStreamResponse,
+    DueWatch,
+    DueWatchesRequest,
     ReadRecordsRequest,
     ReadRecordsResponse,
+    RemoveWatchesRequest,
+    RemoveWatchesResponse,
 )
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import PayloadTransformVisitor
@@ -310,6 +314,32 @@ def _corrupt(message: str) -> StreamError:
     )
 
 
+@contextlib.contextmanager
+def _store_errors(
+    store: temporalio.streams.StreamStore, operation: str
+) -> Iterator[None]:
+    """Turn an unknown exception of a Store method into ``STORE_UNAVAILABLE``."""
+    task = asyncio.current_task()
+    # A task that caught a cancel before this call keeps its count above zero.
+    cancels = task.cancelling() if task else 0
+    try:
+        yield
+    except StreamError:
+        raise
+    except (Exception, asyncio.CancelledError) as err:
+        # A Store that cancels its own call, as a cancelled gRPC call does,
+        # didn't serve it. A cancel of the caller stays a cancel.
+        if isinstance(err, asyncio.CancelledError) and (
+            task is None or task.cancelling() > cancels
+        ):
+            raise
+        raise StreamError(
+            f"The Stream Store '{store.name()}' failed the {operation} call "
+            f"with {type(err).__name__}: {err}",
+            reason=StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE,
+        ) from err
+
+
 async def _call_method(
     store: temporalio.streams.StreamStore,
     operation: str,
@@ -322,30 +352,13 @@ async def _call_method(
     An unknown exception, or no answer within ``timeout``, becomes
     ``STORE_UNAVAILABLE``. A response of the wrong type becomes ``STORE_CORRUPT``.
     """
-    task = asyncio.current_task()
-    # A task that caught a cancel before this call keeps its count above zero.
-    cancels = task.cancelling() if task else 0
     try:
         # A timeout of zero is no timeout, as for an RPC of the client.
         async with asyncio.timeout(timeout.total_seconds() if timeout else None):
-            try:
+            with _store_errors(store, operation):
                 # A Store method that fails before its first await gets the same
                 # reason as one that fails later, so the call starts here.
                 response = await call()
-            except StreamError:
-                raise
-            except (Exception, asyncio.CancelledError) as err:
-                # A Store that cancels its own call, as a cancelled gRPC call does,
-                # didn't serve it. A cancel of the caller stays a cancel.
-                if isinstance(err, asyncio.CancelledError) and (
-                    task is None or task.cancelling() > cancels
-                ):
-                    raise
-                raise StreamError(
-                    f"The Stream Store '{store.name()}' failed the {operation} call "
-                    f"with {type(err).__name__}: {err}",
-                    reason=StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE,
-                ) from err
     except TimeoutError as err:
         raise StreamError(
             f"The Stream Store '{store.name()}' didn't answer the {operation} call "
@@ -1047,6 +1060,47 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
             DescribeStreamResponse,
         )
 
+    async def due_watches(
+        self,
+        request: bytes,
+        send: temporalio.bridge.streams.SendWatch,
+        on_task: temporalio.bridge.streams.OnTask,
+    ) -> None:
+        due = DueWatchesRequest.FromString(request)
+        with (
+            self._core_call(on_task, "DueWatches"),
+            _store_errors(self._store, "DueWatches"),
+        ):
+            watches = self._store.due_watches(
+                due, context=temporalio.streams.StreamStoreCallContext()
+            )
+            try:
+                async for watch in watches:
+                    if not isinstance(watch, DueWatch):
+                        raise _corrupt(
+                            f"The Stream Store '{self._store.name()}' sent a "
+                            f"{type(watch).__name__}, not a DueWatch"
+                        )
+                    await send(watch.SerializeToString())
+            finally:
+                # Only a generator has `aclose`. Without this call, its cleanup would wait
+                # for the garbage collector.
+                if aclose := getattr(watches, "aclose", None):
+                    await aclose()
+
+    async def remove_watches(
+        self, request: bytes, on_task: temporalio.bridge.streams.OnTask
+    ) -> bytes:
+        remove = RemoveWatchesRequest.FromString(request)
+        return await self._call(
+            on_task,
+            "RemoveWatches",
+            lambda: self._store.remove_watches(
+                remove, context=temporalio.streams.StreamStoreCallContext()
+            ),
+            RemoveWatchesResponse,
+        )
+
     async def _call(
         self,
         on_task: temporalio.bridge.streams.OnTask,
@@ -1054,15 +1108,23 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
         call: Callable[[], Awaitable[object]],
         response_type: type[google.protobuf.message.Message],
     ) -> bytes:
+        with self._core_call(on_task, operation):
+            response = await _call_method(
+                self._store, operation, call, response_type, None
+            )
+        return response.SerializeToString()
+
+    @contextlib.contextmanager
+    def _core_call(
+        self, on_task: temporalio.bridge.streams.OnTask, operation: str
+    ) -> Iterator[None]:
         # Core gets the Python task before any Store work starts, so that it can
         # cancel the call.
         task = asyncio.current_task()
         assert task
         on_task(task)
         try:
-            response = await _call_method(
-                self._store, operation, call, response_type, None
-            )
+            yield
         except StreamError as err:
             unavailable = StreamErrorReason.STREAM_ERROR_REASON_STORE_UNAVAILABLE
             if err.reason == unavailable and err.__cause__:
@@ -1071,4 +1133,3 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
                     "Stream Store failed the %s call", operation, exc_info=err.__cause__
                 )
             raise
-        return response.SerializeToString()
