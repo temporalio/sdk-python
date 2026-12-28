@@ -199,6 +199,7 @@ class ReadRecordsRequest(google.protobuf.message.Message):
     MAX_RECORDS_FIELD_NUMBER: builtins.int
     MAX_BYTES_FIELD_NUMBER: builtins.int
     WAIT_FIELD_NUMBER: builtins.int
+    WATCH_FIELD_NUMBER: builtins.int
     stream_id: builtins.str
     """Required."""
     after_offset: builtins.bytes
@@ -220,6 +221,12 @@ class ReadRecordsRequest(google.protobuf.message.Message):
         the read returns immediately.
         """
 
+    @property
+    def watch(self) -> global___StreamWatch:
+        """Optional. The watch that the Store keeps if no Record is available. The Store then returns an
+        empty page immediately. A read with a watch has no `wait`.
+        """
+
     def __init__(
         self,
         *,
@@ -228,9 +235,10 @@ class ReadRecordsRequest(google.protobuf.message.Message):
         max_records: builtins.int = ...,
         max_bytes: builtins.int = ...,
         wait: google.protobuf.duration_pb2.Duration | None = ...,
+        watch: global___StreamWatch | None = ...,
     ) -> None: ...
     def HasField(
-        self, field_name: typing.Literal["wait", b"wait"]
+        self, field_name: typing.Literal["wait", b"wait", "watch", b"watch"]
     ) -> builtins.bool: ...
     def ClearField(
         self,
@@ -245,6 +253,8 @@ class ReadRecordsRequest(google.protobuf.message.Message):
             b"stream_id",
             "wait",
             b"wait",
+            "watch",
+            b"watch",
         ],
     ) -> None: ...
 
@@ -257,6 +267,11 @@ class ReadRecordsResponse(google.protobuf.message.Message):
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
     RECORDS_FIELD_NUMBER: builtins.int
+    WATCHED_FIELD_NUMBER: builtins.int
+    watched: builtins.bool
+    """True if the Store kept the `watch` of the request. The Store keeps it only if the page is
+    empty.
+    """
     @property
     def records(
         self,
@@ -272,10 +287,199 @@ class ReadRecordsResponse(google.protobuf.message.Message):
             temporalio.api.stream.v1.message_pb2.StreamRecord
         ]
         | None = ...,
+        watched: builtins.bool = ...,
     ) -> None: ...
-    def ClearField(self, field_name: typing.Literal["records", b"records"]) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["records", b"records", "watched", b"watched"]
+    ) -> None: ...
 
 global___ReadRecordsResponse = ReadRecordsResponse
+
+@typing.final
+class StreamWatch(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    A note in the Store that a Workflow run waits for the next Record of a Stream.
+
+    The SDK leaves a watch with the last read of a run that stops waiting in the Worker. The watch is
+    due when the Stream has a Record after the `after_offset` of that read. The Store then sends it
+    to its notifier, which is a loop that wakes the waiting runs.
+
+    The SDK sets the watch and passes it to the Store. User code can't set one, and the watch doesn't
+    go to the Temporal server.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ID_FIELD_NUMBER: builtins.int
+    NOTIFIER_FIELD_NUMBER: builtins.int
+    id: builtins.str
+    """Required. The id of the run that waits. The Store doesn't interpret it. It has at most 1,100
+    bytes.
+    """
+    notifier: builtins.str
+    """Required. The id of the notifier that receives the watch when it's due. The Store doesn't
+    interpret it.
+    """
+    def __init__(
+        self,
+        *,
+        id: builtins.str = ...,
+        notifier: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["id", b"id", "notifier", b"notifier"]
+    ) -> None: ...
+
+global___StreamWatch = StreamWatch
+
+@typing.final
+class DueWatchesRequest(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    A request for the due watches of one notifier. The Store sends them on a response stream, and
+    each item is one `DueWatch`. See `StreamWatch`.
+
+    This is a call from the SDK to its Store. It isn't an RPC of the Temporal server.
+
+    A Store follows these rules:
+
+    - A read that leaves a watch and an append can't miss each other. Either the read returns the
+      Record, or the Store sends the watch.
+    - The Store sends a watch only when its Stream has a Record after the offset of the watch.
+    - A new response stream first gets the watches that are already due. So the notifier also gets a
+      watch that became due while no response stream was open.
+    - The Store keeps a watch until a `RemoveWatchesRequest` has it. After the Store sent a watch, it
+      waits for `redeliver_after` before it sends the watch again. For example, `redeliver_after` is
+      10 seconds. The Store sends the watch after offset 5 at 12:00:00, and the Worker of the
+      notifier crashes. The Store sends the watch again at 12:00:10, on a response stream that is
+      open then.
+    - Two Workers can each have an open response stream of one notifier for a short time. The Store
+      sends a watch to only one of them within `redeliver_after`.
+    - The `id`, the Stream and the offset together identify a watch. A newer watch with the same `id`
+      and another offset doesn't replace the older one.
+    - If more watches are due than the notifier takes, the Streams take turns.
+    - The response stream stays open while the Store works. If the Store loses its connection, the
+      response stream returns an error. If only one Stream or a part of the Store fails, the Store
+      still sends the watches of the others.
+    - The Store can remove a watch that isn't due when its Stream expires.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    NOTIFIER_FIELD_NUMBER: builtins.int
+    REDELIVER_AFTER_FIELD_NUMBER: builtins.int
+    notifier: builtins.str
+    """Required. The Store sends only the watches of this notifier."""
+    @property
+    def redeliver_after(self) -> google.protobuf.duration_pb2.Duration:
+        """How long the Store waits before it sends a watch again that no request removed. When it's
+        unset, the Store waits for 10 seconds.
+        (-- api-linter: core::0140::prepositions=disabled
+            aip.dev/not-precedent: "after" marks the time until the Store sends a watch again. --)
+        """
+
+    def __init__(
+        self,
+        *,
+        notifier: builtins.str = ...,
+        redeliver_after: google.protobuf.duration_pb2.Duration | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["redeliver_after", b"redeliver_after"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "notifier", b"notifier", "redeliver_after", b"redeliver_after"
+        ],
+    ) -> None: ...
+
+global___DueWatchesRequest = DueWatchesRequest
+
+@typing.final
+class DueWatch(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    A watch on a Stream that has a Record after `after_offset`. It's one item of the response stream
+    of a `DueWatchesRequest`.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ID_FIELD_NUMBER: builtins.int
+    STREAM_ID_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
+    id: builtins.str
+    """The `id` of the `StreamWatch`."""
+    stream_id: builtins.str
+    """The Stream of the read that left the watch."""
+    after_offset: builtins.bytes
+    """The `after_offset` of the read that left the watch.
+    (-- api-linter: core::0140::prepositions=disabled
+        aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
+    """
+    def __init__(
+        self,
+        *,
+        id: builtins.str = ...,
+        stream_id: builtins.str = ...,
+        after_offset: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "after_offset", b"after_offset", "id", b"id", "stream_id", b"stream_id"
+        ],
+    ) -> None: ...
+
+global___DueWatch = DueWatch
+
+@typing.final
+class RemoveWatchesRequest(google.protobuf.message.Message):
+    """Experimental. Might change in the future.
+    A request to remove the watches that a notifier has handled. A request with no watch only checks
+    that the Store responds.
+
+    This is a call from the SDK to its Store. It isn't an RPC of the Temporal server.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    NOTIFIER_FIELD_NUMBER: builtins.int
+    WATCHES_FIELD_NUMBER: builtins.int
+    notifier: builtins.str
+    """Required. The notifier of the watches."""
+    @property
+    def watches(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___DueWatch
+    ]:
+        """The watches to remove, as the Store sent them. The Store ignores a watch that it doesn't
+        have.
+        """
+
+    def __init__(
+        self,
+        *,
+        notifier: builtins.str = ...,
+        watches: collections.abc.Iterable[global___DueWatch] | None = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["notifier", b"notifier", "watches", b"watches"]
+    ) -> None: ...
+
+global___RemoveWatchesRequest = RemoveWatchesRequest
+
+@typing.final
+class RemoveWatchesResponse(google.protobuf.message.Message):
+    """Experimental. Might change in the future."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    def __init__(
+        self,
+    ) -> None: ...
+
+global___RemoveWatchesResponse = RemoveWatchesResponse
 
 @typing.final
 class DescribeStreamRequest(google.protobuf.message.Message):

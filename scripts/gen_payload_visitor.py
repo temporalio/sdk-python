@@ -26,6 +26,7 @@ from temporalio.converter._payload_converter import _get_transfer_type_converter
 # search attributes are skipped by field name alone.
 SKIP_OPTIONS: dict[tuple[str, str], str] = {
     ("coresdk.workflow_commands.AppendToStream", "bodies"): "skip_stream_bodies",
+    ("coresdk.workflow_activation.StreamRecords", "records"): "skip_stream_bodies",
 }
 
 

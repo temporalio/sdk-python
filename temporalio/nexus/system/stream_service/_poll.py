@@ -18,12 +18,17 @@ class PollIterator(typing.Generic[_PollRequestT, _PollItemT]):
     ``next_request`` is the request to resume with. After an item, the resume helper gives
     it. Without a resume helper, it reads the item's page again. After a page's last item,
     it is the page helper's request. It is ``None`` when the page helper returns ``None``.
+
+    An error or a cancel doesn't end the iterator. The next ``anext`` sends ``next_request``
+    again.
     """
 
     def __init__(
         self,
         request: _PollRequestT,
-        pages: collections.abc.AsyncIterator[_PollResponseT],
+        read_page: collections.abc.Callable[
+            [_PollRequestT], collections.abc.Awaitable[_PollResponseT]
+        ],
         items: collections.abc.Callable[
             [_PollResponseT], collections.abc.Sequence[_PollItemT] | None
         ],
@@ -36,10 +41,9 @@ class PollIterator(typing.Generic[_PollRequestT, _PollItemT]):
         async def read(
             page_request: _PollRequestT,
         ) -> tuple[_PollRequestT | None, collections.deque[_PollItemT]]:
-            response = await anext(pages)
-            # The page iterator keeps its requests to itself, so the page helper runs here
-            # again. It runs before the caller gets an item, so a changed item can't change
-            # the next request.
+            response = await read_page(page_request)
+            # The page helper runs before the caller gets an item, so a changed item can't
+            # change the next request.
             return next_page(page_request, response), collections.deque(
                 items(response) or ()
             )
@@ -57,6 +61,7 @@ class PollIterator(typing.Generic[_PollRequestT, _PollItemT]):
         self._page: collections.deque[_PollItemT] = collections.deque()
         self._page_request: _PollRequestT = request
         self._page_next: _PollRequestT | None = None
+        self._reading: bool = False
 
     def __aiter__(self) -> PollIterator[_PollRequestT, _PollItemT]:
         return self
@@ -65,8 +70,15 @@ class PollIterator(typing.Generic[_PollRequestT, _PollItemT]):
         while not self._page:
             if self.next_request is None:
                 raise StopAsyncIteration
+            # Two calls at the same time would both yield the items of one page.
+            if self._reading:
+                raise RuntimeError("anext(): the iterator is already running")
             self._page_request = self.next_request
-            self._page_next, self._page = await self._read(self._page_request)
+            self._reading = True
+            try:
+                self._page_next, self._page = await self._read(self._page_request)
+            finally:
+                self._reading = False
             if not self._page:
                 self.next_request = self._page_next
         item = self._page.popleft()

@@ -6,6 +6,7 @@ import abc
 import typing
 
 from .. import models
+from .._item_iterator import ItemIterator
 
 __all__ = [
     "_SystemNexusWorkflowOutboundInterceptorBase",
@@ -43,14 +44,14 @@ class _SystemNexusWorkflowOutboundInterceptorBase(abc.ABC):
         """Intercept the FlushStream operation."""
         return await self._next_system_nexus_interceptor().start_flush_stream(request)
 
-    async def start_read_records(
+    def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
-        output_type: type[models.ReadRecordsResponse[typing.Any]] | None = None,
-    ) -> models.ReadRecordsResponse[typing.Any]:
+        item_type: type[models.StreamRecord[typing.Any]] | None = None,
+    ) -> ItemIterator[models.StreamRecord[typing.Any]]:
         """Intercept the ReadRecords operation."""
-        return await self._next_system_nexus_interceptor().start_read_records(
-            request, output_type
+        return self._next_system_nexus_interceptor().start_read_records(
+            request, item_type
         )
 
     async def start_describe_stream(
@@ -84,11 +85,11 @@ class _SystemNexusWorkflowOutboundInterceptorTerminal(abc.ABC):
     ) -> models.FlushStreamResponse: ...
 
     @abc.abstractmethod
-    async def start_read_records(
+    def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
-        output_type: type[models.ReadRecordsResponse[typing.Any]] | None = None,
-    ) -> models.ReadRecordsResponse[typing.Any]: ...
+        item_type: type[models.StreamRecord[typing.Any]] | None = None,
+    ) -> ItemIterator[models.StreamRecord[typing.Any]]: ...
 
     @abc.abstractmethod
     async def start_describe_stream(

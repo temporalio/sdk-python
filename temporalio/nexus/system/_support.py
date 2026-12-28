@@ -18,6 +18,7 @@ import temporalio.nexus.system
 if typing.TYPE_CHECKING:
     import temporalio.activity
     import temporalio.client
+    from temporalio.nexus.system.stream_service._item_iterator import ItemIterator
     from temporalio.nexus.system.stream_service.models import (
         AppendRecordsRequest,
         CreateStreamRequest,
@@ -228,14 +229,14 @@ async def workflow_create_stream(
     return await outbound.start_create_stream(request, output_type)
 
 
-async def workflow_read_records(
+def workflow_read_records(
     request: "ReadRecordsRequest[typing.Any]",
-    output_type: "type[ReadRecordsResponse[typing.Any]]",
-) -> "ReadRecordsResponse[typing.Any]":
+    item_type: "type[StreamRecord[typing.Any]]",
+) -> "ItemIterator[StreamRecord[typing.Any]]":
     from temporalio.workflow import _Runtime
 
     outbound = _Runtime.current().workflow_outbound_interceptor()
-    return await outbound.start_read_records(request, output_type)
+    return outbound.start_read_records(request, item_type)
 
 
 async def workflow_describe_stream(

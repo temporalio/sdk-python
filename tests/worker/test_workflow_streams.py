@@ -320,9 +320,9 @@ class _RecordingOutbound(temporalio.worker.WorkflowOutboundInterceptor):
         _Script.intercepted.append(("flush", request))
         return await super().start_flush_stream(request)
 
-    async def start_read_records(self, request: Any, output_type: Any = None) -> Any:
+    def start_read_records(self, request: Any, item_type: Any = None) -> Any:
         _Script.intercepted.append(("read", request))
-        return await super().start_read_records(request, output_type)
+        return super().start_read_records(request, item_type)
 
     async def start_describe_stream(self, request: Any) -> Any:
         _Script.intercepted.append(("describe", request))
@@ -595,9 +595,7 @@ class _ReadWorkflow:
     @workflow.run
     async def run(self) -> str:
         try:
-            await temporalio.streams.workflow.get_stream(
-                ModelRef[int](id="s")
-            ).read_page()
+            temporalio.streams.workflow.get_stream(ModelRef[int](id="s")).read()
         except NotImplementedError as err:
             return str(err)
         return "read"

@@ -5,8 +5,13 @@ from .request_response_pb2 import (
     CreateStreamResponse,
     DescribeStreamRequest,
     DescribeStreamResponse,
+    DueWatch,
+    DueWatchesRequest,
     ReadRecordsRequest,
     ReadRecordsResponse,
+    RemoveWatchesRequest,
+    RemoveWatchesResponse,
+    StreamWatch,
 )
 
 __all__ = [
@@ -16,6 +21,11 @@ __all__ = [
     "CreateStreamResponse",
     "DescribeStreamRequest",
     "DescribeStreamResponse",
+    "DueWatch",
+    "DueWatchesRequest",
     "ReadRecordsRequest",
     "ReadRecordsResponse",
+    "RemoveWatchesRequest",
+    "RemoveWatchesResponse",
+    "StreamWatch",
 ]

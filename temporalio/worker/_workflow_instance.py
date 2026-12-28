@@ -62,6 +62,7 @@ import temporalio.streams
 import temporalio.workflow
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
 from temporalio.nexus.system.stream_service import models as stream_models
+from temporalio.nexus.system.stream_service._item_iterator import ItemIterator
 from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
     _SystemNexusWorkflowOutboundInterceptorTerminal as _StreamOutboundInterceptorTerminal,
 )
@@ -3588,11 +3589,11 @@ class _WorkflowOutboundImpl(
     ) -> stream_models.FlushStreamResponse:
         return await self._instance._streams.flush(request)
 
-    async def start_read_records(
+    def start_read_records(
         self,
         request: stream_models.ReadRecordsRequest[Any],
-        output_type: type[stream_models.ReadRecordsResponse[Any]] | None = None,
-    ) -> stream_models.ReadRecordsResponse[Any]:
+        item_type: type[stream_models.StreamRecord[Any]] | None = None,
+    ) -> ItemIterator[stream_models.StreamRecord[Any]]:
         raise NotImplementedError("Workflow code can't read a Stream yet")
 
     async def start_describe_stream(

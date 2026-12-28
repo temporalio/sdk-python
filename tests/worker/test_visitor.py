@@ -168,6 +168,14 @@ async def test_stream_bodies_skipped_on_request():
     bodies = comp.successful.commands[0].append_to_stream.bodies
     assert not any("visited" in body.metadata for body in bodies)
 
+    act = WorkflowActivation(jobs=[WorkflowActivationJob()])
+    records = act.jobs[0].resolve_stream_read.records.records
+    records.add(body=Payload(data=b"body3"))
+    await PayloadVisitor(skip_stream_bodies=True).visit(Visitor(), act)
+    assert "visited" not in records[0].body.metadata
+    await PayloadVisitor().visit(Visitor(), act)
+    assert "visited" in records[0].body.metadata
+
 
 async def test_visit_payloads_on_other_commands():
     comp = WorkflowActivationCompletion(

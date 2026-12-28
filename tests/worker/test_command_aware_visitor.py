@@ -27,8 +27,8 @@ from temporalio.worker._command_aware_visitor import (
 from temporalio.worker._workflow_instance import _WorkflowInstanceImpl
 
 # The command-aware passes skip the Record bodies of these protos, and the Worker
-# encodes them in their own step, so they need no command context.
-_STREAM_BODY_PROTOS = {"AppendToStream"}
+# encodes and decodes them in their own step, so they need no command context.
+_STREAM_BODY_PROTOS = {"AppendToStream", "ResolveStreamRead"}
 
 
 def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():

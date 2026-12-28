@@ -108,6 +108,8 @@ class WorkflowCommand(google.protobuf.message.Message):
     REQUEST_CANCEL_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     APPEND_TO_STREAM_FIELD_NUMBER: builtins.int
     FLUSH_STREAM_FIELD_NUMBER: builtins.int
+    SUBSCRIBE_STREAM_FIELD_NUMBER: builtins.int
+    CANCEL_STREAM_SUBSCRIPTION_FIELD_NUMBER: builtins.int
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
         """User metadata that may or may not be persisted into history depending on the command type.
@@ -188,6 +190,10 @@ class WorkflowCommand(google.protobuf.message.Message):
     def append_to_stream(self) -> global___AppendToStream: ...
     @property
     def flush_stream(self) -> global___FlushStream: ...
+    @property
+    def subscribe_stream(self) -> global___SubscribeStream: ...
+    @property
+    def cancel_stream_subscription(self) -> global___CancelStreamSubscription: ...
     def __init__(
         self,
         *,
@@ -228,6 +234,8 @@ class WorkflowCommand(google.protobuf.message.Message):
         | None = ...,
         append_to_stream: global___AppendToStream | None = ...,
         flush_stream: global___FlushStream | None = ...,
+        subscribe_stream: global___SubscribeStream | None = ...,
+        cancel_stream_subscription: global___CancelStreamSubscription | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -238,6 +246,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
             b"cancel_signal_workflow",
+            "cancel_stream_subscription",
+            b"cancel_stream_subscription",
             "cancel_timer",
             b"cancel_timer",
             "cancel_workflow_execution",
@@ -276,6 +286,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"start_child_workflow_execution",
             "start_timer",
             b"start_timer",
+            "subscribe_stream",
+            b"subscribe_stream",
             "update_response",
             b"update_response",
             "upsert_workflow_search_attributes",
@@ -295,6 +307,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"cancel_child_workflow_execution",
             "cancel_signal_workflow",
             b"cancel_signal_workflow",
+            "cancel_stream_subscription",
+            b"cancel_stream_subscription",
             "cancel_timer",
             b"cancel_timer",
             "cancel_workflow_execution",
@@ -335,6 +349,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             b"start_child_workflow_execution",
             "start_timer",
             b"start_timer",
+            "subscribe_stream",
+            b"subscribe_stream",
             "update_response",
             b"update_response",
             "upsert_workflow_search_attributes",
@@ -373,6 +389,8 @@ class WorkflowCommand(google.protobuf.message.Message):
             "request_cancel_nexus_operation",
             "append_to_stream",
             "flush_stream",
+            "subscribe_stream",
+            "cancel_stream_subscription",
         ]
         | None
     ): ...
@@ -2062,3 +2080,96 @@ class FlushStream(google.protobuf.message.Message):
     ) -> None: ...
 
 global___FlushStream = FlushStream
+
+@typing.final
+class SubscribeStream(google.protobuf.message.Message):
+    """Opens a subscription to the Records of a Stream after an offset.
+
+    Lang receives the Records in `ResolveStreamRead` jobs, one page in each job. Core delivers a page
+    only while the subscription is in the `awaited_subscriptions` of the last completion. A
+    subscription lasts across Workflow Tasks, until a `CancelStreamSubscription`, a failed read or
+    the end of the Workflow.
+
+    Core records what it delivered in the `core_stream_read` marker of the Workflow Task. A replay
+    reads the same Records from the Store again.
+
+    If the run has Workflow Task chunking on, or the Worker doesn't have the Store, Core fails the
+    Workflow Task for this command.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
+    MAX_RECORDS_FIELD_NUMBER: builtins.int
+    MAX_BYTES_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """Lang's incremental sequence number for subscriptions, starting at 1. The Workflow Task fails
+    if a `seq` isn't greater than the previous one.
+    """
+    after_offset: builtins.bytes
+    """The subscription starts with the first Record after this offset. Empty means the first Record
+    of the Stream.
+    """
+    max_records: builtins.int
+    """The maximum number of Records in one page. Core delivers at most 256, which is also the
+    default for 0.
+    """
+    max_bytes: builtins.int
+    """The maximum size of the Records in one page. Core delivers at most 4 MiB, which is also the
+    default for 0. A larger Record comes alone.
+    """
+    @property
+    def stream(self) -> temporalio.api.sdk.v1.stream_pb2.StreamRef: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream: temporalio.api.sdk.v1.stream_pb2.StreamRef | None = ...,
+        after_offset: builtins.bytes = ...,
+        max_records: builtins.int = ...,
+        max_bytes: builtins.int = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["stream", b"stream"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "after_offset",
+            b"after_offset",
+            "max_bytes",
+            b"max_bytes",
+            "max_records",
+            b"max_records",
+            "seq",
+            b"seq",
+            "stream",
+            b"stream",
+        ],
+    ) -> None: ...
+
+global___SubscribeStream = SubscribeStream
+
+@typing.final
+class CancelStreamSubscription(google.protobuf.message.Message):
+    """Ends a subscription. Core delivers no more pages to it.
+
+    A cancel of a subscription that already ended does nothing. The Workflow Task fails if lang never
+    opened a subscription with this `seq`.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `SubscribeStream` command."""
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["seq", b"seq"]) -> None: ...
+
+global___CancelStreamSubscription = CancelStreamSubscription
