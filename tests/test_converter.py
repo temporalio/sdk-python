@@ -483,6 +483,22 @@ def test_encode_typed_search_attribute_value_datetime_requires_timezone():
     assert payload.metadata["type"] == b"Datetime"
 
 
+def test_encode_typed_search_attribute_value_int_for_double():
+    key = temporalio.common.SearchAttributeKey.for_float("score")
+    payload = encode_typed_search_attribute_value(key, 5)
+    assert payload.metadata["type"] == b"Double"
+    assert payload.data == b"5.0"
+    # bool is an int subclass but is not a number for a Double key
+    with pytest.raises(TypeError):
+        encode_typed_search_attribute_value(key, True)
+    # Other key types are still strict
+    with pytest.raises(TypeError):
+        encode_typed_search_attribute_value(
+            temporalio.common.SearchAttributeKey.for_keyword("k"),
+            5,  # type:ignore[arg-type]
+        )
+
+
 def test_decode_typed_search_attributes_whole_number_double():
     # Visibility returns a whole-number Double as a JSON integer
     key = temporalio.common.SearchAttributeKey.for_float("score")
