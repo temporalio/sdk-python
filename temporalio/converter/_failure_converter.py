@@ -331,6 +331,20 @@ class DefaultFailureConverter(FailureConverter):
         match failure.WhichOneof("failure_info"):
             case "application_failure_info":
                 app_info = failure.application_failure_info
+                try:
+                    category = temporalio.exceptions.ApplicationErrorCategory(
+                        int(app_info.category)
+                    )
+                except ValueError:
+                    # A newer server or SDK can set a category this version does
+                    # not know. Report the failure as usual rather than refusing
+                    # to convert it.
+                    logger.warning(
+                        f"Unknown ApplicationErrorCategory: {int(app_info.category)}"
+                    )
+                    category = (
+                        temporalio.exceptions.ApplicationErrorCategory.UNSPECIFIED
+                    )
                 err = temporalio.exceptions.ApplicationError(
                     failure.message or "Application error",
                     *payload_converter.from_payloads_wrapper(app_info.details),
@@ -339,9 +353,7 @@ class DefaultFailureConverter(FailureConverter):
                     next_retry_delay=app_info.next_retry_delay.ToTimedelta()
                     if app_info.HasField("next_retry_delay")
                     else None,
-                    category=temporalio.exceptions.ApplicationErrorCategory(
-                        int(app_info.category)
-                    ),
+                    category=category,
                 )
 
             case "timeout_failure_info":
