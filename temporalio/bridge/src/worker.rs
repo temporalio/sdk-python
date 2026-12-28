@@ -526,7 +526,9 @@ pub fn new_replay_worker<'a>(
     runtime_ref
         .runtime
         .assert_same_process("create replay worker")?;
-    let event_loop_task_locals = Arc::new(OnceLock::new());
+    // Nobody calls `validate` on a replay Worker, so its Stream Stores get the event loop here.
+    let task_locals = pyo3_async_runtimes::TaskLocals::with_running_loop(py)?.copy_context(py)?;
+    let event_loop_task_locals = Arc::new(OnceLock::from(task_locals));
     let config = convert_worker_config(config, event_loop_task_locals.clone())?;
     let (history_pusher, stream) = HistoryPusher::new(runtime_ref.runtime.clone());
     let worker = WorkerRef {
@@ -536,7 +538,7 @@ pub fn new_replay_worker<'a>(
                     PyValueError::new_err(format!("Failed creating replay worker: {err}"))
                 })?,
         )),
-        event_loop_task_locals: Default::default(),
+        event_loop_task_locals,
         runtime: runtime_ref.runtime.clone(),
     };
     PyTuple::new(
