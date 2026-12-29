@@ -49,7 +49,7 @@ from temporalio.worker import (
     Worker,
     WorkerConfig,
 )
-from tests.helpers import LogHandler
+from tests.helpers import LogHandler, assert_eventually
 from tests.helpers.worker import (
     ExternalWorker,
     KSAction,
@@ -628,6 +628,87 @@ async def test_sync_activity_thread_cancel_on_worker_shutdown(client: Client):
     assert isinstance(err.value.cause, ActivityError)
     assert isinstance(err.value.cause.cause, ApplicationError)
     assert "activity did not complete in time" in err.value.cause.cause.message
+
+
+async def test_sync_activity_thread_cancel_while_queued(
+    client: Client, worker: ExternalWorker
+):
+    blocker_started = threading.Event()
+    release_blocker = threading.Event()
+    queued_ran = threading.Event()
+
+    @activity.defn
+    def blocker() -> None:
+        with activity.shield_thread_cancel_exception():
+            blocker_started.set()
+            release_blocker.wait(20)
+
+    @activity.defn
+    def queued() -> None:
+        queued_ran.set()
+
+    act_task_queue = str(uuid.uuid4())
+    # One thread, so the second activity has to wait in the executor
+    with concurrent.futures.ThreadPoolExecutor(1) as executor:
+        act_worker = Worker(
+            client,
+            task_queue=act_task_queue,
+            activities=[blocker, queued],
+            activity_executor=executor,
+            max_concurrent_activities=2,
+        )
+        run_task = asyncio.create_task(act_worker.run())
+        activity_worker = act_worker._activity_worker
+        assert activity_worker
+
+        async def start_activity(name: str) -> None:
+            await client.start_workflow(
+                "kitchen_sink",
+                KSWorkflowParams(
+                    actions=[
+                        KSAction(
+                            execute_activity=KSExecuteActivityAction(
+                                name=name,
+                                task_queue=act_task_queue,
+                                retry_max_attempts=1,
+                            )
+                        )
+                    ]
+                ),
+                id=str(uuid.uuid4()),
+                task_queue=worker.task_queue,
+            )
+
+        def raisers() -> list[Any]:
+            return [
+                a.cancel_thread_raiser
+                for a in activity_worker._running_activities.values()
+                if a.cancel_thread_raiser
+            ]
+
+        try:
+            await start_activity("blocker")
+            assert await asyncio.to_thread(blocker_started.wait, 10)
+            await start_activity("queued")
+
+            async def both_running() -> None:
+                assert len(raisers()) == 2
+
+            await assert_eventually(both_running)
+
+            # Shutdown cancels both activities. Only release the thread once the
+            # queued one has been cancelled.
+            shutdown_task = asyncio.create_task(act_worker.shutdown())
+
+            async def both_cancelled() -> None:
+                assert all(r._pending_exception for r in raisers())
+
+            await assert_eventually(both_cancelled)
+        finally:
+            release_blocker.set()
+        await asyncio.wait_for(shutdown_task, 10)
+        await run_task
+    assert not queued_ran.is_set()
 
 
 @activity.defn
