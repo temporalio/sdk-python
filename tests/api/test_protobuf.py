@@ -1,7 +1,35 @@
 import importlib
 import pickle
+import subprocess
+import sys
+import textwrap
 
 import pytest
+
+
+def test_grpc_stubs_are_lazy() -> None:
+    # Other tests import grpc at collection time, so check in a fresh interpreter.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
+                import sys
+                import temporalio.client, temporalio.worker, temporalio.testing
+                import temporalio.api.workflowservice.v1 as service
+
+                assert "WorkflowServiceStub" in service.__all__
+                assert "WorkflowServiceStub" in dir(service)
+                assert "grpc" not in sys.modules
+
+                from temporalio.api.workflowservice.v1 import WorkflowServiceStub
+
+                assert "grpc" in sys.modules
+                assert WorkflowServiceStub is service.service_pb2_grpc.WorkflowServiceStub
+            """),
+        ],
+        check=True,
+    )
 
 
 @pytest.mark.parametrize(

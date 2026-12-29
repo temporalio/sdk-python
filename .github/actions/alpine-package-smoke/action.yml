@@ -51,7 +51,7 @@ runs:
             /tmp/alpine-smoke/bin/python -m pip install --upgrade pip
 
             if [ -n "$WHEEL_DIR" ]; then
-              /tmp/alpine-smoke/bin/python -m pip install --prefer-binary /workspace/$WHEEL_DIR/*.whl
+              /tmp/alpine-smoke/bin/python -m pip install --prefer-binary /workspace/$WHEEL_DIR/*-abi3-*.whl
             elif [ -n "$DEPENDENCY_INDEX_URL" ]; then
               /tmp/alpine-smoke/bin/python /workspace/.github/scripts/install_release_package.py \
                 --version "$VERSION" \
