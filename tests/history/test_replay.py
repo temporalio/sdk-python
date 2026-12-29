@@ -578,7 +578,7 @@ def _add_case(
 
 
 def _run(
-    directory: Path, repository: Path, *, jobs: int = 1
+    directory: Path, repository: Path, *, jobs: int = 1, require_all: bool = False
 ) -> subprocess.CompletedProcess[str]:
     root = Path(__file__).resolve().parents[2]
     return subprocess.run(
@@ -591,6 +591,7 @@ def _run(
             str(repository),
             "--jobs",
             str(jobs),
+            *(["--require-all"] if require_all else []),
         ],
         cwd=root,
         env={**os.environ, "PYTHONPATH": str(root)},
@@ -793,6 +794,9 @@ def test_history_replay_skips_unprocessed_start(tmp_path: Path) -> None:
     assert "no completed workflow tasks" in result.stdout
     assert "PASS " not in result.stdout
     assert "REVISION unprocessed SDK" not in result.stdout
+    strict = _run(directory, repository, require_all=True)
+    assert strict.returncode == 1, strict.stdout + strict.stderr
+    assert "fresh export has no completed workflow tasks" in strict.stdout
 
 
 def test_history_replay_rejects_snapshot_schema(tmp_path: Path) -> None:

@@ -221,6 +221,8 @@ async def _replay(
     manifests: list[Path],
     sdk_path: Path,
     expected: dict[Path, dict[str, str]] | None = None,
+    *,
+    require_all: bool = False,
 ) -> int:
     # Import the candidate SDK before making the old commit's tests importable.
     sys.path.insert(0, str(sdk_path))
@@ -255,9 +257,14 @@ async def _replay(
                 unreported.remove(path)
                 continue
             if not has_replayable_workflow_task(history.events):
-                if expected and path in expected:
+                if require_all or (expected and path in expected):
+                    reason = (
+                        "fresh export has"
+                        if require_all
+                        else "expected-failure case has"
+                    )
                     print(
-                        f"FAIL replay {path}: expected-failure case has no completed workflow tasks",
+                        f"FAIL replay {path}: {reason} no completed workflow tasks",
                         flush=True,
                     )
                     failures += 1
@@ -429,6 +436,7 @@ async def _run_shards(
     sdk_path: Path,
     jobs: int,
     expected: dict[Path, dict[str, str]] | None = None,
+    require_all: bool = False,
 ) -> int:
     semaphore = asyncio.Semaphore(jobs)
 
@@ -450,6 +458,7 @@ async def _run_shards(
                     json.dumps(
                         {
                             "manifests": [str(path) for path in manifests],
+                            "require_all": require_all,
                             "expected_failures": {
                                 str(path): expected[path]
                                 for path in manifests
@@ -513,16 +522,31 @@ def main() -> int:
     )
     parser.add_argument("--source", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--sdk-path", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--require-all",
+        action="store_true",
+        help="Fail if any history would be skipped",
+    )
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be a positive integer")
+    if args.require_all and args.expected_failures:
+        parser.error("--require-all cannot be combined with an expected-failure policy")
     if args.source:
         request = json.load(sys.stdin)
         manifests = [Path(path) for path in request["manifests"]]
         expected = {
             Path(path): rule for path, rule in request["expected_failures"].items()
         }
-        return asyncio.run(_replay(args.source, manifests, args.sdk_path, expected))
+        return asyncio.run(
+            _replay(
+                args.source,
+                manifests,
+                args.sdk_path,
+                expected,
+                require_all=request["require_all"],
+            )
+        )
 
     import temporalio
     from tests.history.corpus import SCHEMA_VERSION
@@ -572,6 +596,7 @@ def main() -> int:
                 sdk_path=Path(temporalio.__file__).resolve().parent.parent,
                 jobs=args.jobs,
                 expected=expected,
+                require_all=args.require_all,
             )
         )
 

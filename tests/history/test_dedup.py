@@ -407,10 +407,10 @@ def test_collection_preserves_variants_across_tests_runs_and_versions(
 
     output = tmp_path / "corpus"
     corpus = Corpus(output, repository)
-    assert corpus.add(**options())
-    assert corpus.add(**options("other", test_id="another-test"))
-    assert Corpus(output, repository).add(**options("new", sdk_version="2.0"))
-    assert not corpus.add(**options())
+    assert corpus.add(**options())[1]
+    assert corpus.add(**options("other", test_id="another-test"))[1]
+    assert Corpus(output, repository).add(**options("new", sdk_version="2.0"))[1]
+    assert not corpus.add(**options())[1]
     paths = list(output.glob("*/*/*/manifest.json"))
     assert len(paths) == 3
     assert corpus.report()["counts"] == {
@@ -429,8 +429,8 @@ def test_publication_plan_deduplicates_within_a_release(
     source, baseline = tmp_path / "fresh", tmp_path / "baseline"
     baseline.mkdir()
     corpus = Corpus(source, repository)
-    assert corpus.add(**options())
-    assert corpus.add(**options("two"))
+    assert corpus.add(**options())[1]
+    assert corpus.add(**options("two"))[1]
     assert corpus.report()["counts"] == {"candidates": 2, "retained": 2}
     assert len(list(source.glob("*/*/*/manifest.json"))) == 2
     output = source / "deduplication.json"
@@ -450,14 +450,14 @@ def test_explicit_baseline_is_not_modified(
     from tests.history.dedup import publication_plan
 
     approved = tmp_path / "approved"
-    assert Corpus(approved, repository).add(**options())
+    assert Corpus(approved, repository).add(**options())[1]
     before = {
         p.relative_to(approved): p.read_bytes()
         for p in approved.rglob("*")
         if p.is_file()
     }
     fresh = tmp_path / "fresh"
-    assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))
+    assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))[1]
     plan = tmp_path / "plan.json"
     publication_plan(repository, fresh, approved, plan, core_history)
     assert len(json.loads(plan.read_text())["duplicates"]) == 1
@@ -488,8 +488,8 @@ def test_publication_plan_leaves_validated_cases_intact(
 
     baseline = tmp_path / "baseline"
     source = tmp_path / "fresh"
-    assert Corpus(baseline, repository).add(**options())
-    assert Corpus(source, repository).add(**options("new", sdk_version="2.0"))
+    assert Corpus(baseline, repository).add(**options())[1]
+    assert Corpus(source, repository).add(**options("new", sdk_version="2.0"))[1]
     before = {
         p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()
     }
@@ -511,7 +511,7 @@ def test_expected_failures_are_not_baseline_representatives(
     from tests.history.dedup import Index
 
     output = tmp_path / "corpus"
-    assert Corpus(output, repository).add(**options())
+    assert Corpus(output, repository).add(**options())[1]
     case = next(output.glob("*/*/*/manifest.json"))
     policy = repository / "tests/history/expected-failures.json"
     policy.parent.mkdir()

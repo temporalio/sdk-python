@@ -87,15 +87,23 @@ The CLI option takes precedence over the environment variable. Normal runs do
 not collect histories or validate factories. Export failures fail the test run;
 they are not silently treated as missing coverage.
 
-Export retains distinct recipe/history fingerprints so that every structural
-variant is available for replay validation. Exact repeats share one immutable
-case directory.
+Export keys each recipe by the raw history, execution identity, and replay
+sidecars. Only exact repeats share a directory; normalization and structural
+comparison cannot remove a recording before replay.
 
 Each export writes `export-report.json` and prints a terminal summary. The report
-aggregates candidate, retained, and exact-repeat counts across pytest workers,
-and lists unresolved static-analysis cases with their test IDs, workflow types,
-factories, source revisions, and reasons. Unresolved comparisons do not fail
-export or discard cases.
+reconciles enrolled test IDs with their outcomes across pytest workers. Passing
+tests account for every observed execution as exported, unprocessed, or outside
+the requested `--export-history-environment`; skipped tests and tests that did
+not start observable executions are reported separately. The report also lists
+unresolved static-analysis comparisons, which never discard cases.
+
+PR and release capture both enroll `export_history`-marked tests and export
+local-server histories. PR capture runs alongside the parallel checkout suite;
+release capture selects just the enrolled tests and uses the installed release
+wheel. Both validate the report against the actual manifests with
+`history_ci.py check --fresh` and replay every manifest using `--require-all`
+before any publication comparison.
 
 ### Publication
 

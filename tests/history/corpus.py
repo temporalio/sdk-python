@@ -24,6 +24,8 @@ import temporalio.api.history.v1
 
 SCHEMA_VERSION = 2
 NORMALIZATION_VERSION = 1
+# Existing manifests retain their original identity; new exports key raw cases.
+RAW_EXPORT_VERSION = 2
 TEST_SOURCE_PATHS = ("tests", "scripts", "conftest.py", "pyproject.toml", "uv.lock")
 
 
@@ -249,7 +251,7 @@ class Corpus:
         history: dict[str, Any],
         closed: bool,
         in_memory_storage: Mapping[str, Mapping[str, bytes]] | None = None,
-    ) -> bool:
+    ) -> tuple[Path, bool]:
         self.counts["candidates"] += 1
         recipe = {
             "sdk_version": sdk_version,
@@ -257,9 +259,8 @@ class Corpus:
             "replay_factory": factory,
             "workflow_environment": environment,
             "source_revision": self.source_revision,
-            "normalization_version": NORMALIZATION_VERSION,
+            "normalization_version": RAW_EXPORT_VERSION,
         }
-        fingerprint = history_fingerprint(history)
         files: dict[str, bytes] = {}
         storage: dict[str, Any] = {"version": 1, "drivers": {}}
         if in_memory_storage:
@@ -270,7 +271,16 @@ class Corpus:
                     filename = f"payloads/{checksum}.payload"
                     files[filename] = data
                     entries[key] = {"file": filename, "sha256": checksum}
-            fingerprint = digest({"history": fingerprint, "in_memory_storage": storage})
+        fingerprint = digest(
+            {
+                "history": history,
+                "in_memory_storage": storage,
+                "namespace": namespace,
+                "workflow_id": workflow_id,
+                "run_id": run_id,
+                "closed": closed,
+            }
+        )
         manifest = {
             "schema_version": SCHEMA_VERSION,
             **recipe,
@@ -302,7 +312,7 @@ class Corpus:
         self._analysis.source_key(manifest)
         added = _publish_directory(destination, files)
         self.counts["retained" if added else "exact_duplicates"] += 1
-        return added
+        return destination, added
 
     def report(self) -> dict[str, Any]:
         return {

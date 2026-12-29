@@ -63,6 +63,69 @@ def cases(
     return result
 
 
+def check_fresh(directory: Path, *, version: str | None, revision: str) -> None:
+    manifests = cases(
+        directory, version=version, revision=revision, environments=["local"]
+    )
+    actual = set()
+    for path, manifest in manifests:
+        if manifest["workflow_environment"] != "local":
+            raise ValueError(f"Fresh replay requires local-server histories: {path}")
+        actual.add((manifest["test_id"], path.parent.relative_to(directory).as_posix()))
+
+    report = json.loads((directory / "export-report.json").read_text())
+    if report["version"] != 2:
+        raise ValueError("Unsupported fresh history export report")
+    enrolled = set(report["enrolled"])
+    outcomes = report["outcomes"]
+    if not enrolled or enrolled != outcomes.keys():
+        raise ValueError(
+            f"Fresh history enrollment mismatch: missing {sorted(enrolled - outcomes.keys())}, "
+            f"unexpected {sorted(outcomes.keys() - enrolled)}"
+        )
+
+    reported = set()
+    candidates = 0
+    dispositions: Counter[str] = Counter()
+    for test_id, outcome in outcomes.items():
+        if outcome["status"] == "skipped":
+            dispositions["skipped"] += 1
+            continue
+        if outcome["status"] != "passed":
+            raise ValueError(
+                f"Missing successful export outcome for {test_id}: {outcome}"
+            )
+        paths = outcome["cases"]
+        unprocessed, excluded = outcome["unprocessed"], outcome["excluded"]
+        if (
+            min(unprocessed, excluded) < 0
+            or len(paths) + unprocessed + excluded != outcome["executions"]
+        ):
+            raise ValueError(f"Unaccounted workflow executions for {test_id}")
+        if paths:
+            dispositions["produced"] += 1
+        elif unprocessed or excluded:
+            dispositions["non-replayable or excluded"] += 1
+        else:
+            dispositions["no observed executions"] += 1
+        candidates += len(paths)
+        reported.update((test_id, path) for path in paths)
+
+    if actual != reported:
+        raise ValueError(
+            f"Fresh history manifest mismatch: missing {sorted(reported - actual)}, "
+            f"unexpected {sorted(actual - reported)}"
+        )
+    counts = report["counts"]
+    if (
+        counts.get("candidates", 0) != candidates
+        or counts.get("retained", 0) != len(actual)
+        or counts.get("exact_duplicates", 0) != candidates - len(actual)
+    ):
+        raise ValueError("Fresh history report counts do not match manifest inventory")
+    print(f"Accounted for {len(enrolled)} export-enrolled tests: {dict(dispositions)}")
+
+
 def fetch_sources(directory: Path, repository: Path) -> None:
     revisions = {manifest["source_revision"] for _, manifest in cases(directory)}
     for revision in sorted(revisions):
@@ -114,7 +177,12 @@ def wheel_tests(version: str, arguments: list[str]) -> int:
 
 
 def wheel_replay(
-    version: str, directory: Path, jobs: int, expected_failures: Path | None = None
+    version: str,
+    directory: Path,
+    jobs: int,
+    expected_failures: Path | None = None,
+    *,
+    require_all: bool = False,
 ) -> int:
     verify_wheel(version)
     sys.path.insert(0, str(REPOSITORY))
@@ -130,6 +198,8 @@ def wheel_replay(
     ]
     if expected_failures is not None:
         sys.argv.extend(["--expected-failures", str(expected_failures.resolve())])
+    if require_all:
+        sys.argv.append("--require-all")
     try:
         return int(replay.main())
     finally:
@@ -291,6 +361,9 @@ def main() -> int:
     check.add_argument("--version")
     check.add_argument("--source-revision")
     check.add_argument("--environment", action="append")
+    check.add_argument(
+        "--fresh", action="store_true", help="Require a local export report"
+    )
     fetch = commands.add_parser("fetch-sources")
     fetch.add_argument("directory", type=Path)
     fetch.add_argument("--repository", type=Path, default=REPOSITORY)
@@ -304,6 +377,7 @@ def main() -> int:
     replay.add_argument("--version", required=True)
     replay.add_argument("--jobs", type=int, default=4)
     replay.add_argument("--expected-failures", type=Path)
+    replay.add_argument("--require-all", action="store_true")
     append = commands.add_parser("append")
     append.add_argument("source", type=Path)
     append.add_argument("destination", type=Path)
@@ -322,12 +396,21 @@ def main() -> int:
                 print(f"sha={value}", file=output)
         print(value)
     elif args.command == "check":
-        cases(
-            args.directory,
-            version=args.version,
-            revision=args.source_revision,
-            environments=args.environment,
-        )
+        if args.fresh:
+            if not args.source_revision or args.environment:
+                check.error(
+                    "--fresh requires --source-revision and checks local histories"
+                )
+            check_fresh(
+                args.directory, version=args.version, revision=args.source_revision
+            )
+        else:
+            cases(
+                args.directory,
+                version=args.version,
+                revision=args.source_revision,
+                environments=args.environment,
+            )
     elif args.command == "fetch-sources":
         fetch_sources(args.directory, args.repository)
     elif args.command == "wheel-tests":
@@ -339,7 +422,11 @@ def main() -> int:
         verify_wheel(args.version)
     elif args.command == "wheel-replay":
         return wheel_replay(
-            args.version, args.directory, args.jobs, args.expected_failures
+            args.version,
+            args.directory,
+            args.jobs,
+            args.expected_failures,
+            require_all=args.require_all,
         )
     elif args.command == "append":
         print(

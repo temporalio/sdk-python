@@ -68,7 +68,10 @@ jobs:
         id: core-history
       - run: poe lint
       - run: mkdir junit-xml
-      - run: poe test ${{matrix.pytestExtraArgs}} -s --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
+      - run: >-
+          poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment local
+          --export-history-environment local
+          --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
         timeout-minutes: 20
         env:
           TEMPORAL_TEST_HISTORY_DIR: ${{ matrix.historyTarget && 'build/test-histories' || '' }}
@@ -80,10 +83,17 @@ jobs:
         if: ${{ matrix.historyTarget }}
         run: |
           python .github/scripts/history_ci.py check build/test-histories \
-            --source-revision "$GITHUB_SHA" \
-            --environment local
-          uv run python -m tests.history.replay build/test-histories --jobs 4
+            --fresh --source-revision "$GITHUB_SHA"
+          uv run python -m tests.history.replay build/test-histories --jobs 4 --require-all
         timeout-minutes: 10
+      - name: Record successful fresh history replay
+        if: ${{ matrix.historyTarget }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-fresh-histories
+          path: build/test-histories/export-report.json
+          if-no-files-found: error
+          overwrite: true
       - name: Upload fresh histories
         if: ${{ always() && matrix.historyTarget }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -436,5 +446,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Fail if any check failed or was cancelled
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        if: ${{ needs.build-lint-test.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1
+      - name: Require successful fresh history replay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A failed-job rerun can reuse the canonical lane's result from this run.
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name verified-fresh-histories
