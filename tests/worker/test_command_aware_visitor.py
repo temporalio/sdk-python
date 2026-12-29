@@ -26,10 +26,6 @@ from temporalio.worker._command_aware_visitor import (
 )
 from temporalio.worker._workflow_instance import _WorkflowInstanceImpl
 
-# The command-aware passes skip the Record bodies of these protos, and the Worker
-# encodes them in their own step, so they need no command context.
-_STREAM_BODY_PROTOS = {"AppendToStream"}
-
 
 def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
     """Verify CommandAwarePayloadVisitor has methods for all protos with seq fields that have payloads.
@@ -52,10 +48,7 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
         if hasattr(PayloadVisitor, method_name):
             commands_with_payloads.append(proto_class.__name__)
             # Check if CommandAwarePayloadVisitor has its own override (not just inherited)
-            if (
-                method_name not in CommandAwarePayloadVisitor.__dict__
-                and proto_class.__name__ not in _STREAM_BODY_PROTOS
-            ):
+            if method_name not in CommandAwarePayloadVisitor.__dict__:
                 commands_missing.append(proto_class.__name__)
 
     # Check workflow activation jobs - only ones with payloads need overrides
@@ -67,10 +60,7 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
         if hasattr(PayloadVisitor, method_name):
             jobs_with_payloads.append(proto_class.__name__)
             # Check if CommandAwarePayloadVisitor has its own override (not just inherited)
-            if (
-                method_name not in CommandAwarePayloadVisitor.__dict__
-                and proto_class.__name__ not in _STREAM_BODY_PROTOS
-            ):
+            if method_name not in CommandAwarePayloadVisitor.__dict__:
                 jobs_missing.append(proto_class.__name__)
 
     errors = []
@@ -101,6 +91,19 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
         "Should have exactly two activation jobs without payloads "
         "(FireTimer and ResolveStreamFlush)"
     )
+
+
+async def test_command_aware_visitor_leaves_out_record_bodies():
+    recorder = await _visit(
+        _workflow_instance(),
+        _command(
+            b"append-summary",
+            append_to_stream=workflow_commands_pb2.AppendToStream(
+                seq=1, bodies=[Payload(data=b"body")]
+            ),
+        ),
+    )
+    assert recorder.targets.keys() == {b"append-summary"}
 
 
 def _get_workflow_command_protos_with_seq() -> Iterator[type[Any]]:
