@@ -359,7 +359,6 @@ async def encode_completion(
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
         skip_headers=not encode_headers,
-        skip_stream_bodies=True,
     ).visit(
         PayloadTransformVisitor(data_converter._encode_payload_sequence),
         completion,
@@ -373,7 +372,6 @@ async def encode_completion(
         with metrics.track():
             await CommandAwarePayloadVisitor(
                 skip_search_attributes=True,
-                skip_stream_bodies=True,
                 concurrency_limit=storage_concurrency_limit,
             ).visit(
                 PayloadTransformVisitor(
@@ -384,7 +382,6 @@ async def encode_completion(
 
     await CommandAwarePayloadVisitor(
         skip_search_attributes=True,
-        skip_stream_bodies=True,
     ).visit(
         PayloadTransformVisitor(data_converter._encode_reference_payload_sequence),
         completion,
