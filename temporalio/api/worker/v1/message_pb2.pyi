@@ -235,6 +235,7 @@ class WorkerHeartbeat(google.protobuf.message.Message):
     DRIVERS_FIELD_NUMBER: builtins.int
     ENVIRONMENT_FIELD_NUMBER: builtins.int
     SESSION_OPTIONS_FIELD_NUMBER: builtins.int
+    ACTIVITY_INFO_FIELD_NUMBER: builtins.int
     worker_instance_key: builtins.str
     """Worker identifier, should be unique for the namespace.
     It is distinct from worker identity, which is not necessarily namespace-unique.
@@ -324,6 +325,14 @@ class WorkerHeartbeat(google.protobuf.message.Message):
         Not used in the case of single-session workers.
         """
 
+    @property
+    def activity_info(self) -> global___WorkerActivityInfo:
+        """Cumulative activity binding changes for RecordWorkerHeartbeatRequest's version range.
+        Only sent through RecordWorkerHeartbeat, which acknowledges the reported version.
+        Only set when the namespace advertises automatic_activity_rescheduling.
+        Omitted from worker visibility responses.
+        """
+
     def __init__(
         self,
         *,
@@ -356,10 +365,13 @@ class WorkerHeartbeat(google.protobuf.message.Message):
         environment: global___EnvironmentInfo | None = ...,
         session_options: temporalio.api.session.v1.message_pb2.WorkerSessionOptions
         | None = ...,
+        activity_info: global___WorkerActivityInfo | None = ...,
     ) -> None: ...
     def HasField(
         self,
         field_name: typing.Literal[
+            "activity_info",
+            b"activity_info",
             "activity_poller_info",
             b"activity_poller_info",
             "activity_task_slots_info",
@@ -395,6 +407,8 @@ class WorkerHeartbeat(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "activity_info",
+            b"activity_info",
             "activity_poller_info",
             b"activity_poller_info",
             "activity_task_slots_info",
@@ -451,6 +465,162 @@ class WorkerHeartbeat(google.protobuf.message.Message):
     ) -> None: ...
 
 global___WorkerHeartbeat = WorkerHeartbeat
+
+@typing.final
+class WorkerActivityInfo(google.protobuf.message.Message):
+    """Activity binding information reported by a worker."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    DELTA_FIELD_NUMBER: builtins.int
+    @property
+    def delta(self) -> global___TaskBindingDelta: ...
+    def __init__(
+        self,
+        *,
+        delta: global___TaskBindingDelta | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["delta", b"delta", "report", b"report"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["delta", b"delta", "report", b"report"]
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["report", b"report"]
+    ) -> typing.Literal["delta"] | None: ...
+
+global___WorkerActivityInfo = WorkerActivityInfo
+
+@typing.final
+class TaskBindingDelta(google.protobuf.message.Message):
+    """Cumulative binding changes since the heartbeat group's last acknowledged version."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    BINDINGS_FIELD_NUMBER: builtins.int
+    @property
+    def bindings(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___TaskBinding
+    ]:
+        """Applied in order. Retain every unacknowledged operation in its original order and append
+        newer operations until acknowledged, including removals of unacknowledged additions.
+        """
+
+    def __init__(
+        self,
+        *,
+        bindings: collections.abc.Iterable[global___TaskBinding] | None = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["bindings", b"bindings"]
+    ) -> None: ...
+
+global___TaskBindingDelta = TaskBindingDelta
+
+@typing.final
+class TaskBinding(google.protobuf.message.Message):
+    """A change to the set of task attempts bound to a worker. An attempt is bound while the worker
+    is responsible for reporting its outcome. If the worker's heartbeat lease expires while an
+    attempt is bound, the server may fail the attempt without waiting for its timeout, so it can be
+    retried on another worker.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    class _Operation:
+        ValueType = typing.NewType("ValueType", builtins.int)
+        V: typing_extensions.TypeAlias = ValueType
+
+    class _OperationEnumTypeWrapper(
+        google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[
+            TaskBinding._Operation.ValueType
+        ],
+        builtins.type,
+    ):
+        DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+        OPERATION_UNSPECIFIED: TaskBinding._Operation.ValueType  # 0
+        OPERATION_ADD: TaskBinding._Operation.ValueType  # 1
+        """The worker received the attempt, from a poll or eager dispatch, whether or not
+        processing has started.
+        """
+        OPERATION_REMOVE: TaskBinding._Operation.ValueType  # 2
+        """The worker is no longer responsible for the attempt's outcome: the server accepted its
+        result, the server reported the attempt no longer exists, or reporting was handed off
+        (for example, asynchronous activity completion). A handler returning or a timed-out
+        result RPC is not enough.
+        """
+
+    class Operation(_Operation, metaclass=_OperationEnumTypeWrapper): ...
+    OPERATION_UNSPECIFIED: TaskBinding.Operation.ValueType  # 0
+    OPERATION_ADD: TaskBinding.Operation.ValueType  # 1
+    """The worker received the attempt, from a poll or eager dispatch, whether or not
+    processing has started.
+    """
+    OPERATION_REMOVE: TaskBinding.Operation.ValueType  # 2
+    """The worker is no longer responsible for the attempt's outcome: the server accepted its
+    result, the server reported the attempt no longer exists, or reporting was handed off
+    (for example, asynchronous activity completion). A handler returning or a timed-out
+    result RPC is not enough.
+    """
+
+    OPERATION_FIELD_NUMBER: builtins.int
+    TASK_TOKEN_FIELD_NUMBER: builtins.int
+    operation: global___TaskBinding.Operation.ValueType
+    task_token: builtins.bytes
+    """Identifies a specific task attempt."""
+    def __init__(
+        self,
+        *,
+        operation: global___TaskBinding.Operation.ValueType = ...,
+        task_token: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "operation", b"operation", "task_token", b"task_token"
+        ],
+    ) -> None: ...
+
+global___TaskBinding = TaskBinding
+
+@typing.final
+class HeartbeatVersion(google.protobuf.message.Message):
+    """Version information for a RecordWorkerHeartbeat request.
+    Used to handle retries, out-of-order requests, and detect missing state after failover.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    CURRENT_VERSION_FIELD_NUMBER: builtins.int
+    LAST_ACK_TOKEN_FIELD_NUMBER: builtins.int
+    current_version: builtins.int
+    """Version of the entire heartbeat request, including task bindings and worker metadata.
+    The SDK increments it for every new request. An exact
+    retransmission reuses the exact same message. The version never decreases or resets
+    for the lifetime of the group.
+    The server ignores changes if it has already saved this version or a newer version.
+    """
+    last_ack_token: builtins.bytes
+    """Opaque token returned by the server as part of the last ACCEPTED response.
+    The worker sends this back unchanged.
+    """
+    def __init__(
+        self,
+        *,
+        current_version: builtins.int = ...,
+        last_ack_token: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "current_version", b"current_version", "last_ack_token", b"last_ack_token"
+        ],
+    ) -> None: ...
+
+global___HeartbeatVersion = HeartbeatVersion
 
 @typing.final
 class WorkerInfo(google.protobuf.message.Message):

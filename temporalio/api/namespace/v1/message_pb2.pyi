@@ -64,6 +64,7 @@ class NamespaceInfo(google.protobuf.message.Message):
         STANDALONE_ACTIVITY_OPERATOR_COMMANDS_FIELD_NUMBER: builtins.int
         STANDALONE_NEXUS_OPERATION_BATCH_OPERATIONS_FIELD_NUMBER: builtins.int
         STANDALONE_NEXUS_OPERATION_NEXUS_HANDLER_CALLBACKS_FIELD_NUMBER: builtins.int
+        AUTOMATIC_ACTIVITY_RESCHEDULING_FIELD_NUMBER: builtins.int
         eager_workflow_start: builtins.bool
         """True if the namespace supports eager workflow start."""
         sync_update: builtins.bool
@@ -109,6 +110,10 @@ class NamespaceInfo(google.protobuf.message.Message):
         """True if the namespace supports attaching NexusHandler-variant callbacks
         to standalone Nexus operations.
         """
+        automatic_activity_rescheduling: builtins.bool
+        """True if RecordWorkerHeartbeat supports activity binding reports and
+        automatic rescheduling of activities when their worker's heartbeat lease expires.
+        """
         def __init__(
             self,
             *,
@@ -131,12 +136,15 @@ class NamespaceInfo(google.protobuf.message.Message):
             standalone_activity_operator_commands: builtins.bool = ...,
             standalone_nexus_operation_batch_operations: builtins.bool = ...,
             standalone_nexus_operation_nexus_handler_callbacks: builtins.bool = ...,
+            automatic_activity_rescheduling: builtins.bool = ...,
         ) -> None: ...
         def ClearField(
             self,
             field_name: typing.Literal[
                 "async_update",
                 b"async_update",
+                "automatic_activity_rescheduling",
+                b"automatic_activity_rescheduling",
                 "eager_workflow_start",
                 b"eager_workflow_start",
                 "poller_autoscaling",

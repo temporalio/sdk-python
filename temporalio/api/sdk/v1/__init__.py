@@ -12,6 +12,8 @@ from .stream_pb2 import (
     CreateStreamRequest,
     CreateStreamResponse,
     DescribeStreamRequest,
+    FlushStreamRequest,
+    FlushStreamResponse,
     ReadRecordsRequest,
     StreamRef,
 )
@@ -32,6 +34,8 @@ __all__ = [
     "EnhancedStackTrace",
     "EventGroupMarker",
     "ExternalStorageReference",
+    "FlushStreamRequest",
+    "FlushStreamResponse",
     "ReadRecordsRequest",
     "StackTrace",
     "StackTraceFileLocation",

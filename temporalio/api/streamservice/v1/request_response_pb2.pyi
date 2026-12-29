@@ -76,9 +76,19 @@ global___CreateStreamResponse = CreateStreamResponse
 @typing.final
 class AppendRecordsRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    Retries must use the same Producer, attempt, request id and batch. A remembered request id
-    returns the original offsets without duplicating Records. The Store sets its resend window per
-    Producer. An empty or forgotten request id permits a second write.
+    A batch of Records to append to a Stream.
+
+    A Store writes the Records of a batch one time, also when it gets them again.
+
+    - A retry repeats the request id. A Store remembers the request ids of the recent batches that
+      it wrote. If it still remembers the id, it returns the original response and does not write
+      the batch again. A retry with an empty or forgotten request id can write the batch a second
+      time.
+    - A Store keeps nothing about a batch that it refused, because the SDK sends the Records of a
+      refused batch of a `workflow` Producer again, with the same attempt and `sequence`.
+    - A Worker that replays a Workflow sends Records again, with the same `workflow` Producer and
+      attempt. It can group them in other batches. A Store recognizes the Records by their
+      positions (see `sequence`), so it doesn't keep the request id of each batch of a Workflow.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -86,8 +96,30 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     STREAM_ID_FIELD_NUMBER: builtins.int
     PRODUCER_FIELD_NUMBER: builtins.int
     RECORDS_FIELD_NUMBER: builtins.int
+    SEQUENCE_FIELD_NUMBER: builtins.int
     stream_id: builtins.str
     """Required."""
+    sequence: builtins.int
+    """Required for a `workflow` Producer, and 0 for any other Producer.
+
+    The Records that one Workflow Task attempt appends to a Stream have the positions 1, 2, 3
+    and so on. `sequence` is the position of the first Record of this batch.
+
+    For each attempt on a Stream, a Store keeps the positions of the first and the last Record
+    that it wrote. So it writes each Record one time, also when it gets the Record again in
+    another batch. For example, a Store wrote Records 1 to 3 of an attempt. Then it gets one of
+    these batches.
+
+    - For Records 4 to 5, it writes both.
+    - For Records 2 to 5, it writes only 4 and 5.
+    - For Records 1 to 3, it writes nothing and returns success.
+    - For Records 5 to 6, it returns `OUT_OF_SEQUENCE`, because Record 4 is missing.
+
+    The first Record that a Store writes for an attempt can have a position above 1, for example
+    after a Workflow reset. A batch that starts before that Record gets `OUT_OF_SEQUENCE`.
+
+    A Store that fences may keep the positions for the newest attempt only.
+    """
     @property
     def producer(self) -> temporalio.api.stream.v1.message_pb2.Producer:
         """Required. The Producer that writes the batch."""
@@ -109,6 +141,7 @@ class AppendRecordsRequest(google.protobuf.message.Message):
             temporalio.api.stream.v1.message_pb2.AppendRecord
         ]
         | None = ...,
+        sequence: builtins.int = ...,
     ) -> None: ...
     def HasField(
         self, field_name: typing.Literal["producer", b"producer"]
@@ -116,7 +149,14 @@ class AppendRecordsRequest(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
-            "producer", b"producer", "records", b"records", "stream_id", b"stream_id"
+            "producer",
+            b"producer",
+            "records",
+            b"records",
+            "sequence",
+            b"sequence",
+            "stream_id",
+            b"stream_id",
         ],
     ) -> None: ...
 
@@ -125,28 +165,23 @@ global___AppendRecordsRequest = AppendRecordsRequest
 @typing.final
 class AppendRecordsResponse(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    The offsets of the first and the last Record of the batch.
+    The offset of the last Record of the batch.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
-    FIRST_OFFSET_FIELD_NUMBER: builtins.int
     LAST_OFFSET_FIELD_NUMBER: builtins.int
-    first_offset: builtins.bytes
-    """Required and nonempty."""
     last_offset: builtins.bytes
-    """Required and nonempty."""
+    """Optional. Empty if the Store writes the batch without learning its offset. A flush returns
+    the last one to user code.
+    """
     def __init__(
         self,
         *,
-        first_offset: builtins.bytes = ...,
         last_offset: builtins.bytes = ...,
     ) -> None: ...
     def ClearField(
-        self,
-        field_name: typing.Literal[
-            "first_offset", b"first_offset", "last_offset", b"last_offset"
-        ],
+        self, field_name: typing.Literal["last_offset", b"last_offset"]
     ) -> None: ...
 
 global___AppendRecordsResponse = AppendRecordsResponse

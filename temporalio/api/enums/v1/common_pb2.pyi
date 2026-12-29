@@ -340,6 +340,36 @@ WORKER_STATUS_SHUTTING_DOWN: WorkerStatus.ValueType  # 2
 WORKER_STATUS_SHUTDOWN: WorkerStatus.ValueType  # 3
 global___WorkerStatus = WorkerStatus
 
+class _WorkerHeartbeatStatus:
+    ValueType = typing.NewType("ValueType", builtins.int)
+    V: typing_extensions.TypeAlias = ValueType
+
+class _WorkerHeartbeatStatusEnumTypeWrapper(
+    google.protobuf.internal.enum_type_wrapper._EnumTypeWrapper[
+        _WorkerHeartbeatStatus.ValueType
+    ],
+    builtins.type,
+):
+    DESCRIPTOR: google.protobuf.descriptor.EnumDescriptor
+    WORKER_HEARTBEAT_STATUS_UNSPECIFIED: _WorkerHeartbeatStatus.ValueType  # 0
+    WORKER_HEARTBEAT_STATUS_ACCEPTED: _WorkerHeartbeatStatus.ValueType  # 1
+    """Server accepted and durably recorded the changes up to the request's version."""
+
+class WorkerHeartbeatStatus(
+    _WorkerHeartbeatStatus, metaclass=_WorkerHeartbeatStatusEnumTypeWrapper
+):
+    """Ack status of a heartbeat request.
+    SDKs treat UNSPECIFIED or an unrecognized value as not acknowledged: retain changes and
+    continue reporting them.
+    (-- api-linter: core::0216::synonyms=disabled
+        aip.dev/not-precedent: This is a request outcome, not a resource lifecycle state. --)
+    """
+
+WORKER_HEARTBEAT_STATUS_UNSPECIFIED: WorkerHeartbeatStatus.ValueType  # 0
+WORKER_HEARTBEAT_STATUS_ACCEPTED: WorkerHeartbeatStatus.ValueType  # 1
+"""Server accepted and durably recorded the changes up to the request's version."""
+global___WorkerHeartbeatStatus = WorkerHeartbeatStatus
+
 class _ExecutionType:
     ValueType = typing.NewType("ValueType", builtins.int)
     V: typing_extensions.TypeAlias = ValueType
