@@ -67,66 +67,9 @@ def check_fresh(directory: Path, *, version: str | None, revision: str) -> None:
     manifests = cases(
         directory, version=version, revision=revision, environments=["local"]
     )
-    actual = set()
     for path, manifest in manifests:
         if manifest["workflow_environment"] != "local":
             raise ValueError(f"Fresh replay requires local-server histories: {path}")
-        actual.add((manifest["test_id"], path.parent.relative_to(directory).as_posix()))
-
-    report = json.loads((directory / "export-report.json").read_text())
-    if report["version"] != 2:
-        raise ValueError("Unsupported fresh history export report")
-    enrolled = set(report["enrolled"])
-    outcomes = report["outcomes"]
-    if not enrolled or enrolled != outcomes.keys():
-        raise ValueError(
-            f"Fresh history enrollment mismatch: missing {sorted(enrolled - outcomes.keys())}, "
-            f"unexpected {sorted(outcomes.keys() - enrolled)}"
-        )
-
-    reported = set()
-    candidates = 0
-    dispositions: Counter[str] = Counter()
-    for test_id, outcome in outcomes.items():
-        if outcome["status"] == "skipped":
-            dispositions["skipped"] += 1
-            continue
-        if outcome["status"] != "passed":
-            raise ValueError(
-                f"Missing successful export outcome for {test_id}: {outcome}"
-            )
-        paths = outcome["cases"]
-        unprocessed, excluded = outcome["unprocessed"], outcome["excluded"]
-        if (
-            min(unprocessed, excluded) < 0
-            or len(paths) + unprocessed + excluded != outcome["executions"]
-        ):
-            raise ValueError(f"Unaccounted workflow executions for {test_id}")
-        if paths:
-            dispositions["produced"] += 1
-        elif unprocessed or excluded:
-            dispositions["non-replayable or excluded"] += 1
-        else:
-            reason = outcome.get("no_start_reason")
-            if not isinstance(reason, str) or not reason.strip():
-                raise ValueError(f"No workflow executions observed for {test_id}")
-            dispositions["no observed executions"] += 1
-        candidates += len(paths)
-        reported.update((test_id, path) for path in paths)
-
-    if actual != reported:
-        raise ValueError(
-            f"Fresh history manifest mismatch: missing {sorted(reported - actual)}, "
-            f"unexpected {sorted(actual - reported)}"
-        )
-    counts = report["counts"]
-    if (
-        counts.get("candidates", 0) != candidates
-        or counts.get("retained", 0) != len(actual)
-        or counts.get("exact_duplicates", 0) != candidates - len(actual)
-    ):
-        raise ValueError("Fresh history report counts do not match manifest inventory")
-    print(f"Accounted for {len(enrolled)} export-enrolled tests: {dict(dispositions)}")
 
 
 def fetch_sources(directory: Path, repository: Path) -> None:

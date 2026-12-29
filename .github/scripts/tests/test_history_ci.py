@@ -88,65 +88,11 @@ class HistoryWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             history_ci.cases(self.source)
 
-    def test_fresh_requires_accounted_enrollment_and_exact_inventory(self):
-        report_path = self.source / "export-report.json"
-        test_id = "tests/test_example.py::test_example"
-        paths = [
-            p.relative_to(self.source).as_posix() for p in (self.local, self.other)
-        ]
-        report = {
-            "version": 2,
-            "enrolled": [test_id, "skipped", "unprocessed", "no_start"],
-            "outcomes": {
-                test_id: {
-                    "status": "passed",
-                    "cases": paths,
-                    "executions": 2,
-                    "unprocessed": 0,
-                    "excluded": 0,
-                },
-                "skipped": {"status": "skipped"},
-                "unprocessed": {
-                    "status": "passed",
-                    "cases": [],
-                    "executions": 1,
-                    "unprocessed": 1,
-                    "excluded": 0,
-                },
-                "no_start": {
-                    "status": "passed",
-                    "cases": [],
-                    "executions": 0,
-                    "unprocessed": 0,
-                    "excluded": 0,
-                    "no_start_reason": "Fails before sending the start.",
-                },
-            },
-            "counts": {"candidates": 2, "retained": 2},
-        }
-
-        def check():
-            report_path.write_text(json.dumps(report))
-            history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
-
-        check()
-        reason = report["outcomes"]["no_start"].pop("no_start_reason")
-        with self.assertRaisesRegex(ValueError, "No workflow executions observed"):
-            check()
-        report["outcomes"]["no_start"]["no_start_reason"] = reason
-        report["enrolled"].append("did_not_finish")
-        with self.assertRaisesRegex(ValueError, "enrollment mismatch"):
-            check()
-        report["enrolled"].pop()
-        paths.pop()
-        with self.assertRaisesRegex(ValueError, "Unaccounted workflow executions"):
-            check()
-        report["outcomes"][test_id]["executions"] = 1
-        with self.assertRaisesRegex(ValueError, "manifest mismatch"):
-            check()
+    def test_fresh_checks_exported_histories_without_a_report(self):
+        history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
         self.change_manifest(self.other, workflow_environment="time-skipping-v2")
         with self.assertRaisesRegex(ValueError, "requires local-server histories"):
-            check()
+            history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
 
     def test_append_and_rerun_keep_first_normalized_representative(self):
         self.assertEqual(

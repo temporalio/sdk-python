@@ -92,20 +92,16 @@ sidecars. Only exact repeats share a directory; normalization and structural
 comparison cannot remove a recording before replay.
 
 Each export writes `export-report.json` and prints a terminal summary. The report
-reconciles enrolled test IDs with their outcomes across pytest workers. Passing
-tests account for every observed execution as exported, unprocessed, or outside
-the requested `--export-history-environment`. Skips are reported separately.
-If a passing test intentionally never reaches a workflow start, document why
-with `no_start_reason` on its `export_history` marker; otherwise no observed
-starts fail the fresh gate. The report also lists
-unresolved static-analysis comparisons, which never discard cases.
+totals captures across pytest workers and lists unresolved static-analysis
+comparisons, which never discard cases. A marked test can pass without exporting
+a history.
 
 PR and release capture both select `-m export_history` and export local-server
 histories. PR capture runs the selected tests in the parallel checkout suite
 and runs the unmarked tests separately. Release capture runs the same selection
-serially using the installed release wheel. Both validate the report against
-the actual manifests with `history_ci.py check --fresh` and replay every
-manifest using `--require-all` before any publication comparison.
+serially using the installed release wheel. Both require a nonempty set of local
+histories from the expected source commit and replay every export using
+`--require-all` before any publication comparison.
 
 ### Publication
 

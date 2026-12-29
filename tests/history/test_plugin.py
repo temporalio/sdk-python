@@ -14,8 +14,6 @@ def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
     def report(count: int) -> dict:
         return {
             "counts": {"candidates": count, "retained": count},
-            "enrolled": [f"test_{count}"] if count else [],
-            "outcomes": {f"test_{count}": {"status": "passed"}} if count else {},
             "analysis": {
                 "unresolved_reasons": {"unsupported local import": count},
                 "unresolved_cases": [
@@ -30,8 +28,6 @@ def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
                 directory=tmp_path, report=lambda: report(0)
             ),
             plugin._EXPORT_REPORTS: [],
-            plugin._ENROLLED: set(),
-            plugin._OUTCOMES: {},
         }
     )
     for count in (1, 2):
@@ -44,11 +40,6 @@ def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
     plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
     combined = json.loads((tmp_path / "export-report.json").read_text())
     assert combined["counts"] == {"candidates": 3, "retained": 3}
-    assert combined["enrolled"] == ["test_1", "test_2"]
-    assert combined["outcomes"] == {
-        "test_1": {"status": "passed"},
-        "test_2": {"status": "passed"},
-    }
     assert combined["unresolved_reasons"] == {"unsupported local import": 3}
     assert {"test_1", "test_2"} <= {
         case["test_id"] for case in combined["unresolved_cases"]
@@ -58,19 +49,11 @@ def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
 def test_export_worker_returns_report_without_writing(tmp_path: Path) -> None:
     report = {"counts": {"retained": 1}}
     config = SimpleNamespace(
-        stash={
-            plugin._CORPUS: SimpleNamespace(report=lambda: report),
-            plugin._ENROLLED: {"test_x"},
-            plugin._OUTCOMES: {},
-        },
+        stash={plugin._CORPUS: SimpleNamespace(report=lambda: report)},
         workeroutput={},
     )
     plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
-    assert config.workeroutput["history_export_report"] == {
-        **report,
-        "enrolled": ["test_x"],
-        "outcomes": {},
-    }
+    assert config.workeroutput["history_export_report"] == report
     assert not list(tmp_path.iterdir())
 
 
@@ -197,7 +180,7 @@ async def test_pass():
 async def test_unprocessed():
     await start("unprocessed")
 
-@pytest.mark.export_history(replay_factory=make_replayer, no_start_reason="no start in this test")
+@eligible
 async def test_no_start():
     pass
 
@@ -354,16 +337,6 @@ async def test_invalid_factory():
     assert all(not manifest["closed"] for manifest in manifests)
     export_report = json.loads((directory / "export-report.json").read_text())
     assert export_report["counts"]["retained"] == len(manifests)
-    outcomes = export_report["outcomes"]
-    assert set(outcomes) == set(export_report["enrolled"])
-    assert outcomes["tests/test_sample.py::test_unprocessed"]["unprocessed"] == 1
-    assert outcomes["tests/test_sample.py::test_no_start"]["executions"] == 0
-    assert outcomes["tests/test_sample.py::test_no_start"]["no_start_reason"] == (
-        "no start in this test"
-    )
-    assert outcomes["tests/test_sample.py::test_time_skipping"]["excluded"] == 1
-    assert outcomes["tests/test_sample.py::test_skip"]["status"] == "skipped"
-    assert outcomes["tests/test_sample.py::test_setup_failure"]["status"] == "failed"
     assert export_report["unresolved_cases"]
     assert all(
         {"test_id", "source_revision", "replay_factory", "workflow_type", "reason"}

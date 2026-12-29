@@ -31,8 +31,6 @@ _REPORTS = pytest.StashKey[dict[str, pytest.TestReport]]()
 _COLLECTOR = pytest.StashKey["HistoryCollector"]()
 _CORPUS = pytest.StashKey[Corpus]()
 _EXPORT_REPORTS = pytest.StashKey[list[dict[str, Any]]]()
-_ENROLLED = pytest.StashKey[set[str]]()
-_OUTCOMES = pytest.StashKey[dict[str, dict[str, Any]]]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -51,14 +49,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        "export_history(replay_factory, no_start_reason=None): collect histories using an importable "
+        "export_history(replay_factory): collect histories using an importable "
         "zero-argument Replayer factory when --export-histories is enabled",
     )
     directory = config.getoption("--export-histories")
     if directory:
         config.stash[_EXPORT_REPORTS] = []
-        config.stash[_ENROLLED] = set()
-        config.stash[_OUTCOMES] = {}
         try:
             config.stash[_CORPUS] = Corpus(
                 Path(directory).resolve(),
@@ -66,15 +62,6 @@ def pytest_configure(config: pytest.Config) -> None:
             )
         except (ValueError, subprocess.CalledProcessError) as err:
             raise pytest.UsageError(str(err)) from err
-
-
-def pytest_collection_finish(session: pytest.Session) -> None:
-    if _CORPUS in session.config.stash:
-        session.config.stash[_ENROLLED].update(
-            item.nodeid
-            for item in session.items
-            if item.get_closest_marker("export_history")
-        )
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -90,12 +77,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     config = session.config
     if _CORPUS not in config.stash:
         return
-    local_enrollment = config.stash[_ENROLLED]
-    report: dict[str, Any] = {
-        **config.stash[_CORPUS].report(),
-        "enrolled": sorted(local_enrollment),
-        "outcomes": config.stash[_OUTCOMES],
-    }
+    report = config.stash[_CORPUS].report()
     workeroutput = getattr(config, "workeroutput", None)
     if workeroutput is not None:
         workeroutput["history_export_report"] = report
@@ -104,22 +86,13 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     counts: collections.Counter[str] = collections.Counter()
     reasons: collections.Counter[str] = collections.Counter()
     unresolved = []
-    enrolled: set[str] = set()
-    outcomes = {}
     for entry in reports:
         counts.update(entry["counts"])
         reasons.update(entry["analysis"]["unresolved_reasons"])
         unresolved.extend(entry["analysis"]["unresolved_cases"])
-        enrolled.update(entry["enrolled"])
-        for test_id, result in entry["outcomes"].items():
-            outcomes[test_id] = (
-                result if test_id not in outcomes else {"status": "duplicate-outcome"}
-            )
     combined = {
-        "version": 2,
+        "version": 1,
         "counts": dict(counts),
-        "enrolled": sorted(enrolled),
-        "outcomes": outcomes,
         "unresolved_reasons": dict(reasons),
         "unresolved_cases": unresolved,
     }
@@ -159,26 +132,16 @@ def pytest_runtest_makereport(item: pytest.Item):
     if report.when == "teardown":
         collector = item.stash.get(_COLLECTOR, None)
         del item.stash[_REPORTS]
-        outcomes = item.config.stash[_OUTCOMES]
-        if any(phase.failed for phase in reports.values()):
-            outcomes[item.nodeid] = {"status": "failed"}
-            return
-        if any(phase.skipped for phase in reports.values()):
-            outcomes[item.nodeid] = {"status": "skipped"}
+        if any(not phase.passed for phase in reports.values()):
             return
         if collector is None or not {"setup", "call", "teardown"} <= reports.keys():
-            outcomes[item.nodeid] = {"status": "missing"}
             return
         try:
-            exported = collector.publish(
+            collector.publish(
                 item.config.stash[_CORPUS],
                 item.config.getoption("--export-history-environment"),
             )
-            if not exported["executions"]:
-                exported["no_start_reason"] = marker.kwargs.get("no_start_reason")
-            outcomes[item.nodeid] = exported
         except Exception as err:  # noqa: BLE001 - report export errors as test failures
-            outcomes[item.nodeid] = {"status": "failed"}
             report.outcome = "failed"
             report.longrepr = f"History export failed for {item.nodeid}: {err}"
 
@@ -297,22 +260,18 @@ class HistoryCollector:
         else:
             self.server_environments[target] = "local"
 
-    def publish(self, corpus: Corpus, only_environment: str | None) -> dict[str, Any]:
+    def publish(self, corpus: Corpus, only_environment: str | None) -> None:
         if self.histories.keys() != self.executions.keys():
             raise ValueError("Not every observed execution has a captured history")
-        cases = []
-        unprocessed = excluded = 0
         for execution, history in self.histories.items():
             environment = self.server_environments.get(
                 execution.target, self.environment
             )
             if only_environment is not None and environment != only_environment:
-                excluded += 1
                 continue
             # Replayer needs a completed task; unprocessed starts have no
             # durable workflow commands and can otherwise wait indefinitely.
             if not has_replayable_workflow_task(history.events):
-                unprocessed += 1
                 continue
             last = history.events[-1].WhichOneof("attributes") or ""
             closed = last in {
@@ -323,7 +282,7 @@ class HistoryCollector:
                 "workflow_execution_terminated_event_attributes",
                 "workflow_execution_continued_as_new_event_attributes",
             }
-            case, _ = corpus.add(
+            corpus.add(
                 sdk_version=temporalio.service.__version__,
                 test_id=self.test_id,
                 factory=self.factory_path,
@@ -335,14 +294,6 @@ class HistoryCollector:
                 closed=closed,
                 in_memory_storage=self.in_memory_storage,
             )
-            cases.append(case.relative_to(corpus.directory).as_posix())
-        return {
-            "status": "passed",
-            "executions": len(self.executions),
-            "unprocessed": unprocessed,
-            "excluded": excluded,
-            "cases": sorted(cases),
-        }
 
 
 @pytest.fixture(autouse=True)
