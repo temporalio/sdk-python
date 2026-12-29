@@ -12,12 +12,12 @@ import json
 import re
 import subprocess
 import symtable
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from functools import cache
 from pathlib import Path
 from typing import Any
 
-from tests.history.corpus import digest, normalize_history
+from tests.history.corpus import digest
 
 
 class Unresolved(ValueError):
@@ -55,7 +55,6 @@ class Module:
         self.name, self.text, self.package = name, text, package
         self.tree = ast.parse(text)
         self.bindings: dict[str, tuple[str, Any]] = {}
-        self.mutations: dict[str, list[ast.AST]] = collections.defaultdict(list)
         self.future: list[str] = []
         for node in self.tree.body:
             if isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -70,21 +69,21 @@ class Module:
                 targets = (
                     node.targets if isinstance(node, ast.Assign) else [node.target]
                 )
+                # Import-time effects can change a different binding through an
+                # alias. A symbol graph cannot attribute those effects by name.
+                if any(not isinstance(target, ast.Name) for target in targets) or (
+                    node.value is not None
+                    and any(
+                        isinstance(value, (ast.Call, ast.NamedExpr))
+                        for value in ast.walk(node.value)
+                    )
+                ):
+                    raise Unresolved("unsupported module initialization in " + name)
                 for target in targets:
-                    if isinstance(target, ast.Name):
-                        if target.id in self.bindings:
-                            raise Unresolved("reassigned symbol in " + name)
-                        self.bindings[target.id] = ("node", node)
-                    elif isinstance(target, ast.Attribute):
-                        root: ast.AST = target
-                        while isinstance(root, ast.Attribute):
-                            root = root.value
-                        if isinstance(root, ast.Name):
-                            self.mutations[root.id].append(node)
-                    else:
-                        for child in ast.walk(target):
-                            if isinstance(child, ast.Name):
-                                self.bindings[child.id] = ("opaque", node)
+                    assert isinstance(target, ast.Name)
+                    if target.id in self.bindings:
+                        raise Unresolved("reassigned symbol in " + name)
+                    self.bindings[target.id] = ("node", node)
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 for alias in node.names:
                     if alias.name == "*":
@@ -107,17 +106,6 @@ class Module:
                                 "." * node.level + parent, context
                             )
                         self.bindings[local] = ("import", (parent, alias.name))
-            elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
-                self.mutations[node.target.id].append(node)
-            elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
-                called = node.value.func
-                if isinstance(called, ast.Attribute):
-                    while isinstance(called, ast.Attribute):
-                        called = called.value
-                    if isinstance(called, ast.Name):
-                        self.mutations[called.id].append(node)
-                else:
-                    raise Unresolved("unsupported module initialization in " + name)
             elif not (
                 isinstance(node, ast.Pass)
                 or (
@@ -212,8 +200,6 @@ class Fingerprints:
                     raise Unresolved("test module object dependency " + value)
                 graph[key] = {"external_module": value}
                 return
-            if kind == "opaque":
-                raise Unresolved("destructured binding " + key)
             node = value
             for n in ast.walk(node):
                 if isinstance(n, ast.Import) and any(
@@ -247,9 +233,8 @@ class Fingerprints:
                     and n.value.attr == "modules"
                 ):
                     raise Unresolved("module lookup in " + key)
-            nodes = [node, *source.mutations.get(name, [])]
             graph[key] = {
-                "ast": [ast.dump(n, include_attributes=False) for n in nodes],
+                "ast": ast.dump(node, include_attributes=False),
                 "future": sorted(source.future),
             }
             for local in ast.walk(node):
@@ -318,10 +303,9 @@ class Fingerprints:
                         ):
                             logical = None
                     workflow_classes[key] = logical
-            for n in nodes:
-                for dependency in sorted(globals_used(n)):
-                    if dependency != name:
-                        add(module, dependency)
+            for dependency in sorted(globals_used(node)):
+                if dependency != name:
+                    add(module, dependency)
 
         add(module, name)
         return graph, workflow_classes
@@ -350,114 +334,50 @@ class Fingerprints:
         return digest(implementation), digest(configuration)
 
 
-def structural_history(history: Any) -> Any:
-    from temporalio.api.history.v1 import History
+POLICY_VERSION = 3
+CORE_FINGERPRINT = re.compile(r"core-v1:[0-9a-f]{64}")
 
-    automatic: dict[str, str] = {}
-    for event in history.get("events", []):
-        for attribute in (
-            "workflowTaskStartedEventAttributes",
-            "workflowTaskCompletedEventAttributes",
-        ):
-            stamp = event.get(attribute, {}).get("workerVersion", {})
-            build = stamp.get("buildId", "")
-            if not stamp.get("useVersioning", False) and re.fullmatch(
-                "[0-9a-f]{32}", build
-            ):
-                automatic.setdefault(build, f"<automatic-build-{len(automatic)}>")
 
-    def normalize(value: Any, descriptor: Any = None, control: bool = False) -> Any:
-        if isinstance(value, list):
-            return [normalize(item, descriptor, control) for item in value]
-        if not isinstance(value, dict):
-            return value
-        if (
-            descriptor is not None
-            and descriptor.full_name == "temporal.api.common.v1.Payload"
-        ):
-            if control or value.get("externalPayloads"):
-                result = dict(value)
-                if "externalPayloads" in result:
-                    result["externalPayloads"] = [
-                        {k: v for k, v in details.items() if k != "sizeBytes"}
-                        for details in result["externalPayloads"]
-                    ]
-                return result
-            return {
-                "metadata": value.get("metadata", {}),
-                "data": "<application-payload>",
-            }
-        fields = {f.json_name: f for f in descriptor.fields} if descriptor else {}
-        marker = bool(
-            descriptor
-            and descriptor.full_name.endswith(".MarkerRecordedEventAttributes")
+def core_fingerprints(
+    executable: Path, histories: list[Path]
+) -> Iterator[str | Unresolved]:
+    # Fingerprint the original files: Python JSON round-tripping would hide
+    # numeric literals the Core tool rejects as lossy.
+    for start in range(0, len(histories), 64):
+        batch = histories[start : start + 64]
+        result = subprocess.run(
+            [str(executable.resolve()), "fingerprint", *batch],
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
-        result = {}
-        for k, v in value.items():
-            field = fields.get(k)
+        rows = result.stdout.splitlines()
+        if len(rows) != len(batch):
+            raise ValueError(f"Invalid core-history output: {result.stderr.strip()}")
+        fingerprints: list[str | Unresolved] = []
+        for history, line in zip(batch, rows, strict=True):
+            row = json.loads(line)
+            if not isinstance(row, dict) or row.get("path") != str(history):
+                raise ValueError(f"Unexpected core-history result for {history}")
+            key, error = row.get("fingerprint"), row.get("error")
             if (
-                field is not None
-                and field.message_type is not None
-                and field.message_type.GetOptions().map_entry
+                set(row) == {"path", "fingerprint"}
+                and isinstance(key, str)
+                and CORE_FINGERPRINT.fullmatch(key)
             ):
-                mapped = field.message_type.fields_by_name["value"].message_type
-                result[k] = {
-                    name: normalize(
-                        item,
-                        mapped,
-                        marker
-                        and k == "details"
-                        and (
-                            value.get("markerName") != "core_local_activity"
-                            or name != "result"
-                        ),
-                    )
-                    for name, item in v.items()
-                }
+                fingerprints.append(key)
+            elif set(row) == {"path", "error"} and isinstance(error, str) and error:
+                fingerprints.append(Unresolved("core-history: " + error))
             else:
-                result[k] = normalize(
-                    v, field.message_type if field is not None else None, control
-                )
-        metadata = result.get("sdkMetadata")
-        if isinstance(metadata, dict):
-            metadata.pop("sdkVersion", None)
-        worker = result.get("workerVersion")
-        if isinstance(worker, dict) and worker.get("buildId") in automatic:
-            worker["buildId"] = automatic[worker["buildId"]]
-        reset = result.get("prevAutoResetPoints")
-        if isinstance(reset, dict):
-            for point in reset.get("points", []):
-                if point.get("buildId") in automatic:
-                    point["buildId"] = automatic[point["buildId"]]
-        return result
-
-    return normalize(normalize_history(history), History.DESCRIPTOR)
-
-
-POLICY_VERSION = 2
-
-
-def storage_structure(storage: Mapping[str, Mapping[str, bytes]]) -> dict[str, Any]:
-    """Keep storage representation, not the archived application values."""
-    from google.protobuf.json_format import MessageToDict
-
-    from temporalio.api.common.v1 import Payload
-
-    result: dict[str, Any] = {}
-    for driver, claims in storage.items():
-        result[driver] = {}
-        for key, data in claims.items():
-            payload = Payload()
-            try:
-                payload.ParseFromString(data)
-            except Exception as error:
-                raise Unresolved("unparseable stored payload") from error
-            value = MessageToDict(payload)
-            result[driver][key] = {
-                "metadata": value.get("metadata", {}),
-                "externalPayloads": value.get("externalPayloads", []),
-            }
-    return result
+                raise ValueError(f"Invalid core-history result for {history}")
+        expected_status = int(
+            any(isinstance(value, Unresolved) for value in fingerprints)
+        )
+        if result.returncode != expected_status:
+            raise ValueError(
+                f"core-history exited with {result.returncode}: {result.stderr.strip()}"
+            )
+        yield from fingerprints
 
 
 class Equivalence:
@@ -475,84 +395,110 @@ class Equivalence:
             "unresolved_cases": self.unresolved_cases,
         }
 
-    def key(
-        self,
-        manifest: Mapping[str, Any],
-        history: Mapping[str, Any],
-        storage: Mapping[str, Mapping[str, bytes]] | None = None,
-    ) -> str | None:
+    def source_key(self, manifest: Mapping[str, Any]) -> tuple[str, str] | None:
         try:
-            workflow, configuration = self.fingerprints.case(
+            return self.fingerprints.case(
                 manifest["source_revision"],
                 manifest["replay_factory"],
                 manifest["workflow_type"],
             )
-            return digest(
-                {
-                    "policy": POLICY_VERSION,
-                    "workflow": workflow,
-                    "configuration": configuration,
-                    "workflow_type": manifest["workflow_type"],
-                    # Both server modes remain represented in generation/validation.
-                    "environment": manifest["workflow_environment"],
-                    "history": structural_history(history),
-                    "storage": storage_structure(storage or {}),
-                }
-            )
         except (Unresolved, SyntaxError, RecursionError) as error:
-            self.unresolved[str(error)] += 1
-            self.unresolved_cases.append(
-                {
-                    **{
-                        key: manifest[key]
-                        for key in (
-                            "sdk_version",
-                            "source_revision",
-                            "test_id",
-                            "replay_factory",
-                            "workflow_type",
-                        )
-                    },
-                    "reason": str(error),
-                }
-            )
+            self._record_unresolved(manifest, error)
             return None
 
-    def recorded(self, path: Path) -> str | None:
+    def _record_unresolved(self, manifest: Mapping[str, Any], error: Exception) -> None:
+        self.unresolved[str(error)] += 1
+        self.unresolved_cases.append(
+            {
+                **{
+                    key: manifest[key]
+                    for key in (
+                        "sdk_version",
+                        "source_revision",
+                        "test_id",
+                        "replay_factory",
+                        "workflow_type",
+                    )
+                },
+                "reason": str(error),
+            }
+        )
+
+    def key(
+        self,
+        manifest: Mapping[str, Any],
+        history: str | Unresolved,
+        storage: Mapping[str, Mapping[str, bytes]],
+    ) -> str | None:
+        if isinstance(history, Unresolved):
+            self._record_unresolved(manifest, history)
+            return None
+        provenance = self.source_key(manifest)
+        if provenance is None:
+            return None
+        workflow, configuration = provenance
+        return digest(
+            {
+                "policy": POLICY_VERSION,
+                "workflow": workflow,
+                "configuration": configuration,
+                "workflow_type": manifest["workflow_type"],
+                "environment": manifest["workflow_environment"],
+                "history": history,
+                # Core cannot see archived payloads. Matching encodings alone
+                # do not establish that these replay inputs are interchangeable.
+                "storage": {
+                    driver: {
+                        claim: hashlib.sha256(data).hexdigest()
+                        for claim, data in claims.items()
+                    }
+                    for driver, claims in storage.items()
+                },
+            }
+        )
+
+    def recorded(
+        self, paths: list[Path], executable: Path
+    ) -> Iterator[tuple[Path, dict[str, Any], str | None]]:
         from tests.history.in_memory_storage import load_snapshot
 
-        manifest = json.loads(path.read_text())
-        if manifest.get("history") != "history.json":
-            raise ValueError(f"Unexpected history path: {path}")
-        if manifest.get("schema_version") != 2:
-            raise ValueError(f"Unsupported manifest schema: {path}")
-        return self.key(
-            manifest,
-            json.loads((path.parent / "history.json").read_text()),
-            load_snapshot(path.parent, manifest),
-        )
+        histories = [path.parent / "history.json" for path in paths]
+        for path, history in zip(
+            paths, core_fingerprints(executable, histories), strict=True
+        ):
+            manifest = json.loads(path.read_text())
+            if manifest.get("history") != "history.json":
+                raise ValueError(f"Unexpected history path: {path}")
+            if manifest.get("schema_version") != 2:
+                raise ValueError(f"Unsupported manifest schema: {path}")
+            yield (
+                path,
+                manifest,
+                self.key(manifest, history, load_snapshot(path.parent, manifest)),
+            )
 
 
 class Index:
-    def __init__(self, repository: Path, directories: list[Path]) -> None:
+    def __init__(self, repository: Path, baseline: Path, executable: Path) -> None:
         self.equivalence = Equivalence(repository)
         self.cases: dict[str, Path] = {}
         policy = repository / "tests/history/expected-failures.json"
-        self.excluded: set[str] = set()
+        excluded: set[str] = set()
         if policy.exists():
             rules = json.loads(policy.read_text())
-            self.excluded = {entry["case"] for entry in rules["expected_failures"]}
+            excluded = {entry["case"] for entry in rules["expected_failures"]}
             for group in rules.get("expected_load_failures", []):
-                self.excluded.update(group["cases"])
-        for directory in directories:
-            for path in sorted(directory.glob("*/*/*/manifest.json")):
-                # Never replace fresh coverage with a known-incompatible source
-                # snapshot, even when that exception targets another runtime.
-                if path.relative_to(directory).as_posix() in self.excluded:
-                    continue
-                key = self.equivalence.recorded(path)
-                if key is not None:
-                    self.cases.setdefault(key, path)
+                excluded.update(group["cases"])
+        # Never replace fresh coverage with a known-incompatible source snapshot,
+        # even when that exception targets another runtime.
+        paths = [
+            path
+            for path in sorted(baseline.glob("*/*/*/manifest.json"))
+            if path.relative_to(baseline).as_posix() not in excluded
+        ]
+        for path, _, key in self.equivalence.recorded(paths, executable):
+            if key is not None:
+                self.cases.setdefault(key, path)
 
     def add(self, key: str, path: Path) -> Path | None:
         previous = self.cases.get(key)
@@ -575,16 +521,17 @@ def case_digest(folder: Path) -> str:
 
 
 def publication_plan(
-    repository: Path, source: Path, baseline: Path, output: Path
+    repository: Path, source: Path, baseline: Path, output: Path, executable: Path
 ) -> None:
     """Annotate duplicates after replay; keep every fresh case for validation."""
     source, baseline = source.resolve(), baseline.resolve()
     if not baseline.is_dir() or source == baseline:
         raise ValueError("Expected a separate existing baseline corpus")
-    index = Index(repository, [baseline])
+    index = Index(repository, baseline, executable)
     duplicates = {}
-    for path in sorted(source.glob("*/*/*/manifest.json")):
-        key = index.equivalence.recorded(path)
+    for path, _, key in index.equivalence.recorded(
+        sorted(source.glob("*/*/*/manifest.json")), executable
+    ):
         if key is None:
             continue
         previous = index.add(key, path)
@@ -604,7 +551,7 @@ def publication_plan(
     output.write_text(
         json.dumps(
             {
-                "version": 1,
+                "version": 2,
                 "duplicates": duplicates,
                 "analysis": index.equivalence.report(),
             },
@@ -617,16 +564,14 @@ def publication_plan(
     print(f"Unresolved comparisons: {sum(index.equivalence.unresolved.values())}")
 
 
-def compare(repository: Path, corpus: Path, output: Path) -> None:
+def compare(repository: Path, corpus: Path, output: Path, executable: Path) -> None:
     """Describe candidates without modifying any recorded case."""
-    index = Index(repository, [])
+    equivalence = Equivalence(repository)
     groups: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
-    cases = 0
-    for path in sorted(corpus.glob("*/*/*/manifest.json")):
-        cases += 1
-        key = index.equivalence.recorded(path)
+    paths = sorted(corpus.glob("*/*/*/manifest.json"))
+    cases = len(paths)
+    for path, manifest, key in equivalence.recorded(paths, executable):
         if key is not None:
-            manifest = json.loads(path.read_text())
             groups[key].append(
                 {
                     "path": str(path.relative_to(corpus)),
@@ -641,8 +586,8 @@ def compare(repository: Path, corpus: Path, output: Path) -> None:
     report = {
         "policy_version": POLICY_VERSION,
         "cases": cases,
-        "unresolved": dict(index.equivalence.unresolved),
-        "unresolved_cases": index.equivalence.unresolved_cases,
+        "unresolved": dict(equivalence.unresolved),
+        "unresolved_cases": equivalence.unresolved_cases,
         "duplicate_groups": duplicates,
         "extra_entries": sum(len(values) - 1 for values in duplicates),
     }
@@ -660,6 +605,7 @@ def main() -> None:
     parser.add_argument("corpus", type=Path)
     parser.add_argument("--repository", type=Path, default=Path.cwd())
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--core-history", type=Path, required=True)
     parser.add_argument(
         "--against",
         type=Path,
@@ -668,10 +614,14 @@ def main() -> None:
     args = parser.parse_args()
     if args.against:
         publication_plan(
-            args.repository, args.corpus.resolve(), args.against.resolve(), args.output
+            args.repository,
+            args.corpus.resolve(),
+            args.against.resolve(),
+            args.output,
+            args.core_history,
         )
     else:
-        compare(args.repository, args.corpus, args.output)
+        compare(args.repository, args.corpus.resolve(), args.output, args.core_history)
 
 
 if __name__ == "__main__":

@@ -99,35 +99,33 @@ export or discard cases.
 
 ### Publication
 
-After replay validation, publication compares workflow and replay-configuration
-dependencies and normalized history structure. SDK version, source commit, and
-test identity do not by themselves distinguish equivalent cases. To write a
-publication plan against an existing corpus:
+After replay validation, publication requires both a structural fingerprint
+from Core and matching Python provenance. CI builds the `core-history` CLI
+from the exact `sdk-rust` commit pinned in
+[setup-core-history](../../.github/actions/setup-core-history/action.yml).
+For local use, check out that commit in `sdk-rust` and run
+`cargo build --release --locked -p core-history --bin core-history` there.
+Use the same executable for both corpora:
 
 ```sh
 uv run python -m tests.history.dedup /path/to/new-cases \
   --against /path/to/approved/python \
+  --core-history /path/to/sdk-rust/target/release/core-history \
   --output /path/to/new-cases/deduplication.json
 ```
 
-The plan leaves the baseline and fresh cases unchanged. Its `analysis` section
-records unresolved comparisons, including baseline cases. Missing SDK source
-commits or dependencies that cannot be resolved statically cause a case to be
-kept, not discarded. Source inspection reads Git objects and does not import or
-execute recorded factories.
-The factory check deliberately requires matching source/dependency fingerprints;
-different wrappers that happen to construct the same configuration can miss
-deduplication. Workflow fingerprints include referenced test helpers, base classes,
-models, constants and string annotations. SDK/library imports identify the API
-dependency rather than pinning the implementation under test.
+The planner passes the original history files to Core. A per-history error or
+unresolved Python source dependency is reported and keeps the case. A missing
+tool or invalid tool response stops planning; there is no Python fallback.
+SDK version, source commit, and test identity do not by themselves distinguish
+otherwise equivalent cases.
 
-The comparison ignores application payload values, SDK version labels and
-automatic unversioned build IDs, including matching IDs in reset-point metadata.
-It retains payload counts and encodings, external-storage representation, event
-ordering and attributes, SDK feature flags, and marker control data such as patch
-decisions and local-activity sequencing. Local-server and time-skipping coverage
-remain separate. Unknown marker data is retained conservatively.
-Histories and stored payloads themselves are never rewritten.
+Python compares the workflow and replay factory's source dependencies without
+executing them. Import-time mutation cannot be reliably attributed to the name
+it appears to modify, so the planner treats such initializers as unresolved.
+Different wrappers may also prevent a match. Replay environments and the exact
+bytes of archived storage payloads must match, independently of the Core
+fingerprint. Neither history files nor archived payloads are rewritten.
 
 Existing published cases are never automatically removed.
 Cases listed in the SDK's expected-replay-failure policy are not used as baseline
@@ -136,7 +134,9 @@ representatives for fresh cases.
 To inspect possible duplicates without changing the corpus:
 
 ```sh
-uv run python -m tests.history.dedup /path/to/corpus --output /tmp/duplicates.json
+uv run python -m tests.history.dedup /path/to/corpus \
+  --core-history /path/to/sdk-rust/target/release/core-history \
+  --output /tmp/duplicates.json
 ```
 
 ## Corpus format

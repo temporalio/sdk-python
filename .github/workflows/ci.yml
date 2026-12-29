@@ -63,12 +63,16 @@ jobs:
       - run: poe bridge-lint
         if: ${{ matrix.clippyLinter }}
       - run: poe build-develop
+      - uses: ./.github/actions/setup-core-history
+        if: ${{ matrix.historyTarget }}
+        id: core-history
       - run: poe lint
       - run: mkdir junit-xml
       - run: poe test ${{matrix.pytestExtraArgs}} -s --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
         timeout-minutes: 20
         env:
           TEMPORAL_TEST_HISTORY_DIR: ${{ matrix.historyTarget && 'build/test-histories' || '' }}
+          TEMPORAL_TEST_CORE_HISTORY: ${{ steps.core-history.outputs.executable }}
       # Keep test IDs in the logs even if Windows times out before writing JUnit.
       - run: poe test ${{matrix.pytestExtraArgs}} -s ${{ matrix.os == 'windows-latest' && matrix.python == '3.11' && '-vv' || '' }} --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
         timeout-minutes: 20

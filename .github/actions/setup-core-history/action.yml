@@ -1,0 +1,21 @@
+name: Set up Core history comparator
+description: Build the corpus comparator from its pinned standalone Core checkout
+outputs:
+  executable:
+    description: Absolute path to the Core history comparator
+    value: ${{ steps.build.outputs.executable }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      with:
+        repository: temporalio/sdk-rust
+        ref: 5aee6c924f036acff448acb07422745c7e348a95
+        path: build/core-history-source
+        persist-credentials: false
+    - id: build
+      shell: bash
+      working-directory: build/core-history-source
+      run: |
+        cargo build --release --locked -p core-history --bin core-history
+        echo "executable=$PWD/target/release/core-history" >> "$GITHUB_OUTPUT"

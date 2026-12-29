@@ -14,7 +14,7 @@ from tests.history.dedup import (
     Fingerprints,
     Sources,
     Unresolved,
-    structural_history,
+    core_fingerprints,
 )
 
 
@@ -175,67 +175,6 @@ def test_string_annotation_model_is_tracked():
     assert fingerprint(texts, "old")[0] != fingerprint(texts, "new")[0]
 
 
-def test_feature_flags_and_payloads_are_preserved():
-    history: dict[str, Any] = {
-        "events": [
-            {
-                "workflowTaskCompletedEventAttributes": {
-                    "sdkMetadata": {"sdkVersion": "1.0", "coreUsedFlags": [2, 1]},
-                    "workerVersion": {"buildId": "a" * 32},
-                }
-            }
-        ]
-    }
-    other = copy.deepcopy(history)
-    attrs = other["events"][0]["workflowTaskCompletedEventAttributes"]
-    attrs["sdkMetadata"]["sdkVersion"] = "2.0"
-    attrs["workerVersion"]["buildId"] = "b" * 32
-    assert structural_history(history) == structural_history(other)
-    attrs["sdkMetadata"]["coreUsedFlags"].append(3)
-    assert structural_history(history) != structural_history(other)
-
-
-def test_explicit_versioning_is_not_normalized():
-    history = {
-        "events": [
-            {
-                "workflowTaskCompletedEventAttributes": {
-                    "workerVersion": {"buildId": "a" * 32, "useVersioning": True},
-                }
-            }
-        ]
-    }
-    other = copy.deepcopy(history)
-    other["events"][0]["workflowTaskCompletedEventAttributes"]["workerVersion"][
-        "buildId"
-    ] = "b" * 32
-    assert structural_history(history) != structural_history(other)
-
-
-def test_application_payload_contents_are_not_significant():
-    history = {
-        "events": [
-            {
-                "workflowExecutionStartedEventAttributes": {
-                    "input": {
-                        "payloads": [
-                            {
-                                "metadata": {"encoding": "anNvbi9wbGFpbg=="},
-                                "data": "MQ==",
-                            }
-                        ]
-                    },
-                }
-            }
-        ]
-    }
-    other = copy.deepcopy(history)
-    other["events"][0]["workflowExecutionStartedEventAttributes"]["input"]["payloads"][
-        0
-    ]["data"] = "Mg=="
-    assert structural_history(history) == structural_history(other)
-
-
 def test_workflow_that_observes_build_id_is_not_matched():
     texts = setup()
     texts["new", "tests/flows.py"] = WORKFLOW.replace(
@@ -245,13 +184,28 @@ def test_workflow_that_observes_build_id_is_not_matched():
         fingerprint(texts, "new")
 
 
-def test_augmented_global_changes_are_tracked():
+@pytest.mark.parametrize(
+    "effect",
+    [
+        "ALIAS.append(True)",
+        "unused = ALIAS.append(True)",
+        "ALIAS += [True]",
+        "ALIAS[:] = [True]",
+    ],
+)
+def test_mutation_through_a_module_global_alias_is_unresolved(effect: str):
     texts = setup()
-    for version in ("old", "new"):
-        texts[version, "tests/models.py"] = (
-            f"PREFIX = 'a'\nPREFIX += {version!r}\ndef transform(value): return PREFIX + value"
-        )
-    assert fingerprint(texts, "old") != fingerprint(texts, "new")
+    factory = FACTORY.replace(
+        'namespace="default"', 'namespace="other" if OPTIONS else "default"'
+    )
+    texts["old", "tests/factory.py"] = "OPTIONS = []\nALIAS = OPTIONS\n" + factory
+    texts["new", "tests/factory.py"] = (
+        "OPTIONS = []\nALIAS = OPTIONS\n" + effect + "\n" + factory
+    )
+    comparator = equivalence(texts)
+    assert comparator.key(manifest(), "core-key", {}) is not None
+    assert comparator.key(manifest(source_revision="new"), "core-key", {}) is None
+    assert "unsupported module" in comparator.unresolved_cases[0]["reason"]
 
 
 def test_module_doc_observation_is_not_assumed_safe():
@@ -304,28 +258,29 @@ def equivalence(texts: dict[tuple[str, str], str] | None = None) -> Equivalence:
 
 def test_one_rule_ignores_test_commit_and_sdk_identity():
     e = equivalence()
-    old = e.key(manifest(), sample_history("old"))
+    old = e.key(manifest(), "core-key", {})
     new = e.key(
         manifest(
             source_revision="new", sdk_version="2.0", test_id="tests/test_b.py::test_b"
         ),
-        sample_history("new"),
+        "core-key",
+        {},
     )
     assert old is not None and old == new
     # The same rule applies with the same producing SDK and source commit.
-    assert old == e.key(manifest(test_id="different"), sample_history("different"))
+    assert old == e.key(manifest(test_id="different"), "core-key", {})
 
 
 def test_replay_environments_remain_covered():
     e = equivalence()
-    assert e.key(manifest(), sample_history()) != e.key(
-        manifest(workflow_environment="time-skipping-v2"), sample_history()
+    assert e.key(manifest(), "core-key", {}) != e.key(
+        manifest(workflow_environment="time-skipping-v2"), "core-key", {}
     )
 
 
 def test_unresolved_code_keeps_case_instead_of_guessing():
     e = equivalence(setup("def transform(value): return missing(value)"))
-    assert e.key(manifest(source_revision="new"), sample_history()) is None
+    assert e.key(manifest(source_revision="new"), "core-key", {}) is None
     assert e.unresolved
     report = e.report()
     assert report["unresolved_cases"][0]["test_id"] == manifest()["test_id"]
@@ -333,62 +288,19 @@ def test_unresolved_code_keeps_case_instead_of_guessing():
     assert "unbound" in report["unresolved_cases"][0]["reason"]
 
 
-def test_reset_point_auto_build_ids_use_same_symbols():
-    def history(build: str, versioned: bool = False) -> dict[str, Any]:
-        return {
-            "events": [
-                {
-                    "workflowExecutionStartedEventAttributes": {
-                        "prevAutoResetPoints": {
-                            "points": [{"buildId": build, "resettable": True}]
-                        },
-                    }
-                },
-                {
-                    "workflowTaskCompletedEventAttributes": {
-                        "workerVersion": {"buildId": build, "useVersioning": versioned},
-                    }
-                },
-            ]
-        }
-
-    assert structural_history(history("a" * 32)) == structural_history(
-        history("b" * 32)
-    )
-    assert structural_history(history("a" * 32, True)) != structural_history(
-        history("b" * 32, True)
-    )
+@pytest.fixture
+def core_history() -> Path:
+    executable = os.environ.get("TEMPORAL_TEST_CORE_HISTORY")
+    if not executable:
+        pytest.skip("set TEMPORAL_TEST_CORE_HISTORY to the pinned Core comparator")
+    path = Path(executable).resolve()
+    assert path.is_file(), path
+    return path
 
 
-def test_control_marker_payloads_stay_significant():
-    def marker(name: str, value: str) -> dict[str, Any]:
-        return {
-            "events": [
-                {
-                    "markerRecordedEventAttributes": {
-                        "markerName": name,
-                        "details": {
-                            "data": {
-                                "payloads": [
-                                    {
-                                        "metadata": {"encoding": "anNvbi9wbGFpbg=="},
-                                        "data": value,
-                                    }
-                                ]
-                            }
-                        },
-                    }
-                }
-            ]
-        }
-
-    for name in ("core_patch", "LocalActivity", "unknown"):
-        assert structural_history(marker(name, "MQ==")) != structural_history(
-            marker(name, "Mg==")
-        )
-
-
-def test_recorded_local_activity_marker_result_is_application_data():
+def test_recorded_local_activity_marker_result_is_application_data(
+    core_history: Path, tmp_path: Path
+):
     # Unmodified marker attributes from the 1.30.0 corpus's
     # CancelActivityWorkflow recording.
     marker = json.loads(
@@ -398,27 +310,21 @@ def test_recorded_local_activity_marker_result_is_application_data():
     other = copy.deepcopy(history)
     details = other["events"][0]["markerRecordedEventAttributes"]["details"]
     details["result"]["payloads"][0]["data"] = "ImRpZmZlcmVudCI="
-    assert structural_history(history) == structural_history(other)
-    details["data"]["payloads"][0]["data"] = "e30="
-    assert structural_history(history) != structural_history(other)
+    third = copy.deepcopy(other)
+    third["events"][0]["markerRecordedEventAttributes"]["details"]["data"]["payloads"][
+        0
+    ]["data"] = "e30="
+    paths = [tmp_path / f"{i}.json" for i in range(3)]
+    for path, value in zip(paths, (history, other, third), strict=True):
+        path.write_text(json.dumps(value))
+    first, equivalent, different = core_fingerprints(core_history, paths)
+    assert isinstance(first, str)
+    assert first == equivalent
+    assert isinstance(different, str)
+    assert first != different
 
 
-def test_payload_encoding_and_presence_are_structure():
-    first = sample_history()
-    second = copy.deepcopy(first)
-    payloads = second["events"][0]["workflowExecutionStartedEventAttributes"]["input"][
-        "payloads"
-    ]
-    payloads[0]["metadata"]["encoding"] = "YmluYXJ5L3BsYWlu"
-    assert structural_history(first) != structural_history(second)
-    payloads[0] = first["events"][0]["workflowExecutionStartedEventAttributes"][
-        "input"
-    ]["payloads"][0]
-    payloads.append(copy.deepcopy(payloads[0]))
-    assert structural_history(first) != structural_history(second)
-
-
-def test_stored_application_values_are_not_extra_coverage():
+def test_different_archived_payload_bytes_are_not_equivalent():
     from temporalio.api.common.v1 import Payload
 
     e = equivalence()
@@ -432,12 +338,10 @@ def test_stored_application_values_are_not_extra_coverage():
             }
         }
 
-    key = e.key(manifest(), sample_history(), stored(b'"one"'))
+    key = e.key(manifest(), "core-key", stored(b'"one"'))
     assert key is not None
-    assert key == e.key(manifest(), sample_history(), stored(b'"two"'))
-    assert key != e.key(
-        manifest(), sample_history(), {"other": stored(b'"two"')["memory"]}
-    )
+    assert key != e.key(manifest(), "core-key", stored(b'"two"'))
+    assert key != e.key(manifest(), "core-key", {"other": stored(b'"one"')["memory"]})
 
 
 @pytest.fixture
@@ -517,7 +421,7 @@ def test_collection_preserves_variants_across_tests_runs_and_versions(
 
 
 def test_publication_plan_deduplicates_within_a_release(
-    repository: Path, tmp_path: Path
+    repository: Path, tmp_path: Path, core_history: Path
 ):
     from tests.history.corpus import Corpus
     from tests.history.dedup import publication_plan
@@ -530,7 +434,7 @@ def test_publication_plan_deduplicates_within_a_release(
     assert corpus.report()["counts"] == {"candidates": 2, "retained": 2}
     assert len(list(source.glob("*/*/*/manifest.json"))) == 2
     output = source / "deduplication.json"
-    publication_plan(repository, source, baseline, output)
+    publication_plan(repository, source, baseline, output, core_history)
     plan = json.loads(output.read_text())
     assert len(plan["duplicates"]) == 1
     assert (
@@ -539,7 +443,9 @@ def test_publication_plan_deduplicates_within_a_release(
     assert "unresolved_cases" in plan["analysis"]
 
 
-def test_explicit_baseline_is_not_modified(repository: Path, tmp_path: Path):
+def test_explicit_baseline_is_not_modified(
+    repository: Path, tmp_path: Path, core_history: Path
+):
     from tests.history.corpus import Corpus
     from tests.history.dedup import publication_plan
 
@@ -553,7 +459,7 @@ def test_explicit_baseline_is_not_modified(repository: Path, tmp_path: Path):
     fresh = tmp_path / "fresh"
     assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))
     plan = tmp_path / "plan.json"
-    publication_plan(repository, fresh, approved, plan)
+    publication_plan(repository, fresh, approved, plan, core_history)
     assert len(json.loads(plan.read_text())["duplicates"]) == 1
     assert before == {
         p.relative_to(approved): p.read_bytes()
@@ -575,7 +481,7 @@ def test_workers_keep_equivalent_variants_for_validation(
 
 
 def test_publication_plan_leaves_validated_cases_intact(
-    repository: Path, tmp_path: Path
+    repository: Path, tmp_path: Path, core_history: Path
 ):
     from tests.history.corpus import Corpus
     from tests.history.dedup import publication_plan
@@ -588,7 +494,7 @@ def test_publication_plan_leaves_validated_cases_intact(
         p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()
     }
     plan = tmp_path / "deduplication.json"
-    publication_plan(repository, source, baseline, plan)
+    publication_plan(repository, source, baseline, plan, core_history)
     decisions = json.loads(plan.read_text())["duplicates"]
     assert len(decisions) == 1
     assert next(iter(decisions.values()))["representative"]["origin"] == "baseline"
@@ -624,4 +530,51 @@ def test_expected_failures_are_not_baseline_representatives(
             }
         )
     )
-    assert not Index(repository, [output]).cases
+    assert not Index(repository, output, tmp_path / "not-invoked").cases
+
+
+def test_publication_plan_keeps_core_differences_and_unresolved_inputs(
+    repository: Path, tmp_path: Path, core_history: Path
+):
+    from tests.history.corpus import Corpus
+    from tests.history.dedup import publication_plan
+
+    baseline = tmp_path / "baseline"
+    source = tmp_path / "fresh"
+    manual = Corpus(baseline, repository)
+    recorded = Corpus(source, repository)
+    assert manual.add(**options())
+    assert recorded.add(**options("equivalent", test_id="equivalent"))
+    future = sample_history()
+    payload = future["events"][0]["workflowExecutionStartedEventAttributes"]["input"][
+        "payloads"
+    ][0]
+    payload["futureField"] = 1
+    assert recorded.add(**options(history=future, test_id="future field"))
+    assert recorded.add(**options(history=future, test_id="lossy number"))
+    assert recorded.add(
+        **options(
+            test_id="extra event",
+            history={"events": [*sample_history()["events"], {"eventId": "2"}]},
+        )
+    )
+    cases = {
+        json.loads(manifest_path.read_text())["test_id"]: manifest_path.parent
+        for manifest_path in source.glob("*/*/*/manifest.json")
+    }
+    lossy = cases["lossy number"] / "history.json"
+    lossy.write_text(
+        lossy.read_text().replace(
+            '"futureField": 1', '"futureField": 1.25000000000000001'
+        )
+    )
+    output = source / "deduplication.json"
+    publication_plan(repository, source, baseline, output, core_history)
+    plan = json.loads(output.read_text())
+    assert set(plan["duplicates"]) == {
+        cases["equivalent"].relative_to(source).as_posix()
+    }
+    unresolved = plan["analysis"]["unresolved_cases"]
+    assert [case["test_id"] for case in unresolved] == ["lossy number"]
+    assert unresolved[0]["reason"].startswith("core-history: numeric literal")
+    assert len(list(source.glob("*/*/*/manifest.json"))) == len(cases)

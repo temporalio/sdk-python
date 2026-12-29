@@ -167,7 +167,7 @@ class HistoryWorkflowTests(unittest.TestCase):
         (self.source / "deduplication.json").write_text(
             json.dumps(
                 {
-                    "version": 1,
+                    "version": 2,
                     "duplicates": {
                         folder.relative_to(self.source).as_posix(): decision
                     },
@@ -191,6 +191,13 @@ class HistoryWorkflowTests(unittest.TestCase):
         )
         self.assertTrue((previous / "history.json").exists())
 
+    def test_append_rejects_plan_from_python_comparator(self):
+        path = self.source / "deduplication.json"
+        path.write_text(json.dumps({"version": 1, "duplicates": {}}))
+        with self.assertRaisesRegex(ValueError, "Unsupported deduplication plan"):
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
+        self.assertFalse(self.destination.exists())
+
     def test_changed_baseline_keeps_fresh_case(self):
         previous = self.older_representative()
         self.plan(self.local, previous)
@@ -211,7 +218,7 @@ class HistoryWorkflowTests(unittest.TestCase):
                 ]
             )
         (self.source / "deduplication.json").write_text(
-            json.dumps({"version": 1, "duplicates": decisions})
+            json.dumps({"version": 2, "duplicates": decisions})
         )
         self.assertEqual(
             history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 0

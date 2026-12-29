@@ -142,7 +142,8 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
     duplicates = {}
     if plan_path.exists():
         plan = json.loads(plan_path.read_text())
-        if plan.get("version") != 1 or not isinstance(plan.get("duplicates"), dict):
+        # Old plans can omit cases without a result from the Core comparator.
+        if plan.get("version") != 2 or not isinstance(plan.get("duplicates"), dict):
             raise ValueError("Unsupported deduplication plan")
         duplicates = plan["duplicates"]
     retained: set[str] = set()
@@ -262,12 +263,18 @@ def case_digest(folder: Path) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
-def wheel_deduplication(version: str, source: Path, baseline: Path) -> None:
+def wheel_deduplication(
+    version: str, source: Path, baseline: Path, executable: Path
+) -> None:
     verify_wheel(version)
     sys.path.insert(0, str(REPOSITORY))
     module = importlib.import_module("tests.history.dedup")
     module.publication_plan(
-        REPOSITORY, source.resolve(), baseline.resolve(), source / "deduplication.json"
+        REPOSITORY,
+        source.resolve(),
+        baseline.resolve(),
+        source / "deduplication.json",
+        executable,
     )
 
 
@@ -306,6 +313,7 @@ def main() -> int:
     deduplication.add_argument("source", type=Path)
     deduplication.add_argument("--baseline", type=Path, required=True)
     deduplication.add_argument("--version", required=True)
+    deduplication.add_argument("--core-history", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "ref":
         value = corpus_ref(args.file)
@@ -338,7 +346,7 @@ def main() -> int:
             f"Added {append_cases(args.source, args.destination, args.version, args.source_revision)} files"
         )
     elif args.command == "deduplication-plan":
-        wheel_deduplication(args.version, args.source, args.baseline)
+        wheel_deduplication(args.version, args.source, args.baseline, args.core_history)
     return 0
 
 

@@ -299,7 +299,7 @@ class Corpus:
             self._analysis = Equivalence(self.source_root)
         # Analyze for reporting, but keep structural variants until replay
         # validation has run. Publication owns all structural deduplication.
-        self._analysis.key(manifest, history, in_memory_storage)
+        self._analysis.source_key(manifest)
         added = _publish_directory(destination, files)
         self.counts["retained" if added else "exact_duplicates"] += 1
         return added
