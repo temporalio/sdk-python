@@ -220,7 +220,7 @@ corpus.
 CI checks two independent inputs on Linux/Python 3.11:
 
 - The `history-replay` job builds the SDK from the checkout under test and replays
-  the approved corpus pinned by `tests/history/corpus-ref`. It does not run the
+  the approved corpus pinned by `.github/history-corpus-revision`. It does not run the
   test suite. Missing recorded SDK commits are fetched from the SDK's `origin`
   remote.
 - The existing Linux/Python 3.11 test-matrix entry exports histories during its
@@ -228,7 +228,7 @@ CI checks two independent inputs on Linux/Python 3.11:
   run normally, without exporting histories. Other matrix entries do not export
   histories.
 
-To propose a corpus update, open an SDK PR changing `tests/history/corpus-ref`
+To propose a corpus update, open an SDK PR changing `.github/history-corpus-revision`
 to the full commit SHA of the reviewed `temporalio/sdk-history-corpus` snapshot.
 The Linux/Python 3.11 `Replay approved history corpus` job uses the proposed pin.
 Changes to the corpus default branch do not change SDK CI inputs.
