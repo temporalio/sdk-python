@@ -338,6 +338,7 @@ async def test_invalid_factory():
         f"--export-histories={directory}",
     )
     assert result.returncode == 1, result.stdout + result.stderr
+    assert "FileNotFoundError" not in result.stderr
     manifests = [
         json.loads(path.read_text()) for path in directory.glob("*/*/*/manifest.json")
     ]

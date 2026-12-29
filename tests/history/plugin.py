@@ -131,7 +131,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:
     config = terminalreporter.config
-    if _CORPUS not in config.stash:
+    if _CORPUS not in config.stash or hasattr(config, "workeroutput"):
         return
     path = config.stash[_CORPUS].directory / "export-report.json"
     report = json.loads(path.read_text())
