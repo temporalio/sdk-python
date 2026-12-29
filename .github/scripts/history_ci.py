@@ -218,7 +218,7 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     ref = commands.add_parser("ref")
     ref.add_argument(
-        "--file", type=Path, default=REPOSITORY / "tests/history/corpus-ref"
+        "--file", type=Path, default=REPOSITORY / ".github/history-corpus-revision"
     )
     ref.add_argument("--github-output", type=Path)
     check = commands.add_parser("check")

@@ -140,7 +140,7 @@ def publish(
         f"{version} release wheel at SDK commit `{revision}`.\n\n"
         f"Source run: {run_url}\n\n"
         "After merging, manually open an sdk-python PR updating "
-        "`tests/history/corpus-ref` to the merged corpus commit.",
+        "`.github/history-corpus-revision` to the merged corpus commit.",
         cwd=checkout,
     )
     print(result.stdout)
