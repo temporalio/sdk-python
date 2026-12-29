@@ -12,6 +12,7 @@ import multiprocessing.managers
 import pickle
 import queue
 import threading
+import time
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
@@ -1127,6 +1128,8 @@ _multiprocess_heartbeat_complete = ["__temporal_heartbeat_complete__"]
 
 
 class _MultiprocessingSharedStateManager(SharedStateManager):
+    _unregister_put_timeout: float = 5.0
+
     def __init__(
         self,
         mgr: multiprocessing.managers.SyncManager,
@@ -1139,61 +1142,218 @@ class _MultiprocessingSharedStateManager(SharedStateManager):
         self._heartbeat_queue: queue.Queue[tuple[bytes, Sequence[Any]]] = mgr.Queue(
             1000
         )
-        self._heartbeats: dict[bytes, Callable[..., None]] = {}
-        self._heartbeat_completions: dict[bytes, Callable] = {}
+        self._lock = threading.Lock()
+        self._processor_running = False
+        self._next_id = 0
+        self._heartbeats: dict[bytes, tuple[int, Callable[..., None]]] = {}
+        self._heartbeat_completions: dict[
+            int, tuple[bytes, int, Callable[[Exception | None], None]]
+        ] = {}
 
     def new_event(self) -> threading.Event:
         return self._mgr.Event()
 
+    def _ensure_processor_locked(self) -> None:
+        if not self._processor_running and (
+            self._heartbeats or self._heartbeat_completions
+        ):
+            self._processor_running = True
+            try:
+                self._queue_poller_executor.submit(self._heartbeat_processor)
+            except BaseException:
+                self._processor_running = False
+                raise
+
+    def _maybe_remove_heartbeat_locked(
+        self, task_token: bytes, generation: int
+    ) -> None:
+        current = self._heartbeats.get(task_token)
+        if (
+            current is not None
+            and current[0] == generation
+            and not any(
+                gen == generation for _, gen, _ in self._heartbeat_completions.values()
+            )
+        ):
+            del self._heartbeats[task_token]
+
     async def register_heartbeater(
         self, task_token: bytes, heartbeat: Callable[..., None]
     ) -> SharedHeartbeatSender:
-        self._heartbeats[task_token] = heartbeat
-        # If just now non-empty, start processor
-        if len(self._heartbeats) == 1:
-            self._queue_poller_executor.submit(self._heartbeat_processor)
+        with self._lock:
+            prev = self._heartbeats.get(task_token)
+            self._next_id += 1
+            self._heartbeats[task_token] = (self._next_id, heartbeat)
+            try:
+                self._ensure_processor_locked()
+            except BaseException:
+                if prev is None:
+                    self._heartbeats.pop(task_token, None)
+                else:
+                    self._heartbeats[task_token] = prev
+                raise
         return _MultiprocessingSharedHeartbeatSender(self._heartbeat_queue)
 
     async def unregister_heartbeater(self, task_token: bytes) -> None:
         # Put a callback on the queue and wait for it to happen
         loop = asyncio.get_running_loop()
-        finish_event = asyncio.Event()
-        self._heartbeat_completions[task_token] = lambda: loop.call_soon_threadsafe(
-            finish_event.set
-        )
-        try:
-            # We only give the queue a few seconds to have enough room
-            self._heartbeat_queue.put(
-                (task_token, _multiprocess_heartbeat_complete), True, 5
+        finish_future: asyncio.Future[None] = loop.create_future()
+
+        def complete(err: Exception | None = None) -> None:
+            def _resolve() -> None:
+                if not finish_future.done():
+                    if err is None:
+                        finish_future.set_result(None)
+                    else:
+                        finish_future.set_exception(err)
+
+            try:
+                loop.call_soon_threadsafe(_resolve)
+            except RuntimeError:
+                # Event loop already closed; caller can no longer await completion
+                pass
+
+        with self._lock:
+            entry = self._heartbeats.get(task_token)
+            if entry is None:
+                return
+            generation = entry[0]
+            self._next_id += 1
+            completion_id = self._next_id
+            self._heartbeat_completions[completion_id] = (
+                task_token,
+                generation,
+                complete,
             )
-            await finish_event.wait()
+            try:
+                self._ensure_processor_locked()
+            except BaseException:
+                self._heartbeat_completions.pop(completion_id, None)
+                self._maybe_remove_heartbeat_locked(task_token, generation)
+                raise
+
+        try:
+            # Enqueue completion without blocking the event loop so heartbeat
+            # callbacks scheduled via run_coroutine_threadsafe can still run.
+            deadline = loop.time() + self._unregister_put_timeout
+            sentinel: list[Any] = [
+                *_multiprocess_heartbeat_complete,
+                completion_id,
+                generation,
+            ]
+            while True:
+                try:
+                    self._heartbeat_queue.put_nowait((task_token, sentinel))
+                    break
+                except queue.Full:
+                    if finish_future.done():
+                        break
+                    remaining = deadline - loop.time()
+                    if remaining <= 0:
+                        raise
+                    await asyncio.sleep(min(0.01, remaining))
+            await finish_future
         finally:
-            del self._heartbeat_completions[task_token]
+            with self._lock:
+                if self._heartbeat_completions.pop(completion_id, None) is not None:
+                    self._maybe_remove_heartbeat_locked(task_token, generation)
+            if not finish_future.done():
+                finish_future.cancel()
+            elif not finish_future.cancelled():
+                finish_future.exception()
 
     def _heartbeat_processor(self) -> None:
-        while len(self._heartbeats) > 0:
-            try:
-                # The timeout here of 0.5 seconds is how long until we try
-                # again. This timeout then is the max amount of time before this
-                # processor can stop when there are no more activity heartbeats
-                # registered.
-                item = self._heartbeat_queue.get(True, 0.5)
+        released = False
+        consecutive_errors = 0
+        try:
+            while True:
+                with self._lock:
+                    if not self._heartbeats and not self._heartbeat_completions:
+                        self._processor_running = False
+                        released = True
+                        return
+                try:
+                    # The timeout here of 0.5 seconds is how long until we try
+                    # again. This timeout then is the max amount of time before
+                    # this processor can stop when there are no more activity
+                    # heartbeats registered.
+                    item = self._heartbeat_queue.get(True, 0.5)
+                    task_token, details = item
+                    consecutive_errors = 0
+                except queue.Empty:
+                    consecutive_errors = 0
+                    continue
+                except Exception as err:
+                    logger.exception(
+                        "Failed during multiprocess queue poll for heartbeat"
+                    )
+                    if isinstance(err, (EOFError, OSError)):
+                        with self._lock:
+                            completions = [
+                                cb for _, _, cb in self._heartbeat_completions.values()
+                            ]
+                            self._heartbeat_completions.clear()
+                            self._heartbeats.clear()
+                            self._processor_running = False
+                            released = True
+                        for pending in completions:
+                            pending(err)
+                        return
+                    consecutive_errors += 1
+                    if consecutive_errors > 1:
+                        time.sleep(0.01)
+                    continue
+
+                if not isinstance(task_token, bytes):
+                    logger.error(
+                        "Ignoring multiprocess heartbeat with invalid task token type: %s",
+                        type(task_token).__name__,
+                    )
+                    continue
+
                 # If it's a completion, perform that and continue
-                if item[1] == _multiprocess_heartbeat_complete:
-                    del self._heartbeats[item[0]]
-                    completion = self._heartbeat_completions.get(item[0])
-                    if completion:
-                        completion()
+                if (
+                    isinstance(details, list)
+                    and len(details) == 3
+                    and details[0] == _multiprocess_heartbeat_complete[0]
+                    and type(details[1]) is int
+                    and type(details[2]) is int
+                ):
+                    completion_id = details[1]
+                    generation = details[2]
+                    completion: Callable[[Exception | None], None] | None = None
+                    with self._lock:
+                        pending_entry = self._heartbeat_completions.get(completion_id)
+                        if (
+                            pending_entry is not None
+                            and pending_entry[0] == task_token
+                            and pending_entry[1] == generation
+                        ):
+                            del self._heartbeat_completions[completion_id]
+                            self._maybe_remove_heartbeat_locked(task_token, generation)
+                            completion = pending_entry[2]
+                    if completion is not None:
+                        completion(None)
                     continue
                 # We count on this being a _very_ cheap function
-                fn = self._heartbeats.get(item[0])
-                if fn:
-                    fn(*item[1])
-            except queue.Empty:
-                pass
-            except Exception:
-                logger.exception("Failed during multiprocess queue poll for heartbeat")
-                return
+                with self._lock:
+                    entry = self._heartbeats.get(task_token)
+                if entry is not None:
+                    try:
+                        entry[1](*details)
+                    except Exception:
+                        logger.exception("Failed handling multiprocess heartbeat")
+        finally:
+            if not released:
+                with self._lock:
+                    drained = list(self._heartbeat_completions.values())
+                    self._heartbeat_completions.clear()
+                    for tok, gen, _ in drained:
+                        self._maybe_remove_heartbeat_locked(tok, gen)
+                    self._processor_running = False
+                stop_err = RuntimeError("Heartbeat processor stopped unexpectedly")
+                for _, _, callback in drained:
+                    callback(stop_err)
 
 
 class _MultiprocessingSharedHeartbeatSender(SharedHeartbeatSender):
