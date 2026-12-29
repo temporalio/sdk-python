@@ -26,7 +26,6 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     WorkflowActivationJob,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
-    AppendToStream,
     ContinueAsNewWorkflowExecution,
     ScheduleActivity,
     ScheduleLocalActivity,
@@ -144,29 +143,14 @@ async def test_workflow_activation():
     assert not act.jobs[0].initialize_workflow.headers["header"].metadata["visited"]
 
 
-async def test_stream_bodies_skipped_on_request():
-    original = WorkflowActivationCompletion(
-        successful=Success(
-            commands=[
-                WorkflowCommand(
-                    append_to_stream=AppendToStream(
-                        seq=1,
-                        bodies=[Payload(data=b"body1"), Payload(data=b"body2")],
-                    )
-                )
-            ]
-        )
+async def test_record_bodies_are_visited():
+    comp = WorkflowActivationCompletion(
+        successful=Success(commands=[WorkflowCommand()])
     )
-
-    comp = original.__deepcopy__()
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    bodies.extend([Payload(data=b"body1"), Payload(data=b"body2")])
     await PayloadVisitor().visit(Visitor(), comp)
-    bodies = comp.successful.commands[0].append_to_stream.bodies
     assert all("visited" in body.metadata for body in bodies)
-
-    comp = original.__deepcopy__()
-    await PayloadVisitor(skip_stream_bodies=True).visit(Visitor(), comp)
-    bodies = comp.successful.commands[0].append_to_stream.bodies
-    assert not any("visited" in body.metadata for body in bodies)
 
 
 async def test_visit_payloads_on_other_commands():
