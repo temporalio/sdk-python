@@ -561,6 +561,11 @@ class _ThreadLocalSysModules(
 
 
 _thread_local_sys_modules = _ThreadLocalSysModules(sys.modules)
+# Give temporalio.workflow the original sys.modules here, before any sandbox
+# can replace it. If temporalio.workflow captured sys.modules at its own
+# import instead, the result would depend on import order. An import while a
+# sandbox runs would capture the module map of that sandbox.
+temporalio.workflow.unsafe._set_host_modules(_thread_local_sys_modules.orig)
 
 _P = ParamSpec("_P")
 

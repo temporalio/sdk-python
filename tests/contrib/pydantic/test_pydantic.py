@@ -1,10 +1,16 @@
 import dataclasses
 import datetime
+import enum
+import functools
+import gc
 import os
 import pathlib
 import pickle
+import types
 import typing
 import uuid
+import weakref
+from collections.abc import Iterator
 
 import pydantic
 import pytest
@@ -17,6 +23,7 @@ from temporalio.contrib.pydantic import (
     PydanticPayloadConverter,
     pydantic_data_converter,
 )
+from temporalio.converter import DataConverter
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox._restrictions import (
     RestrictionContext,
@@ -24,7 +31,10 @@ from temporalio.worker.workflow_sandbox._restrictions import (
     _RestrictedProxy,
 )
 from tests.contrib.pydantic.activities import (
+    PassedThroughModel,
     misc_objects_activity,
+    passed_through_models_activity,
+    plain_objects_activity,
     pydantic_objects_activity,
 )
 from tests.contrib.pydantic.models import (
@@ -43,18 +53,118 @@ from tests.contrib.pydantic.workflows import (
     PydanticModelUsageWorkflow,
     PydanticModelWithStrictFieldWorkflow,
     RoundTripMiscObjectsWorkflow,
+    RoundTripPassedThroughModelsWorkflow,
+    RoundTripPlainObjectsWorkflow,
     RoundTripPydanticObjectsWorkflow,
     _test_pydantic_model_with_strict_field,
     clone_objects,
 )
 
+# This metadata is not a plain value, so hints that contain it stay out of the
+# shared cache. The tests of the converter cache limit need such hints, because
+# the shared cache would keep an evicted hint and hide the eviction.
+_LOCAL_ONLY_METADATA = object()
 _MANY_TYPE_HINTS = tuple(
-    typing.cast(type, typing.cast(object, typing.Annotated[list[int], index]))
+    typing.cast(
+        type,
+        typing.cast(object, typing.Annotated[list[int], index, _LOCAL_ONLY_METADATA]),
+    )
     for index in range(1025)
 )
 _UNHASHABLE_TYPE_HINT = typing.cast(
     type, typing.cast(object, typing.Annotated[list[int], []])
 )
+_LOCAL_ONLY_TYPE_HINT = typing.cast(
+    type, typing.cast(object, typing.Annotated[list[int], _LOCAL_ONLY_METADATA])
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_shared_type_adapters() -> Iterator[None]:
+    shared_type_adapter = temporalio.contrib.pydantic._shared_type_adapter
+    shared_type_adapter.cache_clear()
+    yield
+    shared_type_adapter.cache_clear()
+
+
+def _count_type_adapter_constructions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[typing.Any]:
+    actual_type_adapter = pydantic.TypeAdapter
+    constructions: list[typing.Any] = []
+
+    def counting_type_adapter(
+        type_hint: typing.Any,
+    ) -> pydantic.TypeAdapter[typing.Any]:
+        constructions.append(type_hint)
+        return actual_type_adapter(type_hint)
+
+    monkeypatch.setattr(
+        "temporalio.contrib.pydantic.TypeAdapter", counting_type_adapter
+    )
+    return constructions
+
+
+class _HostModel(BaseModel):
+    value: int
+
+
+# The sandbox runs a workflow module again for each run. The new classes have
+# the same module and name as the host classes, but are different objects.
+def _reimported_model() -> type[BaseModel]:
+    class _HostModel(BaseModel):
+        value: int
+
+    _HostModel.__qualname__ = "_HostModel"
+    return _HostModel
+
+
+def _reimported_color_red() -> enum.IntEnum:
+    class _Color(enum.IntEnum):
+        RED = 1
+
+    _Color.__qualname__ = "_Color"
+    return _Color.RED
+
+
+def _function_local_model() -> type[BaseModel]:
+    class LocalModel(BaseModel):
+        value: int
+
+    return LocalModel
+
+
+class _CatModel(BaseModel):
+    kind: typing.Literal["cat"]
+
+
+class _DogModel(BaseModel):
+    kind: typing.Literal["dog"]
+
+
+class _Color(enum.IntEnum):
+    RED = 1
+
+
+class _PlainMetadata:
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+
+@dataclasses.dataclass(frozen=True)
+class _DataclassMetadataWithExtraAttribute:
+    value: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "extra", object())
+
+
+class _FirstNamedModel(BaseModel):
+    name: str
+
+
+class _SecondNamedModel(BaseModel):
+    name: str
 
 
 @pytest.mark.parametrize("populate_cache", [False, True])
@@ -158,8 +268,14 @@ async def test_pydantic_data_converter_pickle():
         # Explicit bound evicts least recently used
         (
             {"max_cached_type_adapters": 1},
-            (list[int], _MANY_TYPE_HINTS[0], list[int]),
+            (_LOCAL_ONLY_TYPE_HINT, _MANY_TYPE_HINTS[0], _LOCAL_ONLY_TYPE_HINT),
             3,
+        ),
+        # The shared cache keeps a host hint that the local cache evicted
+        (
+            {"max_cached_type_adapters": 1},
+            (list[int], _MANY_TYPE_HINTS[0], list[int]),
+            2,
         ),
     ],
 )
@@ -277,6 +393,153 @@ def test_type_adapter_cache_rejects_negative_size(converter_type: type):
         converter_type(max_cached_type_adapters=-1)
 
 
+@pytest.mark.parametrize(
+    ("make_type_hint", "expected"),
+    [
+        pytest.param(lambda: typing.Any, True, id="any"),
+        pytest.param(lambda: list[int], True, id="list"),
+        pytest.param(lambda: tuple[int, ...], True, id="variadic-tuple"),
+        pytest.param(lambda: typing.Optional[int], True, id="optional"),  # type: ignore[reportDeprecated]
+        pytest.param(lambda: dict[str, AliasModel] | None, True, id="pep604-union"),
+        pytest.param(lambda: typing.Literal["a", 1, None], True, id="literal"),
+        pytest.param(lambda: typing.Literal[_Color.RED], True, id="literal-host-enum"),
+        pytest.param(
+            lambda: typing.Annotated[
+                _CatModel | _DogModel, pydantic.Discriminator("kind")
+            ],
+            True,
+            id="discriminator",
+        ),
+        pytest.param(
+            lambda: typing.Annotated[_CatModel | _DogModel, _PlainMetadata("kind")],
+            True,
+            id="plain-metadata",
+        ),
+        pytest.param(
+            lambda: typing.Annotated[
+                _CatModel | _DogModel, Field(discriminator="kind")
+            ],
+            False,
+            id="field-info",
+        ),
+        pytest.param(
+            lambda: typing.Annotated[int, _PlainMetadata(object())],
+            False,
+            id="metadata-with-object",
+        ),
+        pytest.param(
+            lambda: typing.Annotated[int, _DataclassMetadataWithExtraAttribute(1)],
+            False,
+            id="dataclass-metadata-with-extra-attribute",
+        ),
+        pytest.param(
+            lambda: typing.Annotated[
+                str, pydantic.AfterValidator(functools.partial(str.strip))
+            ],
+            False,
+            id="partial-validator",
+        ),
+        pytest.param(lambda: _HostModel, True, id="host-model"),
+        pytest.param(_reimported_model, False, id="reimported-model"),
+        pytest.param(
+            lambda: types.GenericAlias(list, _reimported_model()),
+            False,
+            id="list-of-reimported-model",
+        ),
+        pytest.param(
+            lambda: typing.Literal[_reimported_color_red()],
+            False,
+            id="literal-reimported-enum",
+        ),
+        pytest.param(_function_local_model, False, id="function-local-model"),
+        pytest.param(lambda: "AliasModel", False, id="forward-ref"),
+        pytest.param(
+            lambda: _RestrictedProxy(
+                "Path", pathlib.Path, RestrictionContext(), SandboxMatcher()
+            ),
+            False,
+            id="restricted-proxy",
+        ),
+    ],
+)
+def test_is_host_type_hint(
+    make_type_hint: typing.Callable[[], typing.Any], expected: bool
+):
+    assert temporalio.contrib.pydantic._is_host_type_hint(make_type_hint()) is expected
+
+
+@pytest.mark.parametrize(
+    ("max_cached_type_adapters", "expected_list_constructions", "expected_shared"),
+    [(1024, 1, 1), (None, 1, 1), (0, 3, 0)],
+)
+def test_shared_type_adapter_cache_across_converters(
+    monkeypatch: pytest.MonkeyPatch,
+    max_cached_type_adapters: int | None,
+    expected_list_constructions: int,
+    expected_shared: int,
+):
+    constructions = _count_type_adapter_constructions(monkeypatch)
+    reimported_model = _reimported_model()
+    converters = [
+        PydanticJSONPlainPayloadConverter(
+            max_cached_type_adapters=max_cached_type_adapters
+        )
+        for _ in range(3)
+    ]
+    list_payload = converters[0].to_payload([1])
+    model_payload = converters[0].to_payload(reimported_model(value=1))
+    assert list_payload is not None
+    assert model_payload is not None
+
+    for converter in converters:
+        assert converter.from_payload(list_payload, list[int]) == [1]
+        assert converter.from_payload(
+            model_payload, reimported_model
+        ) == reimported_model(value=1)
+
+    assert constructions.count(list[int]) == expected_list_constructions
+    assert constructions.count(reimported_model) == 3
+    assert (
+        temporalio.contrib.pydantic._shared_type_adapter.cache_info().currsize
+        == expected_shared
+    )
+
+
+def test_shared_type_adapter_cache_releases_reimported_classes():
+    model = _reimported_model()
+    model_ref = weakref.ref(model)
+    converter = PydanticJSONPlainPayloadConverter()
+    payload = converter.to_payload(model(value=1))
+    assert payload is not None
+    assert converter.from_payload(payload, model) == model(value=1)
+    assert temporalio.contrib.pydantic._shared_type_adapter.cache_info().currsize == 0
+
+    del model, converter, payload
+    gc.collect()
+    assert model_ref() is None
+
+
+def test_shared_type_adapter_cache_keeps_union_member_order():
+    first_union = typing.cast(
+        type, typing.cast(object, _FirstNamedModel | _SecondNamedModel)
+    )
+    second_union = typing.cast(
+        type, typing.cast(object, _SecondNamedModel | _FirstNamedModel)
+    )
+    # Python treats these unions as equal, so the shared cache must separate
+    # them with another part of the key.
+    assert first_union == second_union
+    payload = PydanticJSONPlainPayloadConverter().to_payload({"name": "x"})
+    assert payload is not None
+
+    first = PydanticJSONPlainPayloadConverter().from_payload(payload, first_union)
+    second = PydanticJSONPlainPayloadConverter().from_payload(payload, second_union)
+
+    assert type(first) is _FirstNamedModel
+    assert type(second) is _SecondNamedModel
+    assert temporalio.contrib.pydantic._shared_type_adapter.cache_info().currsize == 2
+
+
 async def test_instantiation_outside_sandbox():
     make_list_of_pydantic_objects()
 
@@ -364,6 +627,121 @@ async def test_round_trip_misc_objects(client: Client):
             task_queue=task_queue_name,
         )
     assert returned_objects == orig_objects
+
+
+async def test_workflows_share_type_adapters_for_host_type_hints(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+):
+    constructions = _count_type_adapter_constructions(monkeypatch)
+    new_config = client.config()
+    new_config["data_converter"] = DataConverter(
+        payload_converter_class=PydanticPayloadConverter
+    )
+    client = Client(**new_config)
+    task_queue_name = str(uuid.uuid4())
+    orig_objects = [{"a": 1.0}, {"b": 2.0}]
+
+    async with Worker(
+        client,
+        task_queue=task_queue_name,
+        workflows=[RoundTripPlainObjectsWorkflow],
+        activities=[plain_objects_activity],
+    ):
+        for _ in range(3):
+            returned_objects = await client.execute_workflow(
+                RoundTripPlainObjectsWorkflow.run,
+                orig_objects,
+                id=str(uuid.uuid4()),
+                task_queue=task_queue_name,
+            )
+            assert returned_objects == orig_objects
+
+    # The first workflow builds the adapter. The activity worker, the client,
+    # and the other workflows get it from the shared cache.
+    assert constructions.count(list[dict[str, float]]) == 1
+
+
+async def test_workflows_share_type_adapters_for_passed_through_models(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+):
+    constructions = _count_type_adapter_constructions(monkeypatch)
+    new_config = client.config()
+    new_config["data_converter"] = DataConverter(
+        payload_converter_class=PydanticPayloadConverter
+    )
+    client = Client(**new_config)
+    task_queue_name = str(uuid.uuid4())
+    orig_models = [PassedThroughModel(value=1), PassedThroughModel(value=2)]
+
+    async with Worker(
+        client,
+        task_queue=task_queue_name,
+        workflows=[RoundTripPassedThroughModelsWorkflow],
+        activities=[passed_through_models_activity],
+    ):
+        for _ in range(3):
+            returned_models = await client.execute_workflow(
+                RoundTripPassedThroughModelsWorkflow.run,
+                orig_models,
+                id=str(uuid.uuid4()),
+                task_queue=task_queue_name,
+            )
+            assert returned_models == orig_models
+
+    # Compare by repr, because a class that the sandbox imports again has the
+    # same repr as the host class but is not equal to it. Thus this count also
+    # includes builds for sandbox classes.
+    hint_repr = repr(list[PassedThroughModel])
+    assert [repr(type_hint) for type_hint in constructions].count(hint_repr) == 1
+
+
+async def test_shared_type_adapter_cache_excludes_sandbox_classes(
+    client: Client, monkeypatch: pytest.MonkeyPatch
+):
+    constructions = _count_type_adapter_constructions(monkeypatch)
+    shared_type_hints: list[typing.Any] = []
+    shared_type_adapter = temporalio.contrib.pydantic._shared_type_adapter
+
+    def record_shared_type_adapter(
+        type_hint: typing.Any, type_hint_repr: str
+    ) -> pydantic.TypeAdapter[typing.Any]:
+        shared_type_hints.append(type_hint)
+        return shared_type_adapter(type_hint, type_hint_repr)
+
+    monkeypatch.setattr(
+        temporalio.contrib.pydantic,
+        "_shared_type_adapter",
+        record_shared_type_adapter,
+    )
+    new_config = client.config()
+    new_config["data_converter"] = DataConverter(
+        payload_converter_class=PydanticPayloadConverter
+    )
+    client = Client(**new_config)
+    task_queue_name = str(uuid.uuid4())
+    orig_objects = make_list_of_pydantic_objects()
+
+    async with Worker(
+        client,
+        task_queue=task_queue_name,
+        workflows=[RoundTripPydanticObjectsWorkflow],
+        activities=[pydantic_objects_activity],
+    ):
+        returned_objects = await client.execute_workflow(
+            RoundTripPydanticObjectsWorkflow.run,
+            orig_objects,
+            id=str(uuid.uuid4()),
+            task_queue=task_queue_name,
+        )
+    assert returned_objects == orig_objects
+
+    # The workflow module imports the models again in the sandbox, so the
+    # workflow builds adapters for hints that fail the host check outside the
+    # sandbox. None of those hints may go to the shared cache.
+    is_host_type_hint = temporalio.contrib.pydantic._is_host_type_hint
+    assert any(not is_host_type_hint(type_hint) for type_hint in constructions)
+    assert shared_type_hints
+    assert all(is_host_type_hint(type_hint) for type_hint in shared_type_hints)
 
 
 async def test_clone_objects_outside_sandbox():
