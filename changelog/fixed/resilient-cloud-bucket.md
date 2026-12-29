@@ -1,0 +1,1 @@
+Retry transient Google Cloud Storage errors (HTTP 408/429/5xx, connection errors, and timeouts) with bounded exponential backoff and jitter in `temporalio.contrib.gcp.gcsdriver.gcloud_aio.new_gcloud_aio_client`, and add `GcloudAioRetryConfig` to configure retry bounds and per-request timeouts.

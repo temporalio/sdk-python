@@ -35,9 +35,13 @@ async with Storage() as storage:
     # Run clients and workers inside this context so their storage client stays open.
 ```
 
-Configure credentials, timeouts, and retries through the `Storage` client. See the
+Configure credentials and session settings through the `Storage` client. See the
 [gcloud-aio documentation](https://talkiq.github.io/gcloud-aio/) for details.
-The adapter does not add retries, and interrupted uploads must restart.
+By default, `new_gcloud_aio_client` retries transient GCS errors (HTTP 408, 429,
+500, 502, 503, 504, connection errors, and timeouts) with bounded exponential
+backoff and jitter; pass `retry_config=GcloudAioRetryConfig(...)` to customize
+timeouts or retry bounds (or `maximum_attempts=1` to disable retries). Interrupted
+uploads restart from the beginning.
 
 ## Configuration
 
