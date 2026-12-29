@@ -846,11 +846,12 @@ async def test_id_conflict_policy_fail(client: Client, env: WorkflowEnvironment)
 
     task_queue = str(uuid.uuid4())
     endpoint_name = make_nexus_endpoint_name(task_queue)
+    service_handler = StandaloneTestServiceHandler()
 
     async with Worker(
         client,
         task_queue=task_queue,
-        nexus_service_handlers=[StandaloneTestServiceHandler()],
+        nexus_service_handlers=[service_handler],
         workflows=[EchoHandlerWorkflow, BlockingHandlerWorkflow],
     ):
         await env.create_nexus_endpoint(endpoint_name, task_queue)
@@ -861,8 +862,7 @@ async def test_id_conflict_policy_fail(client: Client, env: WorkflowEnvironment)
 
         op_id = str(uuid.uuid4())
 
-        # First start
-        await nexus_client.start_operation(
+        first = await nexus_client.start_operation(
             StandaloneTestService.blocking_async,
             EchoInput(value="first"),
             id=op_id,
@@ -881,6 +881,13 @@ async def test_id_conflict_policy_fail(client: Client, env: WorkflowEnvironment)
                 id_conflict_policy=NexusOperationIDConflictPolicy.FAIL,
                 schedule_to_close_timeout=timedelta(seconds=30),
             )
+
+        # The conflict can be decided before the handler runs. Let the first
+        # operation finish so there is a workflow history to export.
+        await service_handler.started_blocking.wait()
+        wf_handle = env.client.get_workflow_handle("blocking_async-first")
+        await wf_handle.execute_update(BlockingHandlerWorkflow.unblock)
+        assert (await first.result()).value == "first"
 
 
 # ---------------------------------------------------------------------------
