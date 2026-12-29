@@ -188,6 +188,12 @@ class _WorkflowTaskFailedCauseEnumTypeWrapper(
         _WorkflowTaskFailedCause.ValueType
     )  # 40
     """A workflow task failed because the request exceeded a size limit."""
+    WORKFLOW_TASK_FAILED_CAUSE_BAD_LOCAL_EXECUTION_ATTRIBUTES: (
+        _WorkflowTaskFailedCause.ValueType
+    )  # 42
+    """A workflow task completed with an invalid local execution command or activation.
+    Check the workflow task failure message for more information.
+    """
 
 class WorkflowTaskFailedCause(
     _WorkflowTaskFailedCause, metaclass=_WorkflowTaskFailedCauseEnumTypeWrapper
@@ -346,6 +352,12 @@ WORKFLOW_TASK_FAILED_CAUSE_WORKFLOW_PAUSE_REQUESTED_BEFORE_TASK_STARTED: (
 """A workflow task is failed because the workflow is paused before the task is started."""
 WORKFLOW_TASK_FAILED_CAUSE_REQUEST_TOO_LARGE: WorkflowTaskFailedCause.ValueType  # 40
 """A workflow task failed because the request exceeded a size limit."""
+WORKFLOW_TASK_FAILED_CAUSE_BAD_LOCAL_EXECUTION_ATTRIBUTES: (
+    WorkflowTaskFailedCause.ValueType
+)  # 42
+"""A workflow task completed with an invalid local execution command or activation.
+Check the workflow task failure message for more information.
+"""
 global___WorkflowTaskFailedCause = WorkflowTaskFailedCause
 
 class _ActivityTaskFailedCause:

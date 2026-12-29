@@ -45,10 +45,11 @@ class _CommandTypeEnumTypeWrapper(
     COMMAND_TYPE_SCHEDULE_NEXUS_OPERATION: _CommandType.ValueType  # 17
     COMMAND_TYPE_REQUEST_CANCEL_NEXUS_OPERATION: _CommandType.ValueType  # 18
     COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_SCHEDULED: _CommandType.ValueType  # 19
-    COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_COMPLETED: _CommandType.ValueType  # 20
-    COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_FAILED: _CommandType.ValueType  # 21
+    COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_RESOLVED: _CommandType.ValueType  # 20
+    COMMAND_TYPE_LOCAL_EXECUTION_TIMER_STARTED: _CommandType.ValueType  # 21
     COMMAND_TYPE_LOCAL_EXECUTION_TIMER_FIRED: _CommandType.ValueType  # 22
     COMMAND_TYPE_REQUEST_CANCEL_LOCAL_EXECUTION_ACTIVITY: _CommandType.ValueType  # 23
+    COMMAND_TYPE_LOCAL_EXECUTION_TIMER_CANCELED: _CommandType.ValueType  # 24
 
 class CommandType(_CommandType, metaclass=_CommandTypeEnumTypeWrapper):
     """Whenever this list of command types is changed do change the function shouldBufferEvent in mutableStateBuilder.go to make sure to do the correct event ordering."""
@@ -72,8 +73,9 @@ COMMAND_TYPE_MODIFY_WORKFLOW_PROPERTIES: CommandType.ValueType  # 16
 COMMAND_TYPE_SCHEDULE_NEXUS_OPERATION: CommandType.ValueType  # 17
 COMMAND_TYPE_REQUEST_CANCEL_NEXUS_OPERATION: CommandType.ValueType  # 18
 COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_SCHEDULED: CommandType.ValueType  # 19
-COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_COMPLETED: CommandType.ValueType  # 20
-COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_FAILED: CommandType.ValueType  # 21
+COMMAND_TYPE_LOCAL_EXECUTION_ACTIVITY_RESOLVED: CommandType.ValueType  # 20
+COMMAND_TYPE_LOCAL_EXECUTION_TIMER_STARTED: CommandType.ValueType  # 21
 COMMAND_TYPE_LOCAL_EXECUTION_TIMER_FIRED: CommandType.ValueType  # 22
 COMMAND_TYPE_REQUEST_CANCEL_LOCAL_EXECUTION_ACTIVITY: CommandType.ValueType  # 23
+COMMAND_TYPE_LOCAL_EXECUTION_TIMER_CANCELED: CommandType.ValueType  # 24
 global___CommandType = CommandType

@@ -1797,7 +1797,6 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     PAGE_NUMBER_FIELD_NUMBER: builtins.int
     INTERMEDIATE_PAGE_FIELD_NUMBER: builtins.int
     NOTIFICATION_TRIGGERED_HEARTBEAT_FIELD_NUMBER: builtins.int
-    LOCAL_EXECUTION_ACTIVITY_HANDOFFS_FIELD_NUMBER: builtins.int
     task_token: builtins.bytes
     """The task token as received in `PollWorkflowTaskQueueResponse`"""
     identity: builtins.str
@@ -1853,12 +1852,7 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         temporalio.api.command.v1.message_pb2.Command
     ]:
-        """A list of commands generated when driving the workflow code in response to the new task.
-        Local execution commands are ordered with ordinary commands and take effect only if this
-        completion commits. The worker may use them only if this task advertised
-        local_workflow_execution. Time offsets on these commands are non-negative
-        and relative to the started_time of the Workflow Task, not to when the server processes them.
-        """
+        """A list of commands generated when driving the workflow code in response to the new task"""
 
     @property
     def sticky_attributes(
@@ -1925,18 +1919,6 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     ) -> temporalio.api.deployment.v1.message_pb2.WorkerDeploymentOptions:
         """Worker deployment options that user has set in the worker."""
 
-    @property
-    def local_execution_activity_handoffs(
-        self,
-    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
-        global___LocalExecutionActivityHandoff
-    ]:
-        """Pending locally executed Activities that the server takes over if this completion commits.
-        Each refers to a local schedule in this completion and must not also have a terminal outcome
-        command. In a paginated completion, each handoff must be on the same page as its schedule
-        command. No handoff takes effect until the final page commits.
-        """
-
     def __init__(
         self,
         *,
@@ -1978,10 +1960,6 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
         page_number: builtins.int = ...,
         intermediate_page: builtins.bool = ...,
         notification_triggered_heartbeat: builtins.bool = ...,
-        local_execution_activity_handoffs: collections.abc.Iterable[
-            global___LocalExecutionActivityHandoff
-        ]
-        | None = ...,
     ) -> None: ...
     def HasField(
         self,
@@ -2021,8 +1999,6 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
             b"identity",
             "intermediate_page",
             b"intermediate_page",
-            "local_execution_activity_handoffs",
-            b"local_execution_activity_handoffs",
             "messages",
             b"messages",
             "metering_metadata",
@@ -2057,116 +2033,6 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     ) -> None: ...
 
 global___RespondWorkflowTaskCompletedRequest = RespondWorkflowTaskCompletedRequest
-
-@typing.final
-class LocalExecutionActivityHandoff(google.protobuf.message.Message):
-    DESCRIPTOR: google.protobuf.descriptor.Descriptor
-
-    @typing.final
-    class RetryBackoff(google.protobuf.message.Message):
-        DESCRIPTOR: google.protobuf.descriptor.Descriptor
-
-        LAST_ATTEMPT_FIELD_NUMBER: builtins.int
-        FAILURE_TIME_OFFSET_FIELD_NUMBER: builtins.int
-        FAILURE_FIELD_NUMBER: builtins.int
-        LAST_HEARTBEAT_DETAILS_FIELD_NUMBER: builtins.int
-        last_attempt: builtins.int
-        """Number of the last attempt completed on the worker, starting at 1."""
-        @property
-        def failure_time_offset(self) -> google.protobuf.duration_pb2.Duration:
-            """Time that attempt failed, measured from the current Workflow Task's start."""
-
-        @property
-        def failure(self) -> temporalio.api.failure.v1.message_pb2.Failure:
-            """Failure of that attempt, used by the server to apply the retry policy."""
-
-        @property
-        def last_heartbeat_details(
-            self,
-        ) -> temporalio.api.common.v1.message_pb2.Payloads:
-            """Latest heartbeat details from local execution, if any."""
-
-        def __init__(
-            self,
-            *,
-            last_attempt: builtins.int = ...,
-            failure_time_offset: google.protobuf.duration_pb2.Duration | None = ...,
-            failure: temporalio.api.failure.v1.message_pb2.Failure | None = ...,
-            last_heartbeat_details: temporalio.api.common.v1.message_pb2.Payloads
-            | None = ...,
-        ) -> None: ...
-        def HasField(
-            self,
-            field_name: typing.Literal[
-                "failure",
-                b"failure",
-                "failure_time_offset",
-                b"failure_time_offset",
-                "last_heartbeat_details",
-                b"last_heartbeat_details",
-            ],
-        ) -> builtins.bool: ...
-        def ClearField(
-            self,
-            field_name: typing.Literal[
-                "failure",
-                b"failure",
-                "failure_time_offset",
-                b"failure_time_offset",
-                "last_attempt",
-                b"last_attempt",
-                "last_heartbeat_details",
-                b"last_heartbeat_details",
-            ],
-        ) -> None: ...
-
-    ACTIVITY_ID_FIELD_NUMBER: builtins.int
-    RUNNING_FIELD_NUMBER: builtins.int
-    RETRY_BACKOFF_FIELD_NUMBER: builtins.int
-    activity_id: builtins.str
-    """ID from the LocalExecutionActivityScheduled command for this Activity."""
-    @property
-    def running(
-        self,
-    ) -> temporalio.api.command.v1.message_pb2.LocalExecutionActivityAttempt:
-        """An attempt the worker already started. The server registers it without dispatching again."""
-
-    @property
-    def retry_backoff(self) -> global___LocalExecutionActivityHandoff.RetryBackoff:
-        """The worker has not started another attempt. The server computes when to dispatch it."""
-
-    def __init__(
-        self,
-        *,
-        activity_id: builtins.str = ...,
-        running: temporalio.api.command.v1.message_pb2.LocalExecutionActivityAttempt
-        | None = ...,
-        retry_backoff: global___LocalExecutionActivityHandoff.RetryBackoff | None = ...,
-    ) -> None: ...
-    def HasField(
-        self,
-        field_name: typing.Literal[
-            "retry_backoff", b"retry_backoff", "running", b"running", "state", b"state"
-        ],
-    ) -> builtins.bool: ...
-    def ClearField(
-        self,
-        field_name: typing.Literal[
-            "activity_id",
-            b"activity_id",
-            "retry_backoff",
-            b"retry_backoff",
-            "running",
-            b"running",
-            "state",
-            b"state",
-        ],
-    ) -> None: ...
-    def WhichOneof(
-        self, oneof_group: typing.Literal["state", b"state"]
-    ) -> typing.Literal["running", "retry_backoff"] | None: ...
-
-global___LocalExecutionActivityHandoff = LocalExecutionActivityHandoff
 
 @typing.final
 class RespondWorkflowTaskCompletedResponse(google.protobuf.message.Message):
