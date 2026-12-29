@@ -8,10 +8,12 @@ import typing
 _ItemT_co = typing.TypeVar("_ItemT_co", covariant=True)
 
 
-class ItemIterator(
-    collections.abc.AsyncIterator[_ItemT_co], typing.Protocol[_ItemT_co]
-):
+class ItemIterator(typing.Protocol[_ItemT_co]):
     """An async iterator of items that a caller can close."""
+
+    def __aiter__(self) -> collections.abc.AsyncIterator[_ItemT_co]: ...
+
+    def __anext__(self) -> collections.abc.Awaitable[_ItemT_co]: ...
 
     def aclose(self) -> collections.abc.Awaitable[None]:
         """End the iteration."""
