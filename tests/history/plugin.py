@@ -90,9 +90,10 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     config = session.config
     if _CORPUS not in config.stash:
         return
+    local_enrollment = config.stash[_ENROLLED]
     report = {
         **config.stash[_CORPUS].report(),
-        "enrolled": sorted(config.stash[_ENROLLED]),
+        "enrolled": sorted(local_enrollment),
         "outcomes": config.stash[_OUTCOMES],
     }
     workeroutput = getattr(config, "workeroutput", None)
