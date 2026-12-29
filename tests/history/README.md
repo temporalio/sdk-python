@@ -100,12 +100,12 @@ with `no_start_reason` on its `export_history` marker; otherwise no observed
 starts fail the fresh gate. The report also lists
 unresolved static-analysis comparisons, which never discard cases.
 
-PR and release capture both enroll `export_history`-marked tests and export
-local-server histories. PR capture runs alongside the parallel checkout suite;
-release capture selects just the enrolled tests and uses the installed release
-wheel. Both validate the report against the actual manifests with
-`history_ci.py check --fresh` and replay every manifest using `--require-all`
-before any publication comparison.
+PR and release capture both select `-m export_history` and export local-server
+histories. PR capture runs the selected tests in the parallel checkout suite
+and runs the unmarked tests separately. Release capture runs the same selection
+serially using the installed release wheel. Both validate the report against
+the actual manifests with `history_ci.py check --fresh` and replay every
+manifest using `--require-all` before any publication comparison.
 
 ### Publication
 
