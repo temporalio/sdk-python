@@ -51,7 +51,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        "export_history(replay_factory): collect histories using an importable "
+        "export_history(replay_factory, no_start_reason=None): collect histories using an importable "
         "zero-argument Replayer factory when --export-histories is enabled",
     )
     directory = config.getoption("--export-histories")
@@ -149,9 +149,8 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item: pytest.Item):
     outcome = yield
-    if _CORPUS not in item.config.stash or not item.get_closest_marker(
-        "export_history"
-    ):
+    marker = item.get_closest_marker("export_history")
+    if _CORPUS not in item.config.stash or marker is None:
         return
     report = outcome.get_result()
     reports = item.stash.setdefault(_REPORTS, {})
@@ -170,10 +169,13 @@ def pytest_runtest_makereport(item: pytest.Item):
             outcomes[item.nodeid] = {"status": "missing"}
             return
         try:
-            outcomes[item.nodeid] = collector.publish(
+            exported = collector.publish(
                 item.config.stash[_CORPUS],
                 item.config.getoption("--export-history-environment"),
             )
+            if not exported["executions"]:
+                exported["no_start_reason"] = marker.kwargs.get("no_start_reason")
+            outcomes[item.nodeid] = exported
         except Exception as err:  # noqa: BLE001 - report export errors as test failures
             outcomes[item.nodeid] = {"status": "failed"}
             report.outcome = "failed"

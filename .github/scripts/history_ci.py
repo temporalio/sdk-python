@@ -107,6 +107,9 @@ def check_fresh(directory: Path, *, version: str | None, revision: str) -> None:
         elif unprocessed or excluded:
             dispositions["non-replayable or excluded"] += 1
         else:
+            reason = outcome.get("no_start_reason")
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"No workflow executions observed for {test_id}")
             dispositions["no observed executions"] += 1
         candidates += len(paths)
         reported.update((test_id, path) for path in paths)

@@ -197,7 +197,7 @@ async def test_pass():
 async def test_unprocessed():
     await start("unprocessed")
 
-@eligible
+@pytest.mark.export_history(replay_factory=make_replayer, no_start_reason="no start in this test")
 async def test_no_start():
     pass
 
@@ -358,6 +358,9 @@ async def test_invalid_factory():
     assert set(outcomes) == set(export_report["enrolled"])
     assert outcomes["tests/test_sample.py::test_unprocessed"]["unprocessed"] == 1
     assert outcomes["tests/test_sample.py::test_no_start"]["executions"] == 0
+    assert outcomes["tests/test_sample.py::test_no_start"]["no_start_reason"] == (
+        "no start in this test"
+    )
     assert outcomes["tests/test_sample.py::test_time_skipping"]["excluded"] == 1
     assert outcomes["tests/test_sample.py::test_skip"]["status"] == "skipped"
     assert outcomes["tests/test_sample.py::test_setup_failure"]["status"] == "failed"

@@ -3082,7 +3082,8 @@ class CustomPayloadConverter(CompositePayloadConverter):
 
 
 @pytest.mark.export_history(
-    replay_factory=make_user_customization_of_default_payload_converter_replayer
+    replay_factory=make_user_customization_of_default_payload_converter_replayer,
+    no_start_reason="The payload converter raises before sending the workflow start.",
 )
 async def test_user_customization_of_default_payload_converter(
     client: Client,

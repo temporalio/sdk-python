@@ -94,8 +94,10 @@ comparison cannot remove a recording before replay.
 Each export writes `export-report.json` and prints a terminal summary. The report
 reconciles enrolled test IDs with their outcomes across pytest workers. Passing
 tests account for every observed execution as exported, unprocessed, or outside
-the requested `--export-history-environment`; skipped tests and tests that did
-not start observable executions are reported separately. The report also lists
+the requested `--export-history-environment`. Skips are reported separately.
+If a passing test intentionally never reaches a workflow start, document why
+with `no_start_reason` on its `export_history` marker; otherwise no observed
+starts fail the fresh gate. The report also lists
 unresolved static-analysis comparisons, which never discard cases.
 
 PR and release capture both enroll `export_history`-marked tests and export

@@ -119,6 +119,7 @@ class HistoryWorkflowTests(unittest.TestCase):
                     "executions": 0,
                     "unprocessed": 0,
                     "excluded": 0,
+                    "no_start_reason": "Fails before sending the start.",
                 },
             },
             "counts": {"candidates": 2, "retained": 2},
@@ -129,6 +130,10 @@ class HistoryWorkflowTests(unittest.TestCase):
             history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
 
         check()
+        reason = report["outcomes"]["no_start"].pop("no_start_reason")
+        with self.assertRaisesRegex(ValueError, "No workflow executions observed"):
+            check()
+        report["outcomes"]["no_start"]["no_start_reason"] = reason
         report["enrolled"].append("did_not_finish")
         with self.assertRaisesRegex(ValueError, "enrollment mismatch"):
             check()
