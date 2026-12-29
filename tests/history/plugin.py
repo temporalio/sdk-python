@@ -91,7 +91,7 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
     if _CORPUS not in config.stash:
         return
     local_enrollment = config.stash[_ENROLLED]
-    report = {
+    report: dict[str, Any] = {
         **config.stash[_CORPUS].report(),
         "enrolled": sorted(local_enrollment),
         "outcomes": config.stash[_OUTCOMES],

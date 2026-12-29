@@ -475,8 +475,8 @@ def test_workers_keep_equivalent_variants_for_validation(
 
     output = tmp_path / "corpus"
     first, second = Corpus(output, repository), Corpus(output, repository)
-    assert first.add(**options())
-    assert second.add(**options("different", test_id="second-worker"))
+    assert first.add(**options())[1]
+    assert second.add(**options("different", test_id="second-worker"))[1]
     assert len(list(output.glob("*/*/*/manifest.json"))) == 2
 
 
@@ -543,21 +543,21 @@ def test_publication_plan_keeps_core_differences_and_unresolved_inputs(
     source = tmp_path / "fresh"
     manual = Corpus(baseline, repository)
     recorded = Corpus(source, repository)
-    assert manual.add(**options())
-    assert recorded.add(**options("equivalent", test_id="equivalent"))
+    assert manual.add(**options())[1]
+    assert recorded.add(**options("equivalent", test_id="equivalent"))[1]
     future = sample_history()
     payload = future["events"][0]["workflowExecutionStartedEventAttributes"]["input"][
         "payloads"
     ][0]
     payload["futureField"] = 1
-    assert recorded.add(**options(history=future, test_id="future field"))
-    assert recorded.add(**options(history=future, test_id="lossy number"))
+    assert recorded.add(**options(history=future, test_id="future field"))[1]
+    assert recorded.add(**options(history=future, test_id="lossy number"))[1]
     assert recorded.add(
         **options(
             test_id="extra event",
             history={"events": [*sample_history()["events"], {"eventId": "2"}]},
         )
-    )
+    )[1]
     cases = {
         json.loads(manifest_path.read_text())["test_id"]: manifest_path.parent
         for manifest_path in source.glob("*/*/*/manifest.json")
