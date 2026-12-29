@@ -1,9 +1,13 @@
 import asyncio
 import concurrent.futures
 import dataclasses
+import gc
 import logging
 import logging.handlers
+import multiprocessing
+import multiprocessing.managers
 import os
+import pickle
 import queue
 import signal
 import threading
@@ -16,7 +20,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from time import sleep
-from typing import Any, NoReturn
+from typing import Any, NoReturn, cast
 
 import pytest
 
@@ -48,6 +52,10 @@ from temporalio.worker import (
     SharedStateManager,
     Worker,
     WorkerConfig,
+)
+from temporalio.worker._activity import (
+    _MultiprocessingSharedHeartbeatSender,
+    _MultiprocessingSharedStateManager,
 )
 from tests.helpers import LogHandler
 from tests.helpers.worker import (
@@ -2259,3 +2267,626 @@ async def test_activity_info_workflow_task(client: Client):
     assert local.attempt == scheduled.workflow_task_scheduled_event_attributes.attempt
     assert local.started_time == started.event_time.ToDatetime(tzinfo=timezone.utc)
     assert regular is None
+
+
+class _InProcessSyncManager:
+    """Minimal SyncManager stub backed by in-process stdlib primitives."""
+
+    def __init__(self, custom_queue: queue.Queue[Any] | None = None) -> None:
+        self._custom_queue = custom_queue
+
+    def Queue(self, maxsize: int = 0) -> queue.Queue[Any]:
+        return (
+            self._custom_queue
+            if self._custom_queue is not None
+            else queue.Queue(maxsize)
+        )
+
+    def Event(self) -> threading.Event:
+        return threading.Event()
+
+
+def _in_process_ssm(
+    executor: concurrent.futures.Executor,
+    custom_queue: queue.Queue[Any] | None = None,
+) -> _MultiprocessingSharedStateManager:
+    return _MultiprocessingSharedStateManager(
+        cast(multiprocessing.managers.SyncManager, _InProcessSyncManager(custom_queue)),
+        executor,
+    )
+
+
+class _NotifyPutQueue(queue.Queue[Any]):
+    """Queue that notifies an asyncio event whenever put_nowait enqueues an item."""
+
+    def __init__(self, maxsize: int = 0) -> None:
+        super().__init__(maxsize)
+        self.on_put_nowait: Callable[[Any], None] | None = None
+
+    def put_nowait(self, item: Any) -> None:
+        super().put_nowait(item)
+        if self.on_put_nowait is not None:
+            self.on_put_nowait(item)
+
+
+async def test_multiprocessing_shared_state_manager_unregister_no_deadlock():
+    loop = asyncio.get_running_loop()
+    received: list[tuple[Any, ...]] = []
+    poller_in_callback = threading.Event()
+
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, queue.Queue(maxsize=2))
+
+        async def _record(*details: Any) -> None:
+            received.append(details)
+
+        def heartbeat_cb(*details: Any) -> None:
+            poller_in_callback.set()
+            asyncio.run_coroutine_threadsafe(_record(*details), loop).result(10)
+
+        sender = await ssm.register_heartbeater(b"tok-1", heartbeat_cb)
+        # First item is popped by poller, which then waits on our event loop
+        sender.send_heartbeat(b"tok-1", "hb-0")
+        assert poller_in_callback.wait(timeout=5)
+        # Fill the queue to maxsize while poller is blocked waiting on the loop
+        ssm._heartbeat_queue.put_nowait((b"tok-1", ("hb-1",)))
+        ssm._heartbeat_queue.put_nowait((b"tok-1", ("hb-2",)))
+
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-1"), timeout=5)
+
+        assert received == [("hb-0",), ("hb-1",), ("hb-2",)]
+        assert not ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+
+async def test_multiprocessing_shared_state_manager_poller_survives_callback_error(
+    caplog: pytest.LogCaptureFixture,
+):
+    bad_called = threading.Event()
+    received_good: list[tuple[Any, ...]] = []
+
+    with (
+        caplog.at_level(logging.ERROR, logger="temporalio.worker._activity"),
+        ThreadPoolExecutor(1) as executor,
+    ):
+        ssm = _in_process_ssm(executor)
+
+        def bad_cb(*details: Any) -> None:
+            bad_called.set()
+            raise RuntimeError("boom in heartbeat")
+
+        def good_cb(*details: Any) -> None:
+            received_good.append(details)
+
+        sender1 = await ssm.register_heartbeater(b"tok-bad", bad_cb)
+        sender2 = await ssm.register_heartbeater(b"tok-good", good_cb)
+
+        sender1.send_heartbeat(b"tok-bad", "bad-1")
+        assert bad_called.wait(timeout=5)
+        sender2.send_heartbeat(b"tok-good", "good-1")
+
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-good"), timeout=5)
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-bad"), timeout=5)
+
+        assert received_good == [("good-1",)]
+        assert any(
+            "Failed handling multiprocess heartbeat" in r.message
+            for r in caplog.records
+        )
+        assert not ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+
+async def test_multiprocessing_shared_state_manager_poller_survives_queue_get_error(
+    caplog: pytest.LogCaptureFixture,
+):
+    class _TransientErrorQueue(queue.Queue[Any]):
+        def __init__(self) -> None:
+            super().__init__(10)
+            self._failures = 0
+
+        def get(self, block: bool = True, timeout: float | None = None) -> Any:
+            if self._failures < 2:
+                self._failures += 1
+                raise ValueError("transient decode glitch")
+            return super().get(block, timeout)
+
+    received: list[tuple[Any, ...]] = []
+
+    with (
+        caplog.at_level(logging.ERROR, logger="temporalio.worker._activity"),
+        ThreadPoolExecutor(1) as executor,
+    ):
+        ssm = _in_process_ssm(executor, _TransientErrorQueue())
+        sender = await ssm.register_heartbeater(
+            b"tok-1", lambda *details: received.append(details)
+        )
+        sender.send_heartbeat(b"tok-1", "after-glitch")
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-1"), timeout=5)
+
+        assert received == [("after-glitch",)]
+        assert any(
+            "Failed during multiprocess queue poll for heartbeat" in r.message
+            for r in caplog.records
+        )
+        assert not ssm._heartbeats
+
+
+async def test_multiprocessing_shared_state_manager_fatal_queue_error():
+    sentinel_enqueued = asyncio.Event()
+
+    class _FatalOnWaitQueue(queue.Queue[Any]):
+        def __init__(self) -> None:
+            super().__init__(10)
+            self.trigger_eof = threading.Event()
+
+        def put_nowait(self, item: Any) -> None:
+            super().put_nowait(item)
+            sentinel_enqueued.set()
+
+        def get(self, block: bool = True, timeout: float | None = None) -> Any:
+            if self.trigger_eof.wait(timeout=0.05):
+                raise EOFError("manager pipe closed")
+            raise queue.Empty
+
+    fatal_queue = _FatalOnWaitQueue()
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, fatal_queue)
+        await ssm.register_heartbeater(b"tok-1", lambda *details: None)
+
+        unreg_task = asyncio.create_task(ssm.unregister_heartbeater(b"tok-1"))
+        await asyncio.wait_for(sentinel_enqueued.wait(), timeout=5)
+        fatal_queue.trigger_eof.set()
+
+        with pytest.raises(EOFError):
+            await asyncio.wait_for(unreg_task, timeout=5)
+
+        assert not ssm._heartbeats
+        assert not ssm._heartbeat_completions
+        assert not ssm._processor_running
+
+
+async def test_multiprocessing_shared_state_manager_cancel_timeout_and_rollback():
+    block_poller = threading.Event()
+    in_poller = threading.Event()
+    notify_queue = _NotifyPutQueue(maxsize=1)
+
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, notify_queue)
+        ssm._unregister_put_timeout = 0.05
+
+        # Unregistering an unknown token is a fast no-op
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"unknown"), timeout=1)
+
+        def blocking_cb(*details: Any) -> None:
+            in_poller.set()
+            block_poller.wait(timeout=5)
+
+        sender = await ssm.register_heartbeater(b"tok-full", blocking_cb)
+        sender.send_heartbeat(b"tok-full", "hold")
+        assert in_poller.wait(timeout=5)
+        # Fill the single remaining slot so put_nowait times out with queue.Full
+        ssm._heartbeat_queue.put_nowait((b"tok-full", ("blocker",)))
+
+        with pytest.raises(queue.Full):
+            await ssm.unregister_heartbeater(b"tok-full")
+        assert b"tok-full" not in ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+        # Cancellation while awaiting completion cleans up without poisoning next token
+        await ssm.register_heartbeater(b"tok-cancel", blocking_cb)
+        ssm._heartbeat_queue.get_nowait()
+        sentinel_enqueued = asyncio.Event()
+        notify_queue.on_put_nowait = lambda _item: sentinel_enqueued.set()
+        cancel_task = asyncio.create_task(ssm.unregister_heartbeater(b"tok-cancel"))
+        await asyncio.wait_for(sentinel_enqueued.wait(), timeout=5)
+        notify_queue.on_put_nowait = None
+        cancel_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancel_task
+        assert b"tok-cancel" not in ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+        # Unblock poller and verify a fresh registration still works cleanly
+        block_poller.set()
+        seen: list[tuple[Any, ...]] = []
+        sender2 = await ssm.register_heartbeater(
+            b"tok-fresh", lambda *details: seen.append(details)
+        )
+        sender2.send_heartbeat(b"tok-fresh", "ok")
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-fresh"), timeout=5)
+        assert seen == [("ok",)]
+
+    # Registering after executor shutdown rolls back internal state
+    with pytest.raises(RuntimeError):
+        await ssm.register_heartbeater(b"tok-dead-exec", lambda *details: None)
+    assert not ssm._heartbeats
+    assert not ssm._processor_running
+
+
+async def test_multiprocessing_shared_state_manager_concurrent_stress():
+    loop = asyncio.get_running_loop()
+    num_tasks = 50
+    heartbeats_per_task = 4
+    waves = 3
+
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, queue.Queue(maxsize=16))
+
+        for wave in range(waves):
+            received: dict[bytes, list[int]] = {}
+
+            async def _run_one(
+                idx: int,
+                wave_num: int = wave,
+                wave_received: dict[bytes, list[int]] = received,
+            ) -> None:
+                token = f"w{wave_num}-t{idx}".encode()
+                wave_received[token] = []
+
+                async def _record(val: int) -> None:
+                    wave_received[token].append(val)
+
+                def _cb(val: int) -> None:
+                    asyncio.run_coroutine_threadsafe(_record(val), loop).result(10)
+
+                sender = await ssm.register_heartbeater(token, _cb)
+                for seq in range(heartbeats_per_task):
+                    await loop.run_in_executor(None, sender.send_heartbeat, token, seq)
+                await ssm.unregister_heartbeater(token)
+
+            await asyncio.wait_for(
+                asyncio.gather(*(_run_one(i) for i in range(num_tasks))),
+                timeout=15,
+            )
+
+            assert len(received) == num_tasks
+            for vals in received.values():
+                assert vals == list(range(heartbeats_per_task))
+            assert not ssm._heartbeats
+            assert not ssm._heartbeat_completions
+
+        # Wait briefly for poller to observe empty _heartbeats and stop cleanly
+        deadline = loop.time() + 2.0
+        while ssm._processor_running and loop.time() < deadline:
+            await asyncio.sleep(0.05)
+        assert not ssm._processor_running
+
+
+async def test_multiprocessing_shared_state_manager_cancel_and_reregister_same_token():
+    block_poller = threading.Event()
+    in_poller = threading.Event()
+    notify_queue = _NotifyPutQueue(maxsize=10)
+
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, notify_queue)
+
+        def hb1(*details: Any) -> None:
+            in_poller.set()
+            block_poller.wait(timeout=5)
+
+        sender1 = await ssm.register_heartbeater(b"tok-reuse", hb1)
+        sender1.send_heartbeat(b"tok-reuse", "hold")
+        assert in_poller.wait(timeout=5)
+
+        # Enqueue sentinel for generation 1, then cancel before poller drains it
+        sentinel1_enqueued = asyncio.Event()
+        notify_queue.on_put_nowait = lambda _item: sentinel1_enqueued.set()
+        unreg1 = asyncio.create_task(ssm.unregister_heartbeater(b"tok-reuse"))
+        await asyncio.wait_for(sentinel1_enqueued.wait(), timeout=5)
+        notify_queue.on_put_nowait = None
+        unreg1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await unreg1
+
+        # Re-register the same token while stale sentinel #1 is still queued
+        hb2_seen: list[tuple[Any, ...]] = []
+        sender2 = await ssm.register_heartbeater(
+            b"tok-reuse", lambda *details: hb2_seen.append(details)
+        )
+        sender2.send_heartbeat(b"tok-reuse", "important-hb")
+        unreg2 = asyncio.create_task(ssm.unregister_heartbeater(b"tok-reuse"))
+        block_poller.set()
+        await asyncio.wait_for(unreg2, timeout=5)
+
+        assert hb2_seen == [("important-hb",)]
+        assert not ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+
+async def test_multiprocessing_shared_state_manager_reregister_during_inflight_unregister():
+    block_poller = threading.Event()
+    in_poller = threading.Event()
+    notify_queue = _NotifyPutQueue(maxsize=10)
+
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, notify_queue)
+
+        def hb1(*details: Any) -> None:
+            in_poller.set()
+            block_poller.wait(timeout=5)
+
+        sender1 = await ssm.register_heartbeater(b"tok-rereg", hb1)
+        sender1.send_heartbeat(b"tok-rereg", "hold")
+        assert in_poller.wait(timeout=5)
+
+        # Start unregister for generation 1
+        sentinel1_enqueued = asyncio.Event()
+        notify_queue.on_put_nowait = lambda _item: sentinel1_enqueued.set()
+        unreg1 = asyncio.create_task(ssm.unregister_heartbeater(b"tok-rereg"))
+        await asyncio.wait_for(sentinel1_enqueued.wait(), timeout=5)
+        notify_queue.on_put_nowait = None
+
+        # Re-register same token while unreg1 is still in-flight
+        hb2_seen: list[tuple[Any, ...]] = []
+        await ssm.register_heartbeater(
+            b"tok-rereg", lambda *details: hb2_seen.append(details)
+        )
+
+        # Cancelling unreg1 must not delete hb2
+        unreg1.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await unreg1
+        assert b"tok-rereg" in ssm._heartbeats
+
+        # Also verify normal completion of an older generation does not delete hb3
+        sentinel2_enqueued = asyncio.Event()
+        notify_queue.on_put_nowait = lambda _item: sentinel2_enqueued.set()
+        unreg2 = asyncio.create_task(ssm.unregister_heartbeater(b"tok-rereg"))
+        await asyncio.wait_for(sentinel2_enqueued.wait(), timeout=5)
+        notify_queue.on_put_nowait = None
+
+        hb3_seen: list[tuple[Any, ...]] = []
+        sender3 = await ssm.register_heartbeater(
+            b"tok-rereg", lambda *details: hb3_seen.append(details)
+        )
+        sender3.send_heartbeat(b"tok-rereg", "after-rereg")
+        block_poller.set()
+        await asyncio.wait_for(unreg2, timeout=5)
+        assert b"tok-rereg" in ssm._heartbeats
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-rereg"), timeout=5)
+        assert hb3_seen == [("after-rereg",)]
+        assert not hb2_seen
+        assert not ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+    # Rollback on _ensure_processor_locked failure restores previous registration
+    def _prev_cb(*details: Any) -> None:
+        pass
+
+    with ssm._lock:
+        ssm._heartbeats[b"tok-keep"] = (999, _prev_cb)
+        ssm._processor_running = False
+    with pytest.raises(RuntimeError):
+        await ssm.register_heartbeater(b"tok-keep", lambda *details: None)
+    assert ssm._heartbeats.get(b"tok-keep") == (999, _prev_cb)
+    with pytest.raises(RuntimeError):
+        await ssm.unregister_heartbeater(b"tok-keep")
+    assert b"tok-keep" not in ssm._heartbeats
+    assert not ssm._heartbeat_completions
+
+
+async def test_multiprocessing_shared_state_manager_concurrent_duplicate_unregister():
+    block_poller = threading.Event()
+    in_poller = threading.Event()
+    notify_queue = _NotifyPutQueue(maxsize=10)
+
+    with ThreadPoolExecutor(1) as executor:
+        ssm = _in_process_ssm(executor, notify_queue)
+        seen: list[tuple[Any, ...]] = []
+
+        def hb(*details: Any) -> None:
+            seen.append(details)
+            in_poller.set()
+            block_poller.wait(timeout=5)
+
+        sender = await ssm.register_heartbeater(b"tok-dup", hb)
+        sender.send_heartbeat(b"tok-dup", "first")
+        assert in_poller.wait(timeout=5)
+
+        enqueued_count = 0
+        both_enqueued = asyncio.Event()
+
+        def _on_put(_item: Any) -> None:
+            nonlocal enqueued_count
+            enqueued_count += 1
+            if enqueued_count >= 2:
+                both_enqueued.set()
+
+        notify_queue.on_put_nowait = _on_put
+        unreg_a = asyncio.create_task(ssm.unregister_heartbeater(b"tok-dup"))
+        unreg_b = asyncio.create_task(ssm.unregister_heartbeater(b"tok-dup"))
+        await asyncio.wait_for(both_enqueued.wait(), timeout=5)
+        notify_queue.on_put_nowait = None
+
+        block_poller.set()
+        await asyncio.wait_for(asyncio.gather(unreg_a, unreg_b), timeout=5)
+
+        assert seen == [("first",)]
+        assert not ssm._heartbeats
+        assert not ssm._heartbeat_completions
+
+
+async def test_multiprocessing_shared_state_manager_no_unretrieved_future_on_fatal_race():
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, Any]] = []
+    prev_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+
+    try:
+        # Case 1: poller triggers EOFError (scheduling _resolve) concurrently with
+        # put_nowait raising BrokenPipeError before await finish_future
+        class _RaceBrokenPipeQueue(queue.Queue[Any]):
+            def __init__(self) -> None:
+                super().__init__(10)
+                self.trigger_eof = threading.Event()
+                self.eof_raised = threading.Event()
+
+            def get(self, block: bool = True, timeout: float | None = None) -> Any:
+                if self.trigger_eof.wait(timeout=0.05):
+                    self.eof_raised.set()
+                    raise EOFError("pipe broken")
+                raise queue.Empty
+
+            def put_nowait(self, item: Any) -> None:
+                self.trigger_eof.set()
+                assert self.eof_raised.wait(timeout=5)
+                # Wait briefly for poller to finish invoking complete(err)
+                deadline = time.monotonic() + 2.0
+                while ssm._processor_running and time.monotonic() < deadline:
+                    time.sleep(0.001)
+                raise BrokenPipeError("broken pipe on put_nowait")
+
+        race_queue = _RaceBrokenPipeQueue()
+        with ThreadPoolExecutor(1) as executor:
+            ssm = _in_process_ssm(executor, race_queue)
+            await ssm.register_heartbeater(b"tok-race", lambda *details: None)
+            with pytest.raises(BrokenPipeError):
+                await ssm.unregister_heartbeater(b"tok-race")
+
+        # Case 2: poller schedules EOFError while unregister is cancelled during sleep
+        class _RaceSleepCancelQueue(queue.Queue[Any]):
+            def __init__(self) -> None:
+                super().__init__(1)
+                self.in_sleep = asyncio.Event()
+                self.trigger_eof = threading.Event()
+
+            def get(self, block: bool = True, timeout: float | None = None) -> Any:
+                if self.trigger_eof.wait(timeout=0.05):
+                    raise EOFError("pipe closed during sleep")
+                raise queue.Empty
+
+            def put_nowait(self, item: Any) -> None:
+                self.in_sleep.set()
+                raise queue.Full
+
+        sleep_queue = _RaceSleepCancelQueue()
+        with ThreadPoolExecutor(1) as executor:
+            ssm2 = _in_process_ssm(executor, sleep_queue)
+            await ssm2.register_heartbeater(b"tok-sleep", lambda *details: None)
+            task = asyncio.create_task(ssm2.unregister_heartbeater(b"tok-sleep"))
+            await asyncio.wait_for(sleep_queue.in_sleep.wait(), timeout=5)
+            sleep_queue.trigger_eof.set()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        # Flush pending call_soon_threadsafe callbacks and collect futures
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        gc.collect()
+        assert unhandled == []
+    finally:
+        loop.set_exception_handler(prev_handler)
+
+
+async def test_multiprocessing_shared_state_manager_unhashable_token_and_abnormal_poller_exit(
+    caplog: pytest.LogCaptureFixture,
+):
+    received: list[tuple[Any, ...]] = []
+    with (
+        caplog.at_level(logging.ERROR, logger="temporalio.worker._activity"),
+        ThreadPoolExecutor(1) as executor,
+    ):
+        ssm = _in_process_ssm(executor)
+        sender = await ssm.register_heartbeater(
+            b"tok-ok", lambda *details: received.append(details)
+        )
+        # Inject an unhashable malformed task_token directly into the queue
+        ssm._heartbeat_queue.put_nowait((cast(Any, [1, 2]), ("bad-token",)))
+        sender.send_heartbeat(b"tok-ok", "after-unhashable")
+        await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-ok"), timeout=5)
+        assert received == [("after-unhashable",)]
+        assert any("invalid task token type" in r.message for r in caplog.records)
+
+    # Abnormal BaseException exit fails pending completions instead of hanging
+    class _PollerAbort(BaseException):
+        pass
+
+    sentinel_enqueued = asyncio.Event()
+
+    class _AbortQueue(queue.Queue[Any]):
+        def __init__(self) -> None:
+            super().__init__(10)
+            self.trigger_abort = threading.Event()
+
+        def put_nowait(self, item: Any) -> None:
+            super().put_nowait(item)
+            sentinel_enqueued.set()
+
+        def get(self, block: bool = True, timeout: float | None = None) -> Any:
+            if self.trigger_abort.wait(timeout=0.05):
+                raise _PollerAbort("simulated fatal BaseException")
+            raise queue.Empty
+
+    abort_queue = _AbortQueue()
+    with ThreadPoolExecutor(1) as executor:
+        ssm_abort = _in_process_ssm(executor, abort_queue)
+        await ssm_abort.register_heartbeater(b"tok-abort", lambda *details: None)
+        unreg_task = asyncio.create_task(ssm_abort.unregister_heartbeater(b"tok-abort"))
+        await asyncio.wait_for(sentinel_enqueued.wait(), timeout=5)
+        abort_queue.trigger_abort.set()
+        with pytest.raises(RuntimeError, match="stopped unexpectedly"):
+            await asyncio.wait_for(unreg_task, timeout=5)
+        assert not ssm_abort._heartbeats
+        assert not ssm_abort._heartbeat_completions
+        assert not ssm_abort._processor_running
+
+
+async def test_multiprocessing_shared_state_manager_cross_process_spawn():
+    ctx = multiprocessing.get_context("spawn")
+    mp_queues: list[Any] = []
+    real_mgr: multiprocessing.managers.SyncManager | None = None
+
+    class _SpawnSyncManager:
+        def Queue(self, maxsize: int = 0) -> Any:
+            q = ctx.Queue(maxsize)
+            mp_queues.append(q)
+            return q
+
+        def Event(self) -> Any:
+            return ctx.Event()
+
+    try:
+        real_mgr = multiprocessing.Manager()
+        mgr: multiprocessing.managers.SyncManager = real_mgr
+    except (PermissionError, EOFError, OSError, pickle.PicklingError):
+        mgr = cast(multiprocessing.managers.SyncManager, _SpawnSyncManager())
+
+    received: list[tuple[Any, ...]] = []
+    try:
+        with ThreadPoolExecutor(1) as executor:
+            ssm = _MultiprocessingSharedStateManager(mgr, executor)
+            ev = ssm.new_event()
+            assert not ev.is_set()
+            ev.set()
+            assert ev.is_set()
+
+            sender = await ssm.register_heartbeater(
+                b"tok-spawn", lambda *details: received.append(details)
+            )
+            assert isinstance(sender, _MultiprocessingSharedHeartbeatSender)
+
+            proc = ctx.Process(
+                target=sender.send_heartbeat,
+                args=(b"tok-spawn", "from-child", {"seq": 1}),
+            )
+            proc.start()
+            try:
+                await asyncio.to_thread(proc.join, 15)
+                assert proc.exitcode == 0
+            finally:
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(5)
+
+            await asyncio.wait_for(ssm.unregister_heartbeater(b"tok-spawn"), timeout=5)
+            assert received == [("from-child", {"seq": 1})]
+            assert not ssm._heartbeats
+            assert not ssm._heartbeat_completions
+    finally:
+        for q in mp_queues:
+            q.close()
+            q.join_thread()
+        if real_mgr is not None:
+            real_mgr.shutdown()
