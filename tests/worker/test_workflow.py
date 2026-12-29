@@ -7661,16 +7661,25 @@ class _UnfinishedHandlersWarningsTest:
         # If we don't capture warnings then -- since the unfinished handler warning is converted to
         # an exception in the test suite -- we see WFT failures when we don't wait for handlers.
         handle: asyncio.Future[WorkflowHandle] = asyncio.Future()
-        asyncio.create_task(
+        update_task = asyncio.create_task(
             self._get_workflow_result(
                 wait_all_handlers_finished=False, handle_future=handle
             )
         )
-        await assert_eq_eventually(
-            True,
-            partial(self._workflow_task_failed, workflow_id=(await handle).id),
-            timeout=timedelta(seconds=20),
-        )
+        try:
+            await assert_eq_eventually(
+                True,
+                partial(self._workflow_task_failed, workflow_id=(await handle).id),
+                timeout=timedelta(seconds=20),
+            )
+        finally:
+            # The update can remain pending after the expected task failure and keep
+            # the bridge alive after the test suite has otherwise completed.
+            update_task.cancel()
+            try:
+                await update_task
+            except (asyncio.CancelledError, WorkflowUpdateRPCTimeoutOrCancelledError):
+                pass
 
     async def _workflow_task_failed(self, workflow_id: str) -> bool:
         resp = await self.client.workflow_service.get_workflow_execution_history(
