@@ -1,0 +1,1 @@
+Starting an activity, local activity, or child workflow from a workflow no longer sends a partial command when an option such as the retry policy, memo, or search attributes is invalid, so a workflow that catches the error no longer gets stuck.
