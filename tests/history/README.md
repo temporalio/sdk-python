@@ -132,6 +132,13 @@ Different wrappers may also prevent a match. Replay environments and the exact
 bytes of archived storage payloads must match, independently of the Core
 fingerprint. Neither history files nor archived payloads are rewritten.
 
+The release planner matches repeated recordings from the same test in a
+replay-validated batch before running source analysis on each repeat. The test
+ID, SDK version, source commit, replay factory, workflow type, server
+environment, Core fingerprint, and archived payloads must all match. The
+first case still goes through source analysis for comparison with the
+existing corpus and other tests in the batch.
+
 Existing published cases are never automatically removed.
 Cases listed in the SDK's expected-replay-failure policy are not used as baseline
 representatives for fresh cases.

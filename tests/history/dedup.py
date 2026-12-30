@@ -389,8 +389,70 @@ def core_fingerprints(
         yield from fingerprints
 
 
+def replay_inputs(
+    manifest: Mapping[str, Any],
+    history: str,
+    storage: Mapping[str, Mapping[str, bytes]],
+) -> dict[str, Any]:
+    return {
+        "workflow_type": manifest["workflow_type"],
+        "environment": manifest["workflow_environment"],
+        "history": history,
+        # Core cannot see archived payloads.
+        "storage": {
+            driver: {
+                claim: hashlib.sha256(data).hexdigest()
+                for claim, data in claims.items()
+            }
+            for driver, claims in storage.items()
+        },
+    }
+
+
+def same_test_key(
+    manifest: Mapping[str, Any],
+    history: str | Unresolved,
+    storage: Mapping[str, Mapping[str, bytes]],
+) -> str | None:
+    if isinstance(history, Unresolved):
+        return None
+    return digest(
+        {
+            **replay_inputs(manifest, history, storage),
+            **{
+                field: manifest[field]
+                for field in (
+                    "source_revision",
+                    "sdk_version",
+                    "test_id",
+                    "replay_factory",
+                )
+            },
+        }
+    )
+
+
+def recorded(
+    paths: list[Path], executable: Path
+) -> Iterator[
+    tuple[Path, dict[str, Any], str | Unresolved, Mapping[str, Mapping[str, bytes]]]
+]:
+    from tests.history.in_memory_storage import load_snapshot
+
+    histories = [path.parent / "history.json" for path in paths]
+    for path, history in zip(
+        paths, core_fingerprints(executable, histories), strict=True
+    ):
+        manifest = json.loads(path.read_text())
+        if manifest.get("history") != "history.json":
+            raise ValueError(f"Unexpected history path: {path}")
+        if manifest.get("schema_version") != 2:
+            raise ValueError(f"Unsupported manifest schema: {path}")
+        yield path, manifest, history, load_snapshot(path.parent, manifest)
+
+
 class Equivalence:
-    """One equivalence policy for all tests, commits and producing SDK versions."""
+    """Compare the committed workflow and replay factory across cases."""
 
     def __init__(self, repository: Path) -> None:
         self.fingerprints = Fingerprints(Sources(repository))
@@ -451,40 +513,9 @@ class Equivalence:
                 "policy": POLICY_VERSION,
                 "workflow": workflow,
                 "configuration": configuration,
-                "workflow_type": manifest["workflow_type"],
-                "environment": manifest["workflow_environment"],
-                "history": history,
-                # Core cannot see archived payloads. Matching encodings alone
-                # do not establish that these replay inputs are interchangeable.
-                "storage": {
-                    driver: {
-                        claim: hashlib.sha256(data).hexdigest()
-                        for claim, data in claims.items()
-                    }
-                    for driver, claims in storage.items()
-                },
+                **replay_inputs(manifest, history, storage),
             }
         )
-
-    def recorded(
-        self, paths: list[Path], executable: Path
-    ) -> Iterator[tuple[Path, dict[str, Any], str | None]]:
-        from tests.history.in_memory_storage import load_snapshot
-
-        histories = [path.parent / "history.json" for path in paths]
-        for path, history in zip(
-            paths, core_fingerprints(executable, histories), strict=True
-        ):
-            manifest = json.loads(path.read_text())
-            if manifest.get("history") != "history.json":
-                raise ValueError(f"Unexpected history path: {path}")
-            if manifest.get("schema_version") != 2:
-                raise ValueError(f"Unsupported manifest schema: {path}")
-            yield (
-                path,
-                manifest,
-                self.key(manifest, history, load_snapshot(path.parent, manifest)),
-            )
 
 
 class Index:
@@ -505,7 +536,8 @@ class Index:
             for path in sorted(baseline.glob("*/*/*/manifest.json"))
             if path.relative_to(baseline).as_posix() not in excluded
         ]
-        for path, _, key in self.equivalence.recorded(paths, executable):
+        for path, manifest, history, storage in recorded(paths, executable):
+            key = self.equivalence.key(manifest, history, storage)
             if key is not None:
                 self.cases.setdefault(key, path)
 
@@ -538,12 +570,21 @@ def publication_plan(
         raise ValueError("Expected a separate existing baseline corpus")
     index = Index(repository, baseline, executable)
     duplicates = {}
-    for path, _, key in index.equivalence.recorded(
+    same_test_representatives: dict[str, Path] = {}
+    for path, manifest, history, storage in recorded(
         sorted(source.glob("*/*/*/manifest.json")), executable
     ):
-        if key is None:
-            continue
-        previous = index.add(key, path)
+        # Only the fresh batch has replayed with the same release runtime.
+        batch_key = same_test_key(manifest, history, storage)
+        previous = (
+            same_test_representatives.get(batch_key) if batch_key is not None else None
+        )
+        if previous is None:
+            key = index.equivalence.key(manifest, history, storage)
+            if key is not None:
+                previous = index.add(key, path)
+            if batch_key is not None:
+                same_test_representatives[batch_key] = previous or path
         if previous is None:
             continue
         origin = "source" if previous.is_relative_to(source) else "baseline"
@@ -579,7 +620,8 @@ def compare(repository: Path, corpus: Path, output: Path, executable: Path) -> N
     groups: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     paths = sorted(corpus.glob("*/*/*/manifest.json"))
     cases = len(paths)
-    for path, manifest, key in equivalence.recorded(paths, executable):
+    for path, manifest, history, storage in recorded(paths, executable):
+        key = equivalence.key(manifest, history, storage)
         if key is not None:
             groups[key].append(
                 {

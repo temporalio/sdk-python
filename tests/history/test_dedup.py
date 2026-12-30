@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from tests.history.dedup import (
     Sources,
     Unresolved,
     core_fingerprints,
+    same_test_key,
 )
 
 
@@ -288,6 +290,24 @@ def test_unresolved_code_keeps_case_instead_of_guessing():
     assert "unbound" in report["unresolved_cases"][0]["reason"]
 
 
+def test_same_test_key_requires_matching_case_inputs():
+    case = manifest(source_revision="new")
+    key = same_test_key(case, "core-key", {})
+    assert key is not None
+    for field, value in (
+        ("source_revision", "missing"),
+        ("sdk_version", "2.0"),
+        ("test_id", "another-test"),
+        ("replay_factory", "tests.factory:another_replayer"),
+        ("workflow_type", "OtherWorkflow"),
+        ("workflow_environment", "time-skipping-v2"),
+    ):
+        assert same_test_key({**case, field: value}, "core-key", {}) != key
+    assert same_test_key(case, "different-core-key", {}) != key
+    assert same_test_key(case, "core-key", {"memory": {"claim": b"data"}}) != key
+    assert same_test_key(case, Unresolved("Core error"), {}) is None
+
+
 def test_rebound_import_keeps_cases_with_early_bound_defaults():
     texts = setup("def transform(value): return value.upper()")
     for revision in ("old", "new"):
@@ -476,6 +496,65 @@ def test_publication_plan_deduplicates_within_a_release(
     assert "unresolved_cases" in plan["analysis"]
 
 
+def test_publication_plan_uses_same_test_key_only_for_fresh_cases(
+    repository: Path,
+    tmp_path: Path,
+    core_history: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from tests.history.corpus import Corpus
+    from tests.history.dedup import publication_plan
+
+    factory = repository / "tests/factory.py"
+    factory.write_text(factory.read_text() + "\nSTATE = set()\n")
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-qam",
+            "Add unresolved module initialization",
+        ],
+        cwd=repository,
+        check=True,
+    )
+    source, baseline = tmp_path / "fresh", tmp_path / "baseline"
+    assert Corpus(baseline, repository).add(**options())
+    corpus = Corpus(source, repository)
+    assert corpus.add(**options("two"))
+    assert corpus.add(**options("three"))
+    assert corpus.add(**options("four", test_id="another-test"))
+
+    original_source_key = Equivalence.source_key
+    analyzed: list[str] = []
+
+    def source_key(
+        self: Equivalence, manifest: Mapping[str, Any]
+    ) -> tuple[str, str] | None:
+        analyzed.append(manifest["test_id"])
+        return original_source_key(self, manifest)
+
+    monkeypatch.setattr(Equivalence, "source_key", source_key)
+    plan_path = source / "deduplication.json"
+    publication_plan(repository, source, baseline, plan_path, core_history)
+    duplicates = json.loads(plan_path.read_text())["duplicates"]
+    assert len(duplicates) == 1
+    representative = next(iter(duplicates.values()))["representative"]
+    assert representative["origin"] == "source"
+    manifest_path = source / representative["path"] / "manifest.json"
+    assert json.loads(manifest_path.read_text())["test_id"] == options()["test_id"]
+    assert sorted(analyzed) == [
+        "another-test",
+        options()["test_id"],
+        options()["test_id"],
+    ]
+
+
 def test_explicit_baseline_is_not_modified(
     repository: Path, tmp_path: Path, core_history: Path
 ):
@@ -490,10 +569,16 @@ def test_explicit_baseline_is_not_modified(
         if p.is_file()
     }
     fresh = tmp_path / "fresh"
-    assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))
+    corpus = Corpus(fresh, repository)
+    assert corpus.add(**options("new", sdk_version="2.0"))
+    assert corpus.add(**options("repeat", sdk_version="2.0"))
     plan = tmp_path / "plan.json"
     publication_plan(repository, fresh, approved, plan, core_history)
-    assert len(json.loads(plan.read_text())["duplicates"]) == 1
+    duplicates = json.loads(plan.read_text())["duplicates"]
+    assert len(duplicates) == 2
+    assert all(
+        case["representative"]["origin"] == "baseline" for case in duplicates.values()
+    )
     assert before == {
         p.relative_to(approved): p.read_bytes()
         for p in approved.rglob("*")
