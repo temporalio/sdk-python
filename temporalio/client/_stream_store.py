@@ -37,6 +37,7 @@ from temporalio.api.stream.v1 import (
     LocalActivityProducer,
     Producer,
     StandaloneActivityProducer,
+    StreamRecord,
     WorkflowActivityProducer,
     WorkflowProducer,
     WorkflowTaskAttempt,
@@ -64,12 +65,17 @@ from temporalio.converter import (
 )
 from temporalio.converter._payload_converter import _get_transfer_type_converter
 from temporalio.nexus.system.stream_service import models
+from temporalio.nexus.system.stream_service._item_iterator import ItemIterator
 from temporalio.streams import StreamError
 
 _ModelT = TypeVar("_ModelT")
 _ResponseT = TypeVar("_ResponseT", bound=google.protobuf.message.Message)
 
 logger = logging.getLogger(__name__)
+
+_READ_WAIT = timedelta(minutes=1)
+"""How long each page of a client read after the first one waits for new Records.
+Without it, a reader at the end of a Stream would call the Store in a busy loop."""
 
 _READ_ANSWER_MARGIN = timedelta(seconds=1)
 """The longest time that a Store gets to answer a client read after the read's wait
@@ -550,18 +556,83 @@ async def _client_create_stream(  # pyright: ignore[reportUnusedFunction]
     return _client_model(client, response, output_type or models.CreateStreamResult)
 
 
-async def _client_read_records(  # pyright: ignore[reportUnusedFunction]
-    client: temporalio.client.Client,
-    request: models.ReadRecordsRequest[Any],
-    output_type: type[models.ReadRecordsResponse[Any]] | None,
-    rpc_metadata: Mapping[str, str | bytes] | None,
-    rpc_timeout: timedelta | None,
-) -> models.ReadRecordsResponse[Any]:
-    store, context = _client_call(client, request.stream_ref, rpc_metadata)
-    response = await _read_records(
-        store, client.data_converter.payload_codec, request, context, rpc_timeout
-    )
-    return _client_model(client, response, output_type or models.ReadRecordsResponse)
+class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
+    ItemIterator[models.StreamRecord[Any]]
+):
+    """The Records of a Stream after an offset, for client and Activity code.
+
+    This isn't an async generator, because an error ends a generator. After an error
+    or a cancel, the next ``anext`` of this iterator reads again after the last Record
+    that the caller got.
+    """
+
+    def __init__(
+        self,
+        client: temporalio.client.Client,
+        request: models.ReadRecordsRequest[Any],
+        item_type: type[models.StreamRecord[Any]],
+        rpc_metadata: Mapping[str, str | bytes] | None,
+        rpc_timeout: timedelta | None,
+    ) -> None:
+        self._client = client
+        self._request = request
+        self._item_type = item_type
+        self._rpc_metadata = rpc_metadata
+        self._rpc_timeout = rpc_timeout
+        self._after_offset = request.after_offset
+        """The offset of the last Record that the caller got."""
+        self._wait: timedelta | None = None
+        self._page: collections.deque[StreamRecord] = collections.deque()
+        self._running = False
+        self._closed = False
+
+    def __aiter__(self) -> _ClientStreamRead:
+        return self
+
+    async def __anext__(self) -> models.StreamRecord[Any]:
+        self._assert_not_running("anext")
+        if self._closed:
+            raise StopAsyncIteration
+        self._running = True
+        try:
+            while not self._page:
+                await self._read_page()
+        finally:
+            self._running = False
+        # A Record whose body doesn't convert stays in the page, so that the next call
+        # doesn't skip it.
+        record = self._page[0]
+        converted = _client_model(self._client, record, self._item_type)
+        self._page.popleft()
+        self._after_offset = record.offset
+        return converted
+
+    async def aclose(self) -> None:
+        """End the iterator. It then has no more Records."""
+        self._assert_not_running("aclose")
+        self._closed = True
+
+    async def _read_page(self) -> None:
+        client = self._client
+        store, context = _client_call(
+            client, self._request.stream_ref, self._rpc_metadata
+        )
+        request = dataclasses.replace(
+            self._request, after_offset=self._after_offset, wait=self._wait
+        )
+        response = await _read_records(
+            store,
+            client.data_converter.payload_codec,
+            request,
+            context,
+            self._rpc_timeout,
+        )
+        self._page.extend(response.records)
+        self._wait = _READ_WAIT
+
+    def _assert_not_running(self, method: str) -> None:
+        if self._running:
+            raise RuntimeError(f"{method}(): the iterator is already running")
 
 
 async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]

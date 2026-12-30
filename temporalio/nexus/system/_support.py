@@ -1,5 +1,4 @@
 import collections.abc
-import dataclasses
 import typing
 from datetime import datetime, timedelta
 
@@ -33,7 +32,6 @@ if typing.TYPE_CHECKING:
         FlushStreamResponse,
         Producer,
         ReadRecordsRequest,
-        ReadRecordsResponse,
         StreamRecord,
         Timestamp,
     )
@@ -42,8 +40,6 @@ if typing.TYPE_CHECKING:
     )
     from temporalio.worker import WorkflowOutboundInterceptor
     from temporalio.worker._workflow_streams import _WorkflowStreams
-
-_BodyT = typing.TypeVar("_BodyT")
 
 
 class SignalWithStartWorkflowModelRequest(typing.Protocol):
@@ -184,31 +180,6 @@ def _timestamp(time: datetime) -> "Timestamp":
     return models.Timestamp(seconds=proto.seconds, nanos=proto.nanos)
 
 
-DEFAULT_READ_WAIT = timedelta(minutes=1)
-"""How long ``read`` and ``read_pages`` wait for new records after the first page, if
-the caller sets no wait. Without it, a reader at the end of a Stream would poll in a
-busy loop."""
-
-
-def next_read_request(
-    request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
-) -> "ReadRecordsRequest[_BodyT] | None":
-    # An empty page doesn't end a Stream, so the next read starts after the same offset.
-    return dataclasses.replace(
-        request,
-        after_offset=response.records[-1].offset
-        if response.records
-        else request.after_offset,
-        wait=DEFAULT_READ_WAIT if request.wait is None else request.wait,
-    )
-
-
-def resume_read_request(
-    request: "ReadRecordsRequest[_BodyT]", item: "StreamRecord[_BodyT]"
-) -> "ReadRecordsRequest[_BodyT]":
-    return dataclasses.replace(request, after_offset=item.offset)
-
-
 def client_outbound_interceptor(
     nexus_client: "temporalio.client.NexusClient[typing.Any]",
 ) -> "temporalio.client.OutboundInterceptor":
@@ -317,19 +288,20 @@ async def client_flush_stream(
     return await _client_impl(terminal)._stream_appends.flush(request)
 
 
-async def client_read_records(
+def client_read_records(
     terminal: "_ClientTerminal",
     request: "ReadRecordsRequest[typing.Any]",
-    output_type: "type[ReadRecordsResponse[typing.Any]] | None",
+    item_type: "type[StreamRecord[typing.Any]] | None",
     *,
     rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
     rpc_timeout: timedelta | None,
-) -> "ReadRecordsResponse[typing.Any]":
-    from temporalio.client._stream_store import _client_read_records
+) -> "ItemIterator[StreamRecord[typing.Any]]":
+    from temporalio.client._stream_store import _ClientStreamRead
+    from temporalio.nexus.system.stream_service import models
 
     client = _client_impl(terminal)._client
-    return await _client_read_records(
-        client, request, output_type, rpc_metadata, rpc_timeout
+    return _ClientStreamRead(
+        client, request, item_type or models.StreamRecord, rpc_metadata, rpc_timeout
     )
 
 

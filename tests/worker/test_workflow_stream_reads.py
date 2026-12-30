@@ -19,7 +19,13 @@ from temporalio.streams import StreamError, StreamRef
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 from tests.helpers import assert_task_fail_eventually, new_worker
-from tests.helpers.streams import FaultStore, RunOptions, run, stream_client
+from tests.helpers.streams import (
+    FaultStore,
+    RunOptions,
+    run,
+    stream_client,
+    written_records,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -250,7 +256,7 @@ async def test_a_body_that_does_not_convert_raises_what_a_client_read_raises(
     await _stream(client, "a", 1)
     await _append(client, "a", "not a number")
     with pytest.raises(Exception) as raised:
-        await client.get_stream(StreamRef[int](id="a")).read_page()
+        await written_records(client.get_stream(StreamRef[int](id="a")))
     ran = await run(client, RunOptions(_BadBodyWorkflow))
     assert ran.result == ["1", repr(raised.value), repr(raised.value)]
 
