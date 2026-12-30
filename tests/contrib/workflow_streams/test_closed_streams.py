@@ -12,7 +12,10 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from google.protobuf.any_pb2 import Any as AnyProto
 
+import temporalio.api.common.v1
+import temporalio.api.errordetails.v1
 from temporalio import workflow
 from temporalio.client import (
     Client,
@@ -153,6 +156,79 @@ async def test_workflow_streams_update_to_query_resumes_at_next_offset() -> None
     for call in client.get_workflow_handle.call_args_list:
         assert call.args == ("workflow",)
         assert call.kwargs == {"run_id": "closed-run"}
+
+
+def workflow_not_ready_error() -> RPCError:
+    detail = AnyProto()
+    detail.Pack(temporalio.api.errordetails.v1.WorkflowNotReadyFailure())
+    return RPCError(
+        "Unable to perform workflow execution update due to unexpected workflow task failure.",
+        RPCStatusCode.FAILED_PRECONDITION,
+        temporalio.api.common.v1.GrpcStatus(
+            code=RPCStatusCode.FAILED_PRECONDITION, details=[detail]
+        ).SerializeToString(),
+    )
+
+
+async def test_workflow_streams_resends_poll_aborted_as_workflow_not_ready() -> None:
+    stream, _, poll, read = mock_stream()
+    poll.start_update.side_effect = [
+        workflow_not_ready_error(),
+        workflow_not_ready_error(),
+        SimpleNamespace(
+            workflow_run_id="closed-run",
+            result=AsyncMock(
+                return_value=PollResult(
+                    [_WorkflowStreamWireItem("events", WIRE_ABC, 0)], 1
+                )
+            ),
+        ),
+        RPCError("closed", RPCStatusCode.NOT_FOUND, b""),
+    ]
+
+    async def describe() -> SimpleNamespace:
+        # The run is still going while its polls are aborted.
+        if poll.start_update.await_count < 4:
+            return SimpleNamespace(
+                status=WorkflowExecutionStatus.RUNNING, run_id="running-run"
+            )
+        return SimpleNamespace(
+            status=WorkflowExecutionStatus.COMPLETED, run_id="closed-run"
+        )
+
+    poll.describe.side_effect = describe
+    items = [
+        item
+        async for item in stream.subscribe(
+            "events", result_type=bytes, poll_cooldown=timedelta(0)
+        )
+    ]
+    assert [(item.offset, item.data) for item in items] == [(0, b"abc")]
+    assert [call.args for call in poll.start_update.await_args_list] == [
+        (POLL, PollInput(["events"], offset)) for offset in (0, 0, 0, 1)
+    ]
+    # Only the final NOT_FOUND is checked against the run's status.
+    poll.describe.assert_awaited_once()
+    read.query.assert_awaited_once_with(
+        POLL, PollInput(["events"], 1), result_type=PollResult
+    )
+
+
+@pytest.mark.parametrize(
+    "status",
+    [RPCStatusCode.FAILED_PRECONDITION, RPCStatusCode.NOT_FOUND],
+)
+async def test_workflow_streams_other_poll_rpc_errors_still_raise(
+    status: RPCStatusCode,
+) -> None:
+    stream, _, poll, read = mock_stream(WorkflowExecutionStatus.RUNNING)
+    expected = RPCError("other", status, b"")
+    poll.start_update.side_effect = [expected, AssertionError("poll was resent")]
+    with pytest.raises(RPCError) as err:
+        _ = [item async for item in stream.subscribe(poll_cooldown=timedelta(0))]
+    assert err.value is expected
+    assert poll.start_update.await_count == 1
+    read.query.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

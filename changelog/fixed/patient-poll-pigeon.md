@@ -1,0 +1,1 @@
+`WorkflowStreamClient.subscribe()` now resends a poll that the server aborted with `WorkflowNotReadyFailure`, which happens when a publish signal arrives during the continue-as-new workflow task, instead of ending the subscription.
