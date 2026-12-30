@@ -1,0 +1,1 @@
+A Stream `read` in client and Activity code now returns an async iterator with an `aclose` method, and the client hook `start_read_records` returns that iterator. `read_page`, `read_pages` and the `wait` parameter are gone.

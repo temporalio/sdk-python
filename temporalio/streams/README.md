@@ -39,11 +39,37 @@ such as `StreamRef[str](id=...)` to `get_stream`:
 ```python
 from temporalio.streams import StreamRef
 
-page = await client.get_stream(StreamRef[str](id="orders")).read_page()
+stream = client.get_stream(StreamRef[str](id="orders"))
+async for record in stream.read(after_offset=last_offset):
+    await handle(record.body)
+    last_offset = record.offset
 ```
 
 A ref without a body type raises `TypeError` when read. A Stream from `create_stream`
 without a body type accepts any body.
+
+`read` returns an async iterator of the Records after an offset, which also has an
+`aclose` method. It waits for the next Record as long as it takes, because a Stream has
+no end. To get the last offset that a Stream has now, call `describe`.
+
+- `read` itself makes no call. The first `anext` does.
+- For a timeout, use `asyncio.wait_for(anext(records), 30)`. The next `anext` continues
+  with the next Record, so a timeout loses no Record and repeats none.
+- If the Store refuses the read, such as with `NOT_FOUND`, `anext` raises a `StreamError`.
+  The next `anext` reads again after the last Record that the iterator returned.
+- If a body doesn't convert to the body type, `anext` raises the error of the converter,
+  and raises it again on each later call. To get past the Record, start a `read` with
+  another body type.
+- While an `anext` of an iterator waits, a second `anext` and an `aclose` of it raise
+  `RuntimeError`. To close it then, cancel the `anext` and await it first.
+
+### Read in client and Activity code
+
+- The iterator reads one page at a time from the Store. `rpc_metadata` and `rpc_timeout`
+  apply to the call of each page, so `rpc_timeout` doesn't limit how long `anext` waits.
+- During an outage of the storage service, `anext` raises a `StreamError` with
+  `STORE_UNAVAILABLE`. Wait before the next `anext`.
+- A `break` out of `async for` leaves nothing open in the Store.
 
 ## Intercept Stream calls
 
@@ -53,6 +79,8 @@ them in their own hooks. These are `start_create_stream`, `start_append_records`
 the typed request of its call and returns the typed response.
 
 - `start_append_records` returns nothing, because an append doesn't wait for its result.
+- `start_read_records` runs one time per `read`, not for each page. It returns the
+  iterator of the read, which an interceptor can wrap.
 - `start_flush_stream` gets no `rpc_metadata` or `rpc_timeout`, because a flush makes no
   Store call.
 - Stream calls don't reach `start_nexus_operation` or the other generic Nexus hooks.
