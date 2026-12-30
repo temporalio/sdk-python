@@ -12,8 +12,6 @@ import temporalio.nexus.system
 if typing.TYPE_CHECKING:
     import temporalio.client
 
-import temporalio.nexus.system._support as _support
-
 from ..models import (
     CreateStreamRequest,
     CreateStreamResult,
@@ -22,6 +20,7 @@ from ..models import (
 )
 from ..services import StreamService
 from ._resources.stream import Stream
+from ._system_nexus_interceptor import _first_system_nexus_interceptor
 
 _NexusServiceT = typing.TypeVar("_NexusServiceT")
 BodyT = typing.TypeVar("BodyT")
@@ -99,7 +98,7 @@ class StreamServiceClientExtension(abc.ABC):
             service=StreamService,
             endpoint=temporalio.nexus.system.TEMPORAL_SYSTEM_ENDPOINT,
         )
-        result = await _support.client_outbound_interceptor(
+        result = await _first_system_nexus_interceptor(
             nexus_client
         ).start_create_stream(
             request,
