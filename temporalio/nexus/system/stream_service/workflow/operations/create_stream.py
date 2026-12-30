@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import typing
 
-import temporalio.nexus.system._support as _support
-
 from ...models import (
     CreateStreamRequest,
     CreateStreamResult,
@@ -13,6 +11,7 @@ from ...models import (
     StreamRef,
 )
 from .._resources import Stream
+from .._system_nexus_interceptor import _first_system_nexus_interceptor
 
 BodyT = typing.TypeVar("BodyT")
 
@@ -21,7 +20,7 @@ async def _create_stream(
     request: CreateStreamRequest[BodyT],
     body_type: type[BodyT],
 ) -> Stream[BodyT]:
-    result = await _support.workflow_outbound_interceptor().start_create_stream(
+    result = await _first_system_nexus_interceptor().start_create_stream(
         request, CreateStreamResult[body_type]
     )
     if result.stream_ref is None:

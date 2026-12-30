@@ -11,9 +11,17 @@ from .. import models
 from .._item_iterator import ItemIterator
 
 __all__ = [
+    "_first_system_nexus_interceptor",
     "_SystemNexusWorkflowOutboundInterceptorBase",
     "_SystemNexusWorkflowOutboundInterceptorTerminal",
 ]
+
+
+def _first_system_nexus_interceptor() -> _SystemNexusWorkflowOutboundInterceptorBase:
+    """Return the first interceptor of the running Workflow's outbound chain."""
+    from temporalio.workflow import _Runtime
+
+    return _Runtime.current().workflow_outbound_interceptor()
 
 
 class _SystemNexusWorkflowOutboundInterceptorBase(abc.ABC):

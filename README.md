@@ -2256,7 +2256,7 @@ version that CI uses first:
 
 ```bash
 cargo install nexgen --git https://github.com/temporalio/nexgen.git \
-  --rev 48f72b213b440c89feea05059646b25936ca98fc --locked --features advanced --force
+  --rev f372979f72433fe942be6b398c23a9df6c535beb --locked --features advanced --force
 poe gen-protos
 ```
 

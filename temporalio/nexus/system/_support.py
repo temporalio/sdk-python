@@ -38,7 +38,6 @@ if typing.TYPE_CHECKING:
     from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
         _SystemNexusWorkflowOutboundInterceptorTerminal as _WorkflowTerminal,
     )
-    from temporalio.worker import WorkflowOutboundInterceptor
     from temporalio.worker._workflow_streams import _WorkflowStreams
 
 
@@ -178,21 +177,6 @@ def _timestamp(time: datetime) -> "Timestamp":
     proto = google.protobuf.timestamp_pb2.Timestamp()
     proto.FromDatetime(time)
     return models.Timestamp(seconds=proto.seconds, nanos=proto.nanos)
-
-
-def client_outbound_interceptor(
-    nexus_client: "temporalio.client.NexusClient[typing.Any]",
-) -> "temporalio.client.OutboundInterceptor":
-    """Return the first interceptor of the client's outbound chain."""
-    client: temporalio.client.Client = nexus_client._client  # type: ignore[attr-defined]
-    return client._impl
-
-
-def workflow_outbound_interceptor() -> "WorkflowOutboundInterceptor":
-    """Return the first interceptor of the running Workflow's outbound chain."""
-    from temporalio.workflow import _Runtime
-
-    return _Runtime.current().workflow_outbound_interceptor()
 
 
 # The Stream support functions implement the Stream calls at the end of the outbound
