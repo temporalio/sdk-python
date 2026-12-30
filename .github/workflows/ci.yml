@@ -107,7 +107,7 @@ jobs:
           [[ -z $(git status --porcelain README.md) ]] || (git diff README.md; echo "README changed"; exit 1)
 
   history-replay:
-    name: Replay shared Python history corpus
+    name: Replay Python history corpus
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 45
