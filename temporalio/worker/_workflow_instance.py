@@ -61,8 +61,6 @@ import temporalio.nexus.system
 import temporalio.streams
 import temporalio.workflow
 from temporalio.converter import StorageDriverStoreContext, StorageDriverWorkflowInfo
-from temporalio.nexus.system.stream_service import models as stream_models
-from temporalio.nexus.system.stream_service._item_iterator import ItemIterator
 from temporalio.nexus.system.stream_service.workflow._system_nexus_interceptor import (
     _SystemNexusWorkflowOutboundInterceptorTerminal as _StreamOutboundInterceptorTerminal,
 )
@@ -3525,6 +3523,8 @@ class _WorkflowInboundImpl(WorkflowInboundInterceptor):
 
 
 class _WorkflowOutboundImpl(
+    # The terminal classes come first, so that their hooks win over the ones of
+    # `WorkflowOutboundInterceptor`, which call a next interceptor.
     _SystemNexusWorkflowOutboundInterceptorTerminal,
     _StreamOutboundInterceptorTerminal,
     WorkflowOutboundInterceptor,
@@ -3571,35 +3571,6 @@ class _WorkflowOutboundImpl(
         self, input: StartNexusOperationInput[Any, OutputT]
     ) -> temporalio.workflow.NexusOperationHandle[OutputT]:
         return await self._instance._outbound_start_nexus_operation(input)
-
-    async def start_create_stream(
-        self,
-        request: stream_models.CreateStreamRequest[Any],
-        output_type: type[stream_models.CreateStreamResult[Any]] | None = None,
-    ) -> stream_models.CreateStreamResult[Any]:
-        return await self._instance._streams.create(request, output_type)
-
-    def start_append_records(
-        self, request: stream_models.AppendRecordsRequest[Any]
-    ) -> None:
-        self._instance._streams.append(request)
-
-    async def start_flush_stream(
-        self, request: stream_models.FlushStreamRequest[Any]
-    ) -> stream_models.FlushStreamResponse:
-        return await self._instance._streams.flush(request)
-
-    def start_read_records(
-        self,
-        request: stream_models.ReadRecordsRequest[Any],
-        item_type: type[stream_models.StreamRecord[Any]] | None = None,
-    ) -> ItemIterator[stream_models.StreamRecord[Any]]:
-        raise NotImplementedError("Workflow code can't read a Stream yet")
-
-    async def start_describe_stream(
-        self, request: stream_models.DescribeStreamRequest[Any]
-    ) -> stream_models.DescribeStreamResponse:
-        return await self._instance._streams.describe(request)
 
     def start_local_activity(
         self, input: StartLocalActivityInput
