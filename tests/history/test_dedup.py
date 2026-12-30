@@ -311,6 +311,22 @@ from tests.other import transform
     }
 
 
+@pytest.mark.parametrize(
+    "extra_import", ["import temporalio.worker", "import temporalio.converter"]
+)
+def test_repeated_imports_binding_the_same_module_are_resolved(extra_import: str):
+    texts = setup()
+    texts["new", "tests/factory.py"] = extra_import + "\n" + FACTORY
+    assert fingerprint(texts, "old") == fingerprint(texts, "new")
+
+
+def test_different_module_imported_under_same_alias_is_unresolved():
+    texts = setup()
+    texts["new", "tests/factory.py"] += "\nimport collections as temporalio\n"
+    with pytest.raises(Unresolved, match="rebound import tests.factory:temporalio"):
+        fingerprint(texts, "new")
+
+
 @pytest.fixture
 def core_history() -> Path:
     executable = os.environ.get("TEMPORAL_TEST_CORE_HISTORY")

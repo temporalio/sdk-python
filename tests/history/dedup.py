@@ -93,11 +93,8 @@ class Module:
                         if isinstance(node, ast.Import)
                         else alias.name
                     )
-                    if local in self.bindings:
-                        # Defaults and decorators can capture an earlier binding.
-                        raise Unresolved(f"rebound import {name}:{local}")
                     if isinstance(node, ast.Import):
-                        self.bindings[local] = (
+                        binding = (
                             "module",
                             alias.name if alias.asname else alias.name.split(".")[0],
                         )
@@ -108,7 +105,16 @@ class Module:
                             parent = importlib.util.resolve_name(
                                 "." * node.level + parent, context
                             )
-                        self.bindings[local] = ("import", (parent, alias.name))
+                        binding = ("import", (parent, alias.name))
+                    previous = self.bindings.get(local)
+                    if previous is not None and (
+                        binding[0] != "module" or previous != binding
+                    ):
+                        # Defaults and decorators can capture an earlier binding.
+                        # Reimporting the same module (or its submodules without aliases) binds
+                        # the same module object; from-imports read the attribute again.
+                        raise Unresolved(f"rebound import {name}:{local}")
+                    self.bindings[local] = binding
             elif not (
                 isinstance(node, ast.Pass)
                 or (
