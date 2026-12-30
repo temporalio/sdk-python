@@ -27,6 +27,7 @@ from typing import Any, TypeVar, overload
 
 from typing_extensions import Self
 
+import temporalio.api.errordetails.v1
 from temporalio import activity
 from temporalio.api.common.v1 import Payload
 from temporalio.client import (
@@ -84,6 +85,17 @@ def _is_retryable_rpc_error(error: RPCError) -> bool:
     return error.status in _RETRYABLE_RPC_STATUS_CODES and not (
         error.status == RPCStatusCode.RESOURCE_EXHAUSTED
         and error.message.startswith(_MESSAGE_TOO_LARGE_ERROR_PREFIXES)
+    )
+
+
+def _is_workflow_not_ready_error(error: RPCError) -> bool:
+    details = error.grpc_status.details
+    return (
+        error.status == RPCStatusCode.FAILED_PRECONDITION
+        and bool(details)
+        and details[0].Is(
+            temporalio.api.errordetails.v1.WorkflowNotReadyFailure.DESCRIPTOR
+        )
     )
 
 
@@ -618,6 +630,15 @@ class WorkflowStreamClient:
                             if cooldown_secs > 0:
                                 await asyncio.sleep(cooldown_secs)
                             continue
+                    # The server aborts an update delivered in a workflow task
+                    # that then fails, such as the continue-as-new task when a
+                    # publish signal arrives during it. The run is still alive
+                    # and the poll is read-only, so it is safe to send again.
+                    if isinstance(err, RPCError) and _is_workflow_not_ready_error(err):
+                        cooldown_secs = poll_cooldown.total_seconds()
+                        if cooldown_secs > 0:
+                            await asyncio.sleep(cooldown_secs)
+                        continue
                     if isinstance(err.__cause__, asyncio.CancelledError):
                         raise err.__cause__
                     try:

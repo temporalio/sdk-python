@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from asyncio import timeout as _async_timeout
 from collections.abc import Sequence
@@ -17,6 +18,7 @@ import nexusrpc.handler
 import pytest
 
 import temporalio.api.common.v1
+import temporalio.api.enums.v1
 import temporalio.api.nexus.v1
 import temporalio.api.operatorservice.v1
 import temporalio.api.workflowservice.v1
@@ -2382,6 +2384,110 @@ async def test_subscribe_retries_while_draining(client: Client) -> None:
             except asyncio.CancelledError:
                 pass
             await new_handle.signal(DrainingGateWorkflow.close)
+
+
+@dataclass
+class _ContinueAsNewHold:
+    reached: threading.Event
+    publish_sent: threading.Event
+
+
+_continue_as_new_holds: dict[str, _ContinueAsNewHold] = {}
+
+
+# Unsandboxed so build_args can block on a threading.Event.
+@workflow.defn(sandboxed=False)
+class HeldContinueAsNewWorkflow:
+    """Continues as new in the workflow task that delivers the first poll, and
+    holds that task open until the test has sent a publish signal. The server
+    then fails the task with UNHANDLED_COMMAND and aborts the poll delivered in
+    it."""
+
+    @workflow.init
+    def __init__(self, input: CANWorkflowInputTyped) -> None:
+        self.stream = WorkflowStream(prior_state=input.stream_state)
+        self._closed = False
+
+    @workflow.signal
+    def close(self) -> None:
+        self._closed = True
+
+    @workflow.run
+    async def run(self, input: CANWorkflowInputTyped) -> None:
+        if input.stream_state is not None:
+            await workflow.wait_condition(lambda: self._closed)
+            return
+        await workflow.wait_condition(lambda: not workflow.all_handlers_finished())
+        await self.stream.continue_as_new(self._held_args)
+
+    def _held_args(self, state: WorkflowStreamState) -> list[CANWorkflowInputTyped]:
+        hold = _continue_as_new_holds[workflow.info().workflow_id]
+        if not hold.reached.is_set():
+            hold.reached.set()
+            hold.publish_sent.wait(5)
+        return [CANWorkflowInputTyped(stream_state=state)]
+
+
+@pytest.mark.asyncio
+async def test_subscribe_survives_poll_aborted_by_failed_continue_as_new_task(
+    client: Client,
+) -> None:
+    """A publish signal that lands while the continue-as-new workflow task is
+    running fails that task, and the server aborts the poll delivered in it
+    with WorkflowNotReadyFailure. The subscription must resend the poll and
+    keep going on the successor run."""
+    workflow_id = f"workflow-stream-held-can-{uuid.uuid4()}"
+    hold = _ContinueAsNewHold(threading.Event(), threading.Event())
+    _continue_as_new_holds[workflow_id] = hold
+    try:
+        async with new_worker(client, HeldContinueAsNewWorkflow) as worker:
+            handle = await client.start_workflow(
+                HeldContinueAsNewWorkflow.run,
+                CANWorkflowInputTyped(),
+                id=workflow_id,
+                task_queue=worker.task_queue,
+            )
+            stream = WorkflowStreamClient.create(client, workflow_id)
+
+            async def first_item() -> bytes:
+                async for item in stream.subscribe(
+                    "events", poll_cooldown=timedelta(0), result_type=bytes
+                ):
+                    return item.data
+                raise AssertionError("subscription ended without an item")
+
+            subscriber = asyncio.create_task(first_item())
+            try:
+                assert await asyncio.to_thread(hold.reached.wait, 10)
+                stream.topic("events", type=bytes).publish(b"item-0")
+                await stream.flush()
+                hold.publish_sent.set()
+                assert await asyncio.wait_for(subscriber, 20) == b"item-0"
+            finally:
+                hold.publish_sent.set()
+                subscriber.cancel()
+                try:
+                    await subscriber
+                except asyncio.CancelledError:
+                    pass
+
+            # Without the failed task this test would pass on any client.
+            causes = [
+                event.workflow_task_failed_event_attributes.cause
+                async for event in client.get_workflow_handle(
+                    workflow_id, run_id=handle.first_execution_run_id
+                ).fetch_history_events()
+                if event.HasField("workflow_task_failed_event_attributes")
+            ]
+            assert (
+                temporalio.api.enums.v1.WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_UNHANDLED_COMMAND
+                in causes
+            )
+            await client.get_workflow_handle(workflow_id).signal(
+                HeldContinueAsNewWorkflow.close
+            )
+    finally:
+        del _continue_as_new_holds[workflow_id]
 
 
 # ---------------------------------------------------------------------------
