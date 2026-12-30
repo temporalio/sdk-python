@@ -55,6 +55,8 @@ class Module:
         self.name, self.text, self.package = name, text, package
         self.tree = ast.parse(text)
         self.bindings: dict[str, tuple[str, Any]] = {}
+        self.binding_nodes: dict[str, ast.stmt] = {}
+        self.initializers: set[ast.stmt] = set()
         self.future: list[str] = []
         for node in self.tree.body:
             if isinstance(node, ast.ImportFrom) and node.module == "__future__":
@@ -65,25 +67,30 @@ class Module:
                 if node.name in self.bindings:
                     raise Unresolved("redefined symbol in " + name)
                 self.bindings[node.name] = ("node", node)
+                self.binding_nodes[node.name] = node
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = (
                     node.targets if isinstance(node, ast.Assign) else [node.target]
                 )
-                # Import-time effects can change a different binding through an
-                # alias. A symbol graph cannot attribute those effects by name.
                 if any(not isinstance(target, ast.Name) for target in targets) or (
                     node.value is not None
                     and any(
-                        isinstance(value, (ast.Call, ast.NamedExpr))
+                        isinstance(value, ast.NamedExpr)
                         for value in ast.walk(node.value)
                     )
                 ):
                     raise Unresolved("unsupported module initialization in " + name)
+                if node.value is not None and any(
+                    isinstance(value, ast.Call) for value in ast.walk(node.value)
+                ):
+                    # A call can affect other bindings even if nobody reads its result.
+                    self.initializers.add(node)
                 for target in targets:
                     assert isinstance(target, ast.Name)
                     if target.id in self.bindings:
                         raise Unresolved("reassigned symbol in " + name)
                     self.bindings[target.id] = ("node", node)
+                    self.binding_nodes[target.id] = node
             elif isinstance(node, (ast.Import, ast.ImportFrom)):
                 for alias in node.names:
                     if alias.name == "*":
@@ -115,6 +122,17 @@ class Module:
                         # the same module object; from-imports read the attribute again.
                         raise Unresolved(f"rebound import {name}:{local}")
                     self.bindings[local] = binding
+                    self.binding_nodes.setdefault(local, node)
+            elif isinstance(node, ast.Assert) or (
+                isinstance(node, ast.Expr)
+                and not (
+                    isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                )
+            ):
+                if any(isinstance(value, ast.NamedExpr) for value in ast.walk(node)):
+                    raise Unresolved("unsupported module initialization in " + name)
+                self.initializers.add(node)
             elif not (
                 isinstance(node, ast.Pass)
                 or (
@@ -161,6 +179,34 @@ def globals_used(node: ast.AST) -> set[str]:
     return result
 
 
+REFLECTIVE_NAMES = frozenset(
+    {"eval", "exec", "globals", "locals", "vars", "__import__"}
+)
+
+
+def check_dynamic_dependencies(node: ast.AST, key: str) -> None:
+    for part in ast.walk(node):
+        if isinstance(part, ast.Import) and any(
+            alias.name == "tests" or alias.name.startswith("tests.")
+            for alias in part.names
+        ):
+            raise Unresolved("unsupported local test-module import in " + key)
+        if isinstance(part, ast.Call):
+            if isinstance(part.func, ast.Name) and part.func.id in REFLECTIVE_NAMES:
+                raise Unresolved("reflective dependency in " + key)
+            if (
+                isinstance(part.func, ast.Attribute)
+                and part.func.attr == "import_module"
+            ):
+                raise Unresolved("dynamic import in " + key)
+        if (
+            isinstance(part, ast.Subscript)
+            and isinstance(part.value, ast.Attribute)
+            and part.value.attr == "modules"
+        ):
+            raise Unresolved("module lookup in " + key)
+
+
 class Fingerprints:
     def __init__(self, sources: Sources) -> None:
         self.sources = sources
@@ -171,6 +217,7 @@ class Fingerprints:
     ) -> tuple[dict[str, Any], dict[str, str | None]]:
         graph: dict[str, Any] = {}
         workflow_classes: dict[str, str | None] = {}
+        modules: dict[str, Module] = {}
 
         def add(module: str, name: str) -> None:
             key = module + ":" + name
@@ -178,6 +225,7 @@ class Fingerprints:
                 return
             graph[key] = {"pending": True}
             source = self.sources.module(revision, module)
+            modules[module] = source
             binding = source.bindings.get(name)
             if binding is None:
                 if name == "__name__":
@@ -198,6 +246,10 @@ class Fingerprints:
             kind, value = binding
             if kind == "import":
                 parent, symbol = value
+                if parent == "builtins" and symbol in REFLECTIVE_NAMES:
+                    raise Unresolved("reflective dependency in " + key)
+                if parent == "importlib" and symbol == "import_module":
+                    raise Unresolved("dynamic import in " + key)
                 if parent == "tests" or parent.startswith("tests."):
                     graph[key] = {"test_import": parent + ":" + symbol}
                     add(parent, symbol)
@@ -210,38 +262,7 @@ class Fingerprints:
                 graph[key] = {"external_module": value}
                 return
             node = value
-            for n in ast.walk(node):
-                if isinstance(n, ast.Import) and any(
-                    alias.name == "tests" or alias.name.startswith("tests.")
-                    for alias in n.names
-                ):
-                    raise Unresolved("unsupported local test-module import in " + key)
-                if (
-                    isinstance(n, ast.Call)
-                    and isinstance(n.func, ast.Name)
-                    and n.func.id
-                    in {
-                        "eval",
-                        "exec",
-                        "globals",
-                        "locals",
-                        "vars",
-                        "__import__",
-                    }
-                ):
-                    raise Unresolved("reflective dependency in " + key)
-                if (
-                    isinstance(n, ast.Call)
-                    and isinstance(n.func, ast.Attribute)
-                    and n.func.attr == "import_module"
-                ):
-                    raise Unresolved("dynamic import in " + key)
-                if (
-                    isinstance(n, ast.Subscript)
-                    and isinstance(n.value, ast.Attribute)
-                    and n.value.attr == "modules"
-                ):
-                    raise Unresolved("module lookup in " + key)
+            check_dynamic_dependencies(node, key)
             graph[key] = {
                 "ast": ast.dump(node, include_attributes=False),
                 "future": sorted(source.future),
@@ -261,11 +282,12 @@ class Fingerprints:
                     if alias.name == "*":
                         raise Unresolved("local star import in " + key)
                     imported = self.sources.module(revision, parent)
+                    modules[parent] = imported
                     if alias.name in imported.bindings:
                         add(parent, alias.name)
                         continue
                     target = parent + "." + alias.name
-                    self.sources.module(revision, target)
+                    modules[target] = self.sources.module(revision, target)
                     variable = alias.asname or alias.name
                     parents = {
                         id(child): ancestor
@@ -317,7 +339,43 @@ class Fingerprints:
                     add(module, dependency)
 
         add(module, name)
-        return graph, workflow_classes
+        # Initializers also affect bindings the factory already uses, but their
+        # references do not prove that the factory registers a workflow.
+        classes = workflow_classes.copy()
+        initialized: set[str] = set()
+        while pending := modules.keys() - initialized:
+            for owner in sorted(pending):
+                initialized.add(owner)
+                source = modules[owner]
+                for node in source.tree.body:
+                    if node in source.initializers:
+                        check_dynamic_dependencies(node, owner + ":<initialization>")
+                        for dependency in sorted(globals_used(node)):
+                            add(owner, dependency)
+
+        for owner, source in modules.items():
+            if not source.initializers:
+                continue
+            tracked: dict[ast.stmt, set[str]] = collections.defaultdict(set)
+            for symbol, statement in source.binding_nodes.items():
+                if f"{owner}:{symbol}" in graph:
+                    tracked[statement].add(symbol)
+            bound: set[str] = set()
+            ordered = []
+            for statement in source.tree.body:
+                if statement in source.initializers:
+                    ordered.append(
+                        {
+                            "ast": ast.dump(statement, include_attributes=False),
+                            "preceding_bindings": sorted(bound),
+                        }
+                    )
+                bound.update(tracked.get(statement, ()))
+            graph[owner + ":<initialization>"] = {
+                "statements": ordered,
+                "future": sorted(source.future),
+            }
+        return graph, classes
 
     @cache
     def case(

@@ -96,6 +96,70 @@ def test_module_global_change_is_tracked():
     assert fingerprint(texts, "old") != fingerprint(texts, "new")
 
 
+def test_matching_initializers_allow_unrelated_edits():
+    texts = setup()
+    for version in ("old", "new"):
+        texts[version, "tests/models.py"] = (
+            "from tests.settings import initialize\n"
+            "STATE = initialize()\n"
+            "assert isinstance(STATE, set)\n" + texts[version, "tests/models.py"]
+        )
+        texts[version, "tests/settings.py"] = "def initialize(): return set()"
+    texts["new", "tests/models.py"] += "\n\ndef unrelated_test(): pass\n"
+    assert fingerprint(texts, "old") == fingerprint(texts, "new")
+
+    texts["new", "tests/settings.py"] = 'def initialize(): return {"different"}'
+    assert fingerprint(texts, "old") != fingerprint(texts, "new")
+
+
+def test_initializer_order_relative_to_bound_defaults_is_tracked():
+    texts = setup()
+    setup_source = "OPTIONS = []\ndef configure(): OPTIONS.append('prefix')\n"
+    effect = "UNUSED = configure()\n"
+    helper = (
+        "def transform(value, options=tuple(OPTIONS)): return str(options) + value\n"
+    )
+    texts["old", "tests/models.py"] = setup_source + effect + helper
+    texts["new", "tests/models.py"] = setup_source + helper + effect
+    assert fingerprint(texts, "old") != fingerprint(texts, "new")
+
+
+def test_order_and_contents_of_unreferenced_initializers_are_tracked():
+    texts = setup()
+    helper = texts["old", "tests/models.py"]
+    prefix = "OPTIONS = []\n"
+    first = "LEFT = OPTIONS.append('a')\n"
+    second = "RIGHT = OPTIONS.append('b')\n"
+    texts["old", "tests/models.py"] = prefix + first + second + helper
+    texts["new", "tests/models.py"] = prefix + second + first + helper
+    assert fingerprint(texts, "old") != fingerprint(texts, "new")
+    texts["new", "tests/models.py"] = (
+        prefix + first + second + "assert OPTIONS\n" + helper
+    )
+    assert fingerprint(texts, "old") != fingerprint(texts, "new")
+
+
+@pytest.mark.parametrize(
+    ("initializer", "reason"),
+    [
+        ("STATE = unknown()", "unbound"),
+        ("unknown()", "unbound"),
+        ('STATE = globals()["initialize"]()', "reflective"),
+        (
+            'from importlib import import_module as load\nSTATE = load("tests.models")',
+            "dynamic import",
+        ),
+        ("assert (STATE := set())", "unsupported module initialization"),
+    ],
+)
+def test_untracked_initializer_dependencies_are_unresolved(
+    initializer: str, reason: str
+):
+    texts = setup(initializer + "\ndef transform(value): return value")
+    with pytest.raises(Unresolved, match=reason):
+        fingerprint(texts, "new")
+
+
 def test_reflection_is_not_assumed_safe():
     texts = setup("def transform(value): return globals()['PREFIX'] + value")
     with pytest.raises(Unresolved, match="reflective"):
@@ -151,7 +215,6 @@ def test_plain_local_module_import_is_unresolved():
         "if True:\n    PREFIX = 'changed'",
         "try:\n    PREFIX = 'changed'\nexcept Exception:\n    pass",
         "for PREFIX in ['changed']:\n    pass",
-        "configure()",
     ],
 )
 def test_unsupported_module_initialization_is_unresolved(statement: str):
@@ -189,8 +252,6 @@ def test_workflow_that_observes_build_id_is_not_matched():
 @pytest.mark.parametrize(
     "effect",
     [
-        "ALIAS.append(True)",
-        "unused = ALIAS.append(True)",
         "ALIAS += [True]",
         "ALIAS[:] = [True]",
     ],
@@ -208,6 +269,20 @@ def test_mutation_through_a_module_global_alias_is_unresolved(effect: str):
     assert comparator.key(manifest(), "core-key", {}) is not None
     assert comparator.key(manifest(source_revision="new"), "core-key", {}) is None
     assert "unsupported module" in comparator.unresolved_cases[0]["reason"]
+
+
+@pytest.mark.parametrize(
+    "effect", ["ALIAS.append(True)", "UNUSED = ALIAS.append(True)"]
+)
+def test_initializer_that_mutates_an_alias_changes_the_key(effect: str):
+    texts = setup()
+    factory = FACTORY.replace(
+        'namespace="default"', 'namespace="other" if OPTIONS else "default"'
+    )
+    prefix = "OPTIONS = []\nALIAS = OPTIONS\n"
+    texts["old", "tests/factory.py"] = prefix + factory
+    texts["new", "tests/factory.py"] = prefix + effect + "\n" + factory
+    assert fingerprint(texts, "old") != fingerprint(texts, "new")
 
 
 def test_module_doc_observation_is_not_assumed_safe():
@@ -506,7 +581,7 @@ def test_publication_plan_uses_same_test_key_only_for_fresh_cases(
     from tests.history.dedup import publication_plan
 
     factory = repository / "tests/factory.py"
-    factory.write_text(factory.read_text() + "\nSTATE = set()\n")
+    factory.write_text(factory.read_text() + "\nif True:\n    STATE = set()\n")
     subprocess.run(
         [
             "git",

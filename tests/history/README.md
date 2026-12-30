@@ -126,8 +126,10 @@ SDK version, source commit, and test identity do not by themselves distinguish
 otherwise equivalent cases.
 
 Python compares the workflow and replay factory's source dependencies without
-executing them. Import-time mutation cannot be reliably attributed to the name
-it appears to modify, so the planner treats such initializers as unresolved.
+executing them. Module-level calls, expressions, and assertions are compared
+in order, along with their dependencies, even if replay does not read their
+results. A call could have changed another binding. Untracked
+effects, dynamic imports, and unsupported assignments still prevent a match.
 Different wrappers may also prevent a match. Replay environments and the exact
 bytes of archived storage payloads must match, independently of the Core
 fingerprint. Neither history files nor archived payloads are rewritten.
