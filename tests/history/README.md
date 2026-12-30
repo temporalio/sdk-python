@@ -1,8 +1,14 @@
 # Test history corpus
 
-This experimental test infrastructure collects replay cases into an accumulating
-local directory. The directory can live outside this checkout, including in a
-separate Git repository.
+Workflow replay checks whether a Python SDK can reproduce the decisions in a
+recorded Temporal workflow history. This guide explains how SDK tests export
+those histories and how to replay them against another SDK build. Each case
+contains the original history and enough information to load the workflow code
+and replay configuration that produced it. A collection of these cases is a
+history corpus.
+
+Run the commands below from an SDK checkout with the dependencies and Rust
+extension installed. See [local SDK development setup](../../README.md#local-sdk-development-environment).
 
 ## Opt in a test
 
@@ -10,6 +16,10 @@ Declare an importable, zero-argument factory returning a `Replayer`, then pass t
 function directly to the marker:
 
 ```python
+import pytest
+from temporalio.worker import Replayer
+
+
 def make_replayer() -> Replayer:
     return Replayer(workflows=[ParentWorkflow, ChildWorkflow])
 
@@ -34,22 +44,16 @@ deleted, but are discarded when the test fails or is skipped.
 
 ## Collect
 
-```sh
-poe test --export-histories=/path/to/corpus
-# Or:
-TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
-```
-
-Explicit opt-ins cover workflow and activity behavior, client operations,
-Event Groups, update-with-start, Nexus, workflow streams, Pydantic, and
-time-skipping. Replay factories live in the test module that uses them, grouping
-related workflows with compatible converters, runners, and other settings.
-
-To collect opted-in tests:
+Run the ordinary suite with export enabled, or select only opted-in tests:
 
 ```sh
-poe test -m export_history --export-histories=/path/to/corpus
+poe test --export-histories="$PWD/build/test-histories"
+poe test -m export_history --export-histories="$PWD/build/test-histories"
 ```
+
+Without `-m export_history`, unmarked tests still run but do not export. You
+can also set `TEMPORAL_TEST_HISTORY_DIR` instead of using `--export-histories`.
+The output is local; collecting cases does not publish them.
 
 Opt-ins exclude tests that create no executions, deliberately cause
 nondeterminism or deadlocks, rely on mutable process-global workflow state,
