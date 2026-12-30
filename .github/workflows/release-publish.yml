@@ -246,22 +246,33 @@ jobs:
         run: |
           env -u PYTHONPATH .venv/bin/python .github/scripts/history_ci.py \
             wheel-tests --version "$VERSION" -- \
-            -m export_history -n 0 \
+            -m export_history -n 0 --workflow-environment local \
             --export-histories="$PWD/build/release-histories"
         timeout-minutes: 20
-      - name: Check release history provenance and coverage
+      - name: Check release history provenance
         run: |
           python .github/scripts/history_ci.py check build/release-histories \
-            --version "$VERSION" --source-revision "$RELEASE_SHA" \
-            --environment local
+            --fresh --version "$VERSION" --source-revision "$RELEASE_SHA"
       - name: Replay new histories with their producing wheel
         working-directory: ${{ runner.temp }}
         run: |
           env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
             "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" wheel-replay \
             "$GITHUB_WORKSPACE/build/release-histories" \
-            --version "$VERSION" --jobs 4
+            --version "$VERSION" --jobs 4 --require-all
         timeout-minutes: 10
+      - uses: ./.github/actions/setup-core-history
+        id: core-history
+      - name: Plan structural deduplication against the approved corpus
+        env:
+          CORE_HISTORY: ${{ steps.core-history.outputs.executable }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          env -u PYTHONPATH "$GITHUB_WORKSPACE/.venv/bin/python" \
+            "$GITHUB_WORKSPACE/.github/scripts/history_ci.py" deduplication-plan \
+            "$GITHUB_WORKSPACE/build/release-histories" \
+            --baseline "$GITHUB_WORKSPACE/history-corpus/python" --version "$VERSION" \
+            --core-history "$CORE_HISTORY"
       - name: Upload validated release histories
         id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

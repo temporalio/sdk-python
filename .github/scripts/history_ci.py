@@ -56,6 +56,15 @@ def cases(
     return result
 
 
+def check_fresh(directory: Path, *, version: str | None, revision: str) -> None:
+    manifests = cases(
+        directory, version=version, revision=revision, environments=["local"]
+    )
+    for path, manifest in manifests:
+        if manifest["workflow_environment"] != "local":
+            raise ValueError(f"Fresh replay requires local-server histories: {path}")
+
+
 def fetch_sources(directory: Path, repository: Path) -> None:
     revisions = {manifest["source_revision"] for _, manifest in cases(directory)}
     for revision in sorted(revisions):
@@ -107,7 +116,12 @@ def wheel_tests(version: str, arguments: list[str]) -> int:
 
 
 def wheel_replay(
-    version: str, directory: Path, jobs: int, expected_failures: Path | None = None
+    version: str,
+    directory: Path,
+    jobs: int,
+    expected_failures: Path | None = None,
+    *,
+    require_all: bool = False,
 ) -> int:
     verify_wheel(version)
     sys.path.insert(0, str(REPOSITORY))
@@ -123,6 +137,8 @@ def wheel_replay(
     ]
     if expected_failures is not None:
         sys.argv.extend(["--expected-failures", str(expected_failures.resolve())])
+    if require_all:
+        sys.argv.append("--require-all")
     try:
         return int(replay.main())
     finally:
@@ -131,6 +147,15 @@ def wheel_replay(
 
 def append_cases(source: Path, destination: Path, version: str, revision: str) -> int:
     pending = []
+    plan_path = source / "deduplication.json"
+    duplicates = {}
+    if plan_path.exists():
+        plan = json.loads(plan_path.read_text())
+        # Old plans can omit cases without a result from the Core comparator.
+        if plan.get("version") != 2 or not isinstance(plan.get("duplicates"), dict):
+            raise ValueError("Unsupported deduplication plan")
+        duplicates = plan["duplicates"]
+    retained: set[str] = set()
     for manifest_path, manifest in cases(
         source,
         version=version,
@@ -167,6 +192,34 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
                 actual.add(path.relative_to(folder).as_posix())
         if actual != allowed:
             raise ValueError(f"Unexpected or missing case files: {folder}")
+        relative = folder.relative_to(source).as_posix()
+        decision = duplicates.get(relative)
+        if decision:
+            if case_digest(folder) != decision["digest"]:
+                raise ValueError(f"Deduplication input changed: {folder}")
+            representative = decision["representative"]
+            origin = representative["origin"]
+            if origin not in {"source", "baseline"}:
+                raise ValueError("Invalid deduplication origin")
+            parts = Path(representative["path"]).parts
+            if (
+                len(parts) != 3
+                or parts[0] in {".", ".."}
+                or not FINGERPRINT.fullmatch(parts[1])
+                or not FINGERPRINT.fullmatch(parts[2])
+            ):
+                raise ValueError("Invalid deduplication representative")
+            root = source if origin == "source" else destination
+            previous = root.joinpath(*parts)
+            if not previous.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Deduplication representative escapes corpus")
+            if origin == "source" and representative["path"] not in retained:
+                raise ValueError("Deduplication representative is not retained")
+            if previous.is_dir() and case_digest(previous) == representative["digest"]:
+                # Baseline removal/change invalidates only this optimization.
+                # The already validated fresh case is kept instead.
+                continue
+        retained.add(relative)
         target_folder = destination / folder.relative_to(source)
         if not target_folder.resolve().is_relative_to(destination.resolve()):
             raise ValueError(f"Destination escapes corpus: {target_folder}")
@@ -181,13 +234,14 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
                 "test_id",
                 "replay_factory",
                 "workflow_environment",
-                "normalization_version",
                 "fingerprint",
             )
-            if any(existing[key] != manifest[key] for key in identity):
+            if any(existing[key] != manifest[key] for key in identity) or existing.get(
+                "normalization_version"
+            ) != manifest.get("normalization_version"):
                 raise ValueError(f"Conflicting existing case identity: {target_folder}")
-            # A new run can have different raw IDs/timestamps but the same
-            # normalized fingerprint. Keep the first representative immutable.
+            # Legacy normalized cases can have different raw IDs and timestamps
+            # at the same path. Keep the existing representative immutable.
             continue
         for name in sorted(allowed):
             path = folder / name
@@ -206,6 +260,34 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
     return len(pending)
 
 
+def case_digest(folder: Path) -> str:
+    files = {}
+    for path in sorted(folder.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"Symlinks are not corpus data: {path}")
+        if path.is_file():
+            files[path.relative_to(folder).as_posix()] = hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+    canonical = json.dumps(files, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def wheel_deduplication(
+    version: str, source: Path, baseline: Path, executable: Path
+) -> None:
+    verify_wheel(version)
+    sys.path.insert(0, str(REPOSITORY))
+    module = importlib.import_module("tests.history.dedup")
+    module.publication_plan(
+        REPOSITORY,
+        source.resolve(),
+        baseline.resolve(),
+        source / "deduplication.json",
+        executable,
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -214,6 +296,11 @@ def main() -> int:
     check.add_argument("--version")
     check.add_argument("--source-revision")
     check.add_argument("--environment", action="append")
+    check.add_argument(
+        "--fresh",
+        action="store_true",
+        help="Require a nonempty export of local-server histories from --source-revision",
+    )
     fetch = commands.add_parser("fetch-sources")
     fetch.add_argument("directory", type=Path)
     fetch.add_argument("--repository", type=Path, default=REPOSITORY)
@@ -227,19 +314,34 @@ def main() -> int:
     replay.add_argument("--version", required=True)
     replay.add_argument("--jobs", type=int, default=4)
     replay.add_argument("--expected-failures", type=Path)
+    replay.add_argument("--require-all", action="store_true")
     append = commands.add_parser("append")
     append.add_argument("source", type=Path)
     append.add_argument("destination", type=Path)
     append.add_argument("--version", required=True)
     append.add_argument("--source-revision", required=True)
+    deduplication = commands.add_parser("deduplication-plan")
+    deduplication.add_argument("source", type=Path)
+    deduplication.add_argument("--baseline", type=Path, required=True)
+    deduplication.add_argument("--version", required=True)
+    deduplication.add_argument("--core-history", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "check":
-        cases(
-            args.directory,
-            version=args.version,
-            revision=args.source_revision,
-            environments=args.environment,
-        )
+        if args.fresh:
+            if not args.source_revision or args.environment:
+                check.error(
+                    "--fresh requires --source-revision and checks local histories"
+                )
+            check_fresh(
+                args.directory, version=args.version, revision=args.source_revision
+            )
+        else:
+            cases(
+                args.directory,
+                version=args.version,
+                revision=args.source_revision,
+                environments=args.environment,
+            )
     elif args.command == "fetch-sources":
         fetch_sources(args.directory, args.repository)
     elif args.command == "wheel-tests":
@@ -251,12 +353,18 @@ def main() -> int:
         verify_wheel(args.version)
     elif args.command == "wheel-replay":
         return wheel_replay(
-            args.version, args.directory, args.jobs, args.expected_failures
+            args.version,
+            args.directory,
+            args.jobs,
+            args.expected_failures,
+            require_all=args.require_all,
         )
     elif args.command == "append":
         print(
             f"Added {append_cases(args.source, args.destination, args.version, args.source_revision)} files"
         )
+    elif args.command == "deduplication-plan":
+        wheel_deduplication(args.version, args.source, args.baseline, args.core_history)
     return 0
 
 

@@ -257,11 +257,12 @@ def test_history_corpus_accumulates(
         "closed": False,
     }
     assert corpus.add(**options, history=history_json())
-    assert not corpus.add(**options, history=history_json("new-run", "new-workflow"))
+    assert corpus.add(**options, history=history_json("new-run", "new-workflow"))
+    assert not corpus.add(**options, history=history_json())
     distinct = history_json()
     distinct["events"][0]["workflowExecutionStartedEventAttributes"]["attempt"] = 2
     assert corpus.add(**options, history=distinct)
-    assert len(list(directory.glob("*/*/*/manifest.json"))) == 2
+    assert len(list(directory.glob("*/*/*/manifest.json"))) == 3
     assert not (directory / "sources").exists()
     assert not list(directory.rglob("*.py"))
     manifests = [
@@ -270,6 +271,7 @@ def test_history_corpus_accumulates(
     assert all(manifest["source_revision"] == "1" * 40 for manifest in manifests)
     assert all(manifest["test_id"] == options["test_id"] for manifest in manifests)
     assert all(manifest["schema_version"] == 2 for manifest in manifests)
+    assert all("normalization_version" not in manifest for manifest in manifests)
 
     stored = {"memory": {"payload-0": b"first", "payload-1": b"first"}}
     assert corpus.add(**options, history=history_json(), in_memory_storage=stored)

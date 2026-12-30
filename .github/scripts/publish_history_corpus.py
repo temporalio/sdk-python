@@ -54,7 +54,8 @@ def publish(
     else:
         raise RuntimeError(remote.stderr)
     append_cases(source, checkout / "python", version, revision)
-    run("git", "add", "--", f"python/{version}", cwd=checkout)
+    # All fresh cases may already be represented by an older SDK version.
+    run("git", "add", "--", "python", cwd=checkout)
     changed = run("git", "diff", "--cached", "--quiet", cwd=checkout, check=False)
     if changed.returncode == 1:
         run("git", "config", "user.name", "github-actions[bot]", cwd=checkout)
@@ -119,7 +120,7 @@ def publish(
         check=False,
     )
     if difference.returncode == 0:
-        print("Release histories are already present on main.")
+        print("Release histories are already represented on main.")
         return
     if difference.returncode != 1:
         raise RuntimeError(difference.stderr)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -36,7 +37,6 @@ class HistoryWorkflowTests(unittest.TestCase):
         folder.mkdir(parents=True)
         manifest = {
             "schema_version": 2,
-            "normalization_version": 1,
             "sdk_version": VERSION,
             "source_revision": REVISION,
             "test_id": "tests/test_example.py::test_example",
@@ -78,7 +78,33 @@ class HistoryWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "identity"):
             history_ci.cases(self.source)
 
+    def test_fresh_checks_exported_histories_without_a_report(self):
+        history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
+        self.change_manifest(self.other, workflow_environment="time-skipping-v2")
+        with self.assertRaisesRegex(ValueError, "requires local-server histories"):
+            history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
+
+    def test_fresh_rejects_empty_export(self):
+        empty = self.root / "empty"
+        empty.mkdir()
+        with self.assertRaisesRegex(ValueError, "No history cases"):
+            history_ci.check_fresh(empty, version=VERSION, revision=REVISION)
+
+    def test_append_and_rerun_without_normalization_version(self):
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 4
+        )
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 0
+        )
+        retained = self.destination / self.local.relative_to(self.source)
+        self.assertEqual(
+            (retained / "manifest.json").read_bytes(),
+            (self.local / "manifest.json").read_bytes(),
+        )
+
     def test_append_and_rerun_keep_first_normalized_representative(self):
+        self.change_manifest(self.local, normalization_version=1)
         self.assertEqual(
             history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 4
         )
@@ -90,6 +116,12 @@ class HistoryWorkflowTests(unittest.TestCase):
             history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 0
         )
         retained = self.destination / self.local.relative_to(self.source)
+        self.assertEqual(
+            json.loads((retained / "manifest.json").read_text())[
+                "normalization_version"
+            ],
+            1,
+        )
         self.assertEqual(
             json.loads((retained / "manifest.json").read_text())["workflow_id"],
             "first-run",
@@ -143,6 +175,106 @@ class HistoryWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Symlinks"):
             history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
         self.assertFalse(self.destination.exists())
+
+    def plan(self, folder, previous, origin="baseline"):
+        root = self.source if origin == "source" else self.destination
+        decision = {
+            "digest": history_ci.case_digest(folder),
+            "representative": {
+                "origin": origin,
+                "path": previous.relative_to(root).as_posix(),
+                "digest": history_ci.case_digest(previous),
+            },
+        }
+        (self.source / "deduplication.json").write_text(
+            json.dumps(
+                {
+                    "version": 2,
+                    "duplicates": {
+                        folder.relative_to(self.source).as_posix(): decision
+                    },
+                }
+            )
+        )
+
+    def older_representative(self):
+        previous = self.destination / "1.0" / ("b" * 64) / ("c" * 64)
+        shutil.copytree(self.local, previous)
+        return previous
+
+    def test_append_uses_baseline_plan_without_loading_sdk(self):
+        previous = self.older_representative()
+        self.plan(self.local, previous)
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 2
+        )
+        self.assertFalse(
+            (self.destination / self.local.relative_to(self.source)).exists()
+        )
+        self.assertTrue((previous / "history.json").exists())
+
+    def test_append_rejects_plan_from_python_comparator(self):
+        path = self.source / "deduplication.json"
+        path.write_text(json.dumps({"version": 1, "duplicates": {}}))
+        with self.assertRaisesRegex(ValueError, "Unsupported deduplication plan"):
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
+        self.assertFalse(self.destination.exists())
+
+    def test_changed_baseline_keeps_fresh_case(self):
+        previous = self.older_representative()
+        self.plan(self.local, previous)
+        (previous / "history.json").write_text('{"changed":true}')
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 4
+        )
+
+    def test_all_cases_can_be_covered_by_baseline(self):
+        decisions = {}
+        for folder, digit in ((self.local, "4"), (self.other, "5")):
+            previous = self.destination / "1.0" / ("b" * 64) / (digit * 64)
+            shutil.copytree(folder, previous)
+            self.plan(folder, previous)
+            decisions.update(
+                json.loads((self.source / "deduplication.json").read_text())[
+                    "duplicates"
+                ]
+            )
+        (self.source / "deduplication.json").write_text(
+            json.dumps({"version": 2, "duplicates": decisions})
+        )
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 0
+        )
+        self.assertFalse((self.destination / VERSION).exists())
+
+    def test_changed_input_invalidates_plan_before_writes(self):
+        previous = self.older_representative()
+        self.plan(self.local, previous)
+        (self.local / "history.json").write_text('{"changed":true}')
+        with self.assertRaisesRegex(ValueError, "input changed"):
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
+        self.assertFalse((self.destination / VERSION).exists())
+
+    def test_append_deduplicates_same_batch_using_retained_case(self):
+        third = self.make_case("local", "3")
+        self.plan(third, self.local, "source")
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 4
+        )
+        self.assertFalse((self.destination / third.relative_to(self.source)).exists())
+
+    def test_plan_cannot_reference_another_directory(self):
+        previous = self.older_representative()
+        self.plan(self.local, previous)
+        path = self.source / "deduplication.json"
+        data = json.loads(path.read_text())
+        data["duplicates"][self.local.relative_to(self.source).as_posix()][
+            "representative"
+        ]["path"] = "../../../outside"
+        path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "representative"):
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION)
+        self.assertFalse((self.destination / VERSION).exists())
 
     def test_fetch_only_missing_source_revisions(self):
         completed = subprocess.CompletedProcess

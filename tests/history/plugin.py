@@ -49,7 +49,8 @@ def pytest_configure(config: pytest.Config) -> None:
     if directory:
         try:
             config.stash[_CORPUS] = Corpus(
-                Path(directory).resolve(), Path(str(config.rootpath))
+                Path(directory).resolve(),
+                Path(str(config.rootpath)),
             )
         except (ValueError, subprocess.CalledProcessError) as err:
             raise pytest.UsageError(str(err)) from err
@@ -58,19 +59,18 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_makereport(item: pytest.Item):
     outcome = yield
-    if _COLLECTOR not in item.stash:
+    marker = item.get_closest_marker("export_history")
+    if _CORPUS not in item.config.stash or marker is None:
         return
     report = outcome.get_result()
     reports = item.stash.setdefault(_REPORTS, {})
     reports[report.when] = report
     if report.when == "teardown":
-        collector = item.stash[_COLLECTOR]
-        del item.stash[_COLLECTOR]
+        collector = item.stash.get(_COLLECTOR, None)
         del item.stash[_REPORTS]
-        if not all(
-            phase in reports and reports[phase].passed
-            for phase in ("setup", "call", "teardown")
-        ):
+        if any(not phase.passed for phase in reports.values()):
+            return
+        if collector is None or not {"setup", "call", "teardown"} <= reports.keys():
             return
         try:
             collector.publish(item.config.stash[_CORPUS])
@@ -98,6 +98,7 @@ class HistoryCollector:
         self.factory_path = factory_reference(factory)
         inspect.signature(factory).bind()
         self.environment = environment
+        self.server_environments: dict[str, str] = {}
         self.executions: dict[Execution, temporalio.service.ServiceClient] = {}
         self.histories: dict[Execution, temporalio.client.WorkflowHistory] = {}
         self.frozen: set[Execution] = set()
@@ -183,8 +184,22 @@ class HistoryCollector:
                         )
                 pending.extend(key for key in self.executions if key not in visited)
 
+    def track_server(self, env: temporalio.testing._workflow._HasAServer) -> None:
+        target = env.client.service_client.config.target_host
+        if env.supports_time_skipping_v1:
+            self.server_environments[target] = "time-skipping-v1"
+        elif env.supports_time_skipping_v2:
+            self.server_environments[target] = "time-skipping-v2"
+        else:
+            self.server_environments[target] = "local"
+
     def publish(self, corpus: Corpus) -> None:
+        if self.histories.keys() != self.executions.keys():
+            raise ValueError("Not every observed execution has a captured history")
         for execution, history in self.histories.items():
+            environment = self.server_environments.get(
+                execution.target, self.environment
+            )
             # Replayer needs a completed task; unprocessed starts have no
             # durable workflow commands and can otherwise wait indefinitely.
             if not has_replayable_workflow_task(history.events):
@@ -202,7 +217,7 @@ class HistoryCollector:
                 sdk_version=temporalio.service.__version__,
                 test_id=self.test_id,
                 factory=self.factory_path,
-                environment=self.environment,
+                environment=environment,
                 namespace=execution.namespace,
                 workflow_id=execution.workflow_id,
                 run_id=execution.run_id,
@@ -242,6 +257,7 @@ async def _export_test_histories(  # pyright: ignore[reportUnusedFunction]
     )
     request.node.stash[_COLLECTOR] = collector
     rpc_call = temporalio.service._BridgeServiceClient._rpc_call
+    init_server = temporalio.testing._workflow._HasAServer.__init__
     shutdown = temporalio.testing._workflow._HasAServer.shutdown
 
     async def collect_rpc(
@@ -293,6 +309,7 @@ async def _export_test_histories(  # pyright: ignore[reportUnusedFunction]
         env: temporalio.testing._workflow._HasAServer,
     ) -> None:
         target = env.client.service_client.config.target_host
+        collector.track_server(env)
         try:
             await collector.capture(target)
         finally:
@@ -301,8 +318,19 @@ async def _export_test_histories(  # pyright: ignore[reportUnusedFunction]
             key for key in collector.histories if key.target == target
         )
 
+    def track_server(
+        env: temporalio.testing._workflow._HasAServer,
+        client: temporalio.client.Client,
+        server: Any,
+    ) -> None:
+        init_server(env, client, server)
+        collector.track_server(env)
+
     monkeypatch.setattr(
         temporalio.service._BridgeServiceClient, "_rpc_call", collect_rpc
+    )
+    monkeypatch.setattr(
+        temporalio.testing._workflow._HasAServer, "__init__", track_server
     )
     monkeypatch.setattr(
         temporalio.testing._workflow._HasAServer, "shutdown", collect_before_shutdown

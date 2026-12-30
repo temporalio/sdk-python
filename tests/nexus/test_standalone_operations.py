@@ -834,9 +834,6 @@ async def test_id_conflict_policy_use_existing(
         assert first_result.value == second_result.value
 
 
-@pytest.mark.export_history(
-    replay_factory=make_blocking_handler_workflow_history_replayer
-)
 async def test_id_conflict_policy_fail(client: Client, env: WorkflowEnvironment):
     """Start op, re-start with FAIL, verify raises NexusOperationAlreadyStartedError."""
     if env.supports_time_skipping_v1:

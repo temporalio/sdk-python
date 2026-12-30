@@ -178,7 +178,7 @@ def _publish_directory(destination: Path, files: Mapping[str, bytes]) -> bool:
 
 class Corpus:
     def __init__(self, directory: Path, source_root: Path) -> None:
-        self.directory = directory
+        self.directory = directory.resolve()
         self.source_root = source_root.resolve()
         self.source_revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD^{commit}"],
@@ -250,9 +250,7 @@ class Corpus:
             "replay_factory": factory,
             "workflow_environment": environment,
             "source_revision": self.source_revision,
-            "normalization_version": NORMALIZATION_VERSION,
         }
-        fingerprint = history_fingerprint(history)
         files: dict[str, bytes] = {}
         storage: dict[str, Any] = {"version": 1, "drivers": {}}
         if in_memory_storage:
@@ -263,7 +261,16 @@ class Corpus:
                     filename = f"payloads/{checksum}.payload"
                     files[filename] = data
                     entries[key] = {"file": filename, "sha256": checksum}
-            fingerprint = digest({"history": fingerprint, "in_memory_storage": storage})
+        fingerprint = digest(
+            {
+                "history": history,
+                "in_memory_storage": storage,
+                "namespace": namespace,
+                "workflow_id": workflow_id,
+                "run_id": run_id,
+                "closed": closed,
+            }
+        )
         manifest = {
             "schema_version": SCHEMA_VERSION,
             **recipe,
@@ -285,7 +292,5 @@ class Corpus:
                 "history.json": canonical_json(history).encode(),
             }
         )
-        return _publish_directory(
-            self.directory / sdk_version / digest(recipe) / fingerprint,
-            files,
-        )
+        destination = self.directory / sdk_version / digest(recipe) / fingerprint
+        return _publish_directory(destination, files)

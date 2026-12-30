@@ -55,6 +55,10 @@ Without `-m export_history`, unmarked tests still run but do not export. You
 can also set `TEMPORAL_TEST_HISTORY_DIR` instead of using `--export-histories`.
 The output is local; collecting cases does not publish them.
 
+Leave tests that require a dedicated time-skipping environment unmarked.
+CI and release collect local-server cases; tests that also work on a local
+server can opt in without changing how they run in the time-skipping suite.
+
 Opt-ins exclude tests that create no executions, deliberately cause
 nondeterminism or deadlocks, rely on mutable process-global workflow state,
 or switch between incompatible implementations/configurations for one
@@ -91,26 +95,86 @@ The CLI option takes precedence over the environment variable. Normal runs do
 not collect histories or validate factories. Export failures fail the test run;
 they are not silently treated as missing coverage.
 
+Export keys each recipe by the raw history, execution identity, and replay
+sidecars. Only exact repeats share a directory; normalization and structural
+comparison cannot remove a recording before replay.
+
+A marked test can pass without exporting a history. CI checks the exported
+cases directly, and source analysis runs only during publication planning.
+
+## Deduplicate histories for publication
+
+After replay validation, publication requires both a structural fingerprint
+from Core and matching Python provenance. CI builds the `core-history` CLI
+from the exact `sdk-rust` commit pinned in
+[setup-core-history](../../.github/actions/setup-core-history/action.yml).
+For local use, check out that commit in `sdk-rust` and run
+`cargo build --release --locked -p core-history --bin core-history` there.
+Use the same executable for both corpora:
+
+```sh
+uv run python -m tests.history.dedup /path/to/new-cases \
+  --against /path/to/sdk-history-corpus/python \
+  --core-history /path/to/sdk-rust/target/release/core-history \
+  --output /path/to/new-cases/deduplication.json
+```
+
+The planner passes the original history files to Core. A per-history error or
+unresolved Python source dependency is reported and keeps the case. A missing
+tool or invalid tool response stops planning; there is no Python fallback.
+SDK version, source commit, and test identity do not by themselves distinguish
+otherwise equivalent cases.
+
+Python compares the workflow and replay factory's source dependencies without
+executing them. Module-level calls, expressions, and assertions are compared
+in order, along with their dependencies, even if replay does not read their
+results. A call could have changed another binding. Untracked
+effects, dynamic imports, and unsupported assignments still prevent a match.
+Different wrappers may also prevent a match. Replay environments and the exact
+bytes of archived storage payloads must match, independently of the Core
+fingerprint. Neither history files nor archived payloads are rewritten.
+
+The release planner matches repeated recordings from the same test in a
+replay-validated batch before running source analysis on each repeat. The test
+ID, SDK version, source commit, replay factory, workflow type, server
+environment, Core fingerprint, and archived payloads must all match. The
+first case still goes through source analysis for comparison with the
+existing corpus and other tests in the batch.
+
+Existing published cases are never automatically removed.
+Cases listed in the SDK's expected-replay-failure policy are not used as baseline
+representatives for fresh cases.
+
+To inspect possible duplicates without changing the corpus:
+
+```sh
+uv run python -m tests.history.dedup /path/to/corpus \
+  --core-history /path/to/sdk-rust/target/release/core-history \
+  --output /tmp/duplicates.json
+```
+
 ## Corpus format
 
 ```text
 corpus/
   <producing-sdk-version>/
     <recipe-id>/
-      <history-fingerprint>/
+      <case-id>/
         manifest.json
         history.json
 ```
 
 `history.json` is unmodified Temporal history JSON. `manifest.json` records:
 
-- Schema and normalization versions.
+- Manifest schema version.
 - Producing SDK version and workflow environment.
 - Parametrized pytest test ID and replay factory import path.
 - Full SDK Git commit ID identifying the test sources (`source_revision`).
 - Namespace, workflow type, workflow ID, concrete run ID, and whether the execution
   was closed.
-- The normalized history fingerprint.
+- The history fingerprint used as the case ID. New exports derive it from the
+  raw history, execution identity, and storage references; older cases retain
+  their original IDs and `normalization_version` metadata.
 - For in-memory external storage, an optional `in_memory_storage` index mapping
   driver names and original claim keys to payload files and SHA-256 checksums.
 
@@ -139,18 +203,7 @@ S3 and GCS payload capture and restoration are not supported.
 Manifests use schema version 2. Test code is resolved from `source_revision` in
 the SDK repository.
 
-Repeated runs append distinct cases within the same SDK version, source commit,
-test case, factory, and workflow environment. Fingerprints normalize event
-timestamps, identities, server task IDs, workflow/run/namespace/request IDs, task
-queue names, auto-reset-point timestamps, recorded history byte-size counters,
-and the server's initial workflow-task backoff. Identifier relationships are
-preserved, and SDK flag lists are sorted.
-Payload contents and metadata, event ordering, event references, command
-durations, failures, worker version metadata, and SDK replay flag values are
-retained. Deduplication is conservative, not a proof of behavioral equivalence;
-workflows can observe some normalized values. Normalization rules are versioned.
-
-Each case is published as a complete immutable directory.
+Each case is written as a complete immutable directory.
 There is no shared manifest to race over: local xdist workers can contribute to
 the same directory, and the first representative of a duplicate wins. Distinct
 checkouts or machines should collect locally, then combine their immutable
@@ -159,7 +212,7 @@ was killed during export.
 
 This layout can be committed to a separate Git repository. Release tags there
 can preserve immutable corpus snapshots while subsequent commits grow the
-development corpus.
+corpus.
 
 ## CI and releases
 
@@ -197,11 +250,18 @@ the checkout's SDK cannot silently replace the wheel. Missing exports,
 provenance mismatches, and unexpected replay failures stop the corpus update.
 They do not block PyPI publication or GitHub release-draft creation.
 
-After history validation and the PyPI smoke test pass, the publisher opens or
-updates a PR from `python-histories/<version>` in the corpus repository. Existing cases
-are not rewritten or removed. Review and merge the corpus PR there; the next
-SDK run picks it up automatically, without an SDK pin update. Validated cases
-remain available as a workflow artifact for 90 days.
+Both CI and release require at least one fresh local history from the expected
+SDK source commit and use `--require-all` so a skipped or failed replay does
+not pass validation. After release replay succeeds, the workflow saves the
+fresh cases and a deduplication plan as an artifact for 90 days.
+
+After the PyPI smoke test passes, the publisher uses the plan to propose a PR
+from `python-histories/<version>` in the corpus repository. It checks the
+validated case bytes again. If a matching case changed or was removed from the
+repository in the meantime, the fresh case is appended instead. If every
+case is already represented, no PR is needed. The publisher never loads SDK
+test code with its App token or commits the plan. Review and merge the corpus
+PR there; the next SDK run picks it up without a pin update.
 
 ### Publisher setup
 
@@ -251,7 +311,8 @@ Those must pass without exceptions on their producing SDK/runtime.
 
 ## Replay
 
-With the candidate SDK available in the current Python environment:
+Replay uses the SDK installed in the Python environment running the command and
+loads each case's workflow and factory code from its recorded `source_revision`:
 
 ```sh
 uv run python -m tests.history.replay /path/to/corpus
@@ -274,7 +335,7 @@ command fail.
 
 The SDK repository must contain every recorded commit. The runner reads test
 sources from those Git commits into temporary directories, then starts worker
-interpreters for each commit. Each imports the candidate SDK first, loads the
+interpreters for each commit. Each imports the installed SDK first, loads the
 committed factories and workflow code, and replays histories independently. A parent's
 replay does not replay its children.
 Within each commit, cases sharing a factory use one factory invocation and one

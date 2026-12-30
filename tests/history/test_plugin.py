@@ -14,7 +14,12 @@ def test_history_plugin_lifecycle(tmp_path: Path) -> None:
     (source / "tests/__init__.py").write_text("")
     (package / "__init__.py").write_text("")
     (source / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
-    for name in ("plugin.py", "corpus.py", "replay.py", "in_memory_storage.py"):
+    for name in (
+        "plugin.py",
+        "corpus.py",
+        "replay.py",
+        "in_memory_storage.py",
+    ):
         (package / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     (source / "pyproject.toml").write_text("""
 [tool.pytest.ini_options]
@@ -53,6 +58,9 @@ async def fake_rpc(self, rpc, req, *args, **kwargs):
                 start_workflow=api.StartWorkflowExecutionResponse(run_id="run-multi"))
         ])
     if rpc == "get_workflow_execution_history":
+        assert req.execution.workflow_id != "unmarked", "Captured an unmarked test"
+        if req.execution.workflow_id == "capture-failed":
+            return api.GetWorkflowExecutionHistoryResponse()
         assert self.config.target_host not in unavailable, "Fetched after shutdown/delete"
         fetches[self.config.target_host] = fetches.get(self.config.target_host, 0) + 1
         events = temporalio.client.WorkflowHistory.from_json("workflow", {
@@ -94,10 +102,13 @@ async def start(name, method="start_workflow_execution"):
         request_type(namespace="default", workflow_id=name))
     return service
 
-async def stop(service):
+async def stop(service, time_skipping=False):
     async def shutdown():
         unavailable.add(service.config.target_host)
-    env = temporalio.testing._workflow._HasAServer(
+    class TimeSkipping(temporalio.testing._workflow._HasAServer):
+        supports_time_skipping_v2 = True
+    env_type = TimeSkipping if time_skipping else temporalio.testing._workflow._HasAServer
+    env = env_type(
         temporalio.client.Client(service, namespace="default"),
         SimpleNamespace(shutdown=shutdown))
     await env.shutdown()
@@ -120,6 +131,14 @@ async def test_pass():
 @eligible
 async def test_unprocessed():
     await start("unprocessed")
+
+@eligible
+async def test_no_start():
+    pass
+
+@eligible
+async def test_time_skipping():
+    await stop(await start("time-skipping"), time_skipping=True)
 
 async def test_unmarked():
     await start("unmarked")
@@ -165,6 +184,10 @@ async def test_update_with_start():
             api.ExecuteMultiOperationRequest.Operation(
                 start_workflow=api.StartWorkflowExecutionRequest(workflow_id="multi"))
         ]))
+
+@eligible
+async def test_capture_failure():
+    await start("capture-failed")
 
 @eligible
 async def test_fail():
@@ -245,13 +268,26 @@ async def test_invalid_factory():
         )
 
     directory = tmp_path / "corpus"
-    result = run_pytest(f"--export-histories={directory}")
+    result = run_pytest(
+        "-p",
+        "xdist.plugin",
+        "-n",
+        "2",
+        "-rA",
+        f"--export-histories={directory}",
+    )
     assert result.returncode == 1, result.stdout + result.stderr
+    assert "FileNotFoundError" not in result.stderr
+    for name in ("test_no_start", "test_unprocessed", "test_unmarked"):
+        assert f"PASSED tests/test_sample.py::{name}" in result.stdout
+    assert "ERROR tests/test_sample.py::test_capture_failure" in result.stdout
+    assert "Empty history for Execution" in result.stdout
     manifests = [
         json.loads(path.read_text()) for path in directory.glob("*/*/*/manifest.json")
     ]
     assert {manifest["test_id"] for manifest in manifests} == {
         "tests/test_sample.py::test_pass",
+        "tests/test_sample.py::test_time_skipping",
         "tests/test_sample.py::test_shutdown",
         "tests/test_sample.py::test_delete",
         "tests/test_sample.py::test_delete_failure",
@@ -259,6 +295,11 @@ async def test_invalid_factory():
         "tests/test_sample.py::test_reset",
         "tests/test_sample.py::test_update_with_start",
     }, result.stdout + result.stderr
+    assert {
+        manifest["test_id"]
+        for manifest in manifests
+        if manifest["workflow_environment"] == "time-skipping-v2"
+    } == {"tests/test_sample.py::test_time_skipping"}
     assert all(not manifest["closed"] for manifest in manifests)
     assert all(
         manifest["replay_factory"] == "tests.test_sample:make_replayer"
