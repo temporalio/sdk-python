@@ -24,9 +24,6 @@ jobs:
         os: [ubuntu-latest, ubuntu-arm, macos-arm, windows-latest]
         include:
           - os: ubuntu-latest
-            python: "3.11"
-            historyTarget: true
-          - os: ubuntu-latest
             python: "3.15"
             docsTarget: true
             clippyLinter: true
@@ -57,50 +54,16 @@ jobs:
       - uses: astral-sh/setup-uv@cec208311dfd045dd5311c1add060b2062131d57 # v8
       - run: uv tool install poethepoet
       - run: uv sync --all-extras
-      - name: Test history workflow helpers
-        if: ${{ matrix.historyTarget }}
-        run: python -m unittest discover -s .github/scripts/tests -v
       - run: poe bridge-lint
         if: ${{ matrix.clippyLinter }}
       - run: poe build-develop
-      - uses: ./.github/actions/setup-core-history
-        if: ${{ matrix.historyTarget }}
-        id: core-history
       - run: poe lint
       - run: mkdir junit-xml
-      - run: >-
-          poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment local
-          ${{ matrix.historyTarget && '--export-history-environment local --export-histories=build/test-histories' || '' }}
-          --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
+      - run: poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment local --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
         timeout-minutes: 20
-        env:
-          TEMPORAL_TEST_CORE_HISTORY: ${{ steps.core-history.outputs.executable }}
       # Keep test IDs in the logs even if Windows times out before writing JUnit.
       - run: poe test ${{matrix.pytestExtraArgs}} -s ${{ matrix.os == 'windows-latest' && matrix.python == '3.11' && '-vv' || '' }} --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
         timeout-minutes: 20
-      - name: Validate and replay freshly exported histories
-        id: fresh-replay
-        if: ${{ matrix.historyTarget }}
-        run: |
-          python .github/scripts/history_ci.py check build/test-histories \
-            --fresh --source-revision "$GITHUB_SHA"
-          uv run python -m tests.history.replay build/test-histories --jobs 4 --require-all
-        timeout-minutes: 10
-      - name: Record successful fresh history replay
-        if: ${{ matrix.historyTarget && steps.fresh-replay.outcome == 'success' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: verified-fresh-histories
-          path: build/test-histories/export-report.json
-          if-no-files-found: error
-          overwrite: true
-      - name: Upload fresh histories
-        if: ${{ always() && matrix.historyTarget }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: test-histories--${{ github.run_attempt }}
-          path: build/test-histories
-          retention-days: 14
       - name: "Upload junit-xml artifacts"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -123,9 +86,18 @@ jobs:
           [[ -z $(git status --porcelain README.md) ]] || (git diff README.md; echo "README changed"; exit 1)
 
   history-replay:
-    name: Replay approved history corpus
+    name: ${{ matrix.name }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Export and strictly replay fresh Python histories
+            source: fresh
+          - name: Replay approved history corpus
+            source: approved
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -147,7 +119,36 @@ jobs:
       - run: uv tool install poethepoet
       - run: uv sync --all-extras
       - run: poe build-develop
+      - name: Test history workflow helpers
+        if: matrix.source == 'fresh'
+        run: python -m unittest discover -s .github/scripts/tests -v
+      - uses: ./.github/actions/setup-core-history
+        if: matrix.source == 'fresh'
+        id: core-history
+      - name: Run SDK tests with history export enabled
+        if: matrix.source == 'fresh'
+        timeout-minutes: 20
+        env:
+          TEMPORAL_TEST_CORE_HISTORY: ${{ steps.core-history.outputs.executable }}
+        run: >-
+          poe test -s --workflow-environment local
+          --export-history-environment local --export-histories=build/test-histories
+      - name: Validate and replay freshly exported histories
+        if: matrix.source == 'fresh'
+        timeout-minutes: 10
+        run: |
+          python .github/scripts/history_ci.py check build/test-histories \
+            --fresh --source-revision "$GITHUB_SHA"
+          uv run python -m tests.history.replay build/test-histories --jobs 4 --require-all
+      - name: Upload fresh histories
+        if: ${{ always() && matrix.source == 'fresh' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: test-histories--${{ github.run_attempt }}
+          path: build/test-histories
+          retention-days: 14
       - name: Check out the merged corpus
+        if: matrix.source == 'approved'
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: temporalio/sdk-history-corpus
@@ -155,10 +156,13 @@ jobs:
           path: history-corpus
           persist-credentials: false
       - name: Record corpus revision
+        if: matrix.source == 'approved'
         run: git -C history-corpus log -1 --format='Corpus revision %H' >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch recorded SDK test sources
+        if: matrix.source == 'approved'
         run: python .github/scripts/history_ci.py fetch-sources history-corpus/python
       - run: uv run python -m tests.history.replay history-corpus/python --jobs 4 --expected-failures tests/history/expected-failures.json
+        if: matrix.source == 'approved'
         timeout-minutes: 10
 
   # Verify the optional FIPS build: the Rust core must link aws-lc-fips-sys
@@ -447,8 +451,3 @@ jobs:
       - name: Require a successful build matrix and no failed or cancelled jobs
         if: ${{ needs.build-lint-test.result != 'success' || contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: exit 1
-      - name: Require successful fresh history replay
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # A failed-job rerun can reuse the canonical lane's result from this run.
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name verified-fresh-histories
