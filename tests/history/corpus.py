@@ -13,10 +13,7 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    from tests.history.dedup import Equivalence
+from typing import Any
 
 from google.protobuf.descriptor import Descriptor
 
@@ -187,7 +184,6 @@ class Corpus:
         self.directory = directory.resolve()
         self.source_root = source_root.resolve()
         self.counts: collections.Counter[str] = collections.Counter()
-        self._analysis: Equivalence | None = None
         self.source_revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD^{commit}"],
             cwd=self.source_root,
@@ -303,23 +299,6 @@ class Corpus:
             }
         )
         destination = self.directory / sdk_version / digest(recipe) / fingerprint
-        from tests.history.dedup import Equivalence
-
-        if self._analysis is None:
-            self._analysis = Equivalence(self.source_root)
-        # Analyze for reporting, but keep structural variants until replay
-        # validation has run. Publication owns all structural deduplication.
-        self._analysis.source_key(manifest)
         added = _publish_directory(destination, files)
         self.counts["retained" if added else "exact_duplicates"] += 1
         return destination, added
-
-    def report(self) -> dict[str, Any]:
-        return {
-            "counts": dict(self.counts),
-            "analysis": (
-                self._analysis.report()
-                if self._analysis is not None
-                else {"unresolved_reasons": {}, "unresolved_cases": []}
-            ),
-        }

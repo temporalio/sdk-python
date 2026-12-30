@@ -91,17 +91,16 @@ Export keys each recipe by the raw history, execution identity, and replay
 sidecars. Only exact repeats share a directory; normalization and structural
 comparison cannot remove a recording before replay.
 
-Each export writes `export-report.json` and prints a terminal summary. The report
-totals captures across pytest workers and lists unresolved static-analysis
-comparisons, which never discard cases. A marked test can pass without exporting
-a history.
+Each export writes `export-report.json` and prints a terminal summary of capture
+counts across pytest workers. Source analysis runs only during publication
+planning. A marked test can pass without exporting a history.
 
-PR and release capture both select `-m export_history` and export local-server
-histories. PR capture runs the selected tests in the parallel checkout suite
-and runs the unmarked tests separately. Release capture runs the same selection
-serially using the installed release wheel. Both require a nonempty set of local
-histories from the expected source commit and replay every export using
-`--require-all` before any publication comparison.
+The canonical Linux/Python 3.11 CI lane enables export in its ordinary parallel
+local-server test run. Only marked tests can contribute histories, and the
+separate time-skipping run does not export. Release capture selects
+`-m export_history` and runs serially using the installed release wheel. Both
+require a nonempty set of local histories from the expected source commit and
+replay every export using `--require-all` before any publication comparison.
 
 ### Publication
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import collections
 import inspect
 import json
 import os
@@ -30,7 +29,6 @@ from tests.history.replay import has_replayable_workflow_task
 _REPORTS = pytest.StashKey[dict[str, pytest.TestReport]]()
 _COLLECTOR = pytest.StashKey["HistoryCollector"]()
 _CORPUS = pytest.StashKey[Corpus]()
-_EXPORT_REPORTS = pytest.StashKey[list[dict[str, Any]]]()
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -54,7 +52,6 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     directory = config.getoption("--export-histories")
     if directory:
-        config.stash[_EXPORT_REPORTS] = []
         try:
             config.stash[_CORPUS] = Corpus(
                 Path(directory).resolve(),
@@ -65,41 +62,27 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 @pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node: Any, error: Any) -> None:
-    if error is not None and not hasattr(node, "workeroutput"):
+def pytest_testnodedown(node: Any) -> None:
+    if _CORPUS not in node.config.stash:
         return
-    report = node.workeroutput.get("history_export_report")
-    if report is not None:
-        node.config.stash[_EXPORT_REPORTS].append(report)
+    counts = getattr(node, "workeroutput", {}).get("history_export_counts")
+    if counts is not None:
+        node.config.stash[_CORPUS].counts.update(counts)
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:
     config = session.config
     if _CORPUS not in config.stash:
         return
-    report = config.stash[_CORPUS].report()
+    corpus = config.stash[_CORPUS]
     workeroutput = getattr(config, "workeroutput", None)
     if workeroutput is not None:
-        workeroutput["history_export_report"] = report
+        workeroutput["history_export_counts"] = dict(corpus.counts)
         return
-    reports = [report, *config.stash[_EXPORT_REPORTS]]
-    counts: collections.Counter[str] = collections.Counter()
-    reasons: collections.Counter[str] = collections.Counter()
-    unresolved = []
-    for entry in reports:
-        counts.update(entry["counts"])
-        reasons.update(entry["analysis"]["unresolved_reasons"])
-        unresolved.extend(entry["analysis"]["unresolved_cases"])
-    combined = {
-        "version": 1,
-        "counts": dict(counts),
-        "unresolved_reasons": dict(reasons),
-        "unresolved_cases": unresolved,
-    }
-    directory = config.stash[_CORPUS].directory
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "export-report.json").write_text(
-        json.dumps(combined, sort_keys=True, indent=2) + "\n"
+    report = {"version": 1, "counts": dict(corpus.counts)}
+    corpus.directory.mkdir(parents=True, exist_ok=True)
+    (corpus.directory / "export-report.json").write_text(
+        json.dumps(report, sort_keys=True, indent=2) + "\n"
     )
 
 
@@ -107,17 +90,16 @@ def pytest_terminal_summary(terminalreporter: Any) -> None:
     config = terminalreporter.config
     if _CORPUS not in config.stash or hasattr(config, "workeroutput"):
         return
-    path = config.stash[_CORPUS].directory / "export-report.json"
-    report = json.loads(path.read_text())
+    corpus = config.stash[_CORPUS]
     terminalreporter.section("History export")
     terminalreporter.write_line(
-        f"{report['counts'].get('candidates', 0)} candidates; "
-        f"{report['counts'].get('retained', 0)} retained; "
-        f"{report['counts'].get('exact_duplicates', 0)} exact repeats"
+        f"{corpus.counts['candidates']} candidates; "
+        f"{corpus.counts['retained']} retained; "
+        f"{corpus.counts['exact_duplicates']} exact repeats"
     )
-    for reason, count in sorted(report["unresolved_reasons"].items()):
-        terminalreporter.write_line(f"Kept unresolved ({count} comparisons): {reason}")
-    terminalreporter.write_line(f"Export report: {path}")
+    terminalreporter.write_line(
+        f"Export report: {corpus.directory / 'export-report.json'}"
+    )
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)

@@ -413,7 +413,7 @@ def test_collection_preserves_variants_across_tests_runs_and_versions(
     assert not corpus.add(**options())[1]
     paths = list(output.glob("*/*/*/manifest.json"))
     assert len(paths) == 3
-    assert corpus.report()["counts"] == {
+    assert corpus.counts == {
         "candidates": 3,
         "retained": 2,
         "exact_duplicates": 1,
@@ -431,7 +431,7 @@ def test_publication_plan_deduplicates_within_a_release(
     corpus = Corpus(source, repository)
     assert corpus.add(**options())[1]
     assert corpus.add(**options("two"))[1]
-    assert corpus.report()["counts"] == {"candidates": 2, "retained": 2}
+    assert corpus.counts == {"candidates": 2, "retained": 2}
     assert len(list(source.glob("*/*/*/manifest.json"))) == 2
     output = source / "deduplication.json"
     publication_plan(repository, source, baseline, output, core_history)

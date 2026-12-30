@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,49 +12,33 @@ from tests.history import plugin
 
 
 def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
-    def report(count: int) -> dict:
-        return {
-            "counts": {"candidates": count, "retained": count},
-            "analysis": {
-                "unresolved_reasons": {"unsupported local import": count},
-                "unresolved_cases": [
-                    {"test_id": f"test_{count}", "reason": "unsupported local import"}
-                ],
-            },
-        }
-
     config = SimpleNamespace(
-        stash={
-            plugin._CORPUS: SimpleNamespace(
-                directory=tmp_path, report=lambda: report(0)
-            ),
-            plugin._EXPORT_REPORTS: [],
-        }
+        stash={plugin._CORPUS: SimpleNamespace(directory=tmp_path, counts=Counter())}
     )
     for count in (1, 2):
         plugin.pytest_testnodedown(
             SimpleNamespace(
-                config=config, workeroutput={"history_export_report": report(count)}
-            ),
-            None,
+                config=config,
+                workeroutput={
+                    "history_export_counts": {"candidates": count, "retained": count}
+                },
+            )
         )
     plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
-    combined = json.loads((tmp_path / "export-report.json").read_text())
-    assert combined["counts"] == {"candidates": 3, "retained": 3}
-    assert combined["unresolved_reasons"] == {"unsupported local import": 3}
-    assert {"test_1", "test_2"} <= {
-        case["test_id"] for case in combined["unresolved_cases"]
+    assert json.loads((tmp_path / "export-report.json").read_text()) == {
+        "version": 1,
+        "counts": {"candidates": 3, "retained": 3},
     }
 
 
-def test_export_worker_returns_report_without_writing(tmp_path: Path) -> None:
-    report = {"counts": {"retained": 1}}
+def test_export_worker_returns_counts_without_writing(tmp_path: Path) -> None:
+    counts = {"retained": 1}
     config = SimpleNamespace(
-        stash={plugin._CORPUS: SimpleNamespace(report=lambda: report)},
+        stash={plugin._CORPUS: SimpleNamespace(directory=tmp_path, counts=counts)},
         workeroutput={},
     )
     plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
-    assert config.workeroutput["history_export_report"] == report
+    assert config.workeroutput["history_export_counts"] == counts
     assert not list(tmp_path.iterdir())
 
 
@@ -69,7 +54,6 @@ def test_history_plugin_lifecycle(tmp_path: Path) -> None:
         "corpus.py",
         "replay.py",
         "in_memory_storage.py",
-        "dedup.py",
     ):
         (package / name).write_bytes(Path(__file__).with_name(name).read_bytes())
     (source / "pyproject.toml").write_text("""
@@ -109,6 +93,9 @@ async def fake_rpc(self, rpc, req, *args, **kwargs):
                 start_workflow=api.StartWorkflowExecutionResponse(run_id="run-multi"))
         ])
     if rpc == "get_workflow_execution_history":
+        assert req.execution.workflow_id != "unmarked", "Captured an unmarked test"
+        if req.execution.workflow_id == "capture-failed":
+            return api.GetWorkflowExecutionHistoryResponse()
         assert self.config.target_host not in unavailable, "Fetched after shutdown/delete"
         fetches[self.config.target_host] = fetches.get(self.config.target_host, 0) + 1
         events = temporalio.client.WorkflowHistory.from_json("workflow", {
@@ -234,6 +221,10 @@ async def test_update_with_start():
         ]))
 
 @eligible
+async def test_capture_failure():
+    await start("capture-failed")
+
+@eligible
 async def test_fail():
     await stop(await start("failed"))
     assert False
@@ -317,11 +308,16 @@ async def test_invalid_factory():
         "xdist.plugin",
         "-n",
         "2",
+        "-rA",
         "--export-history-environment=local",
         f"--export-histories={directory}",
     )
     assert result.returncode == 1, result.stdout + result.stderr
     assert "FileNotFoundError" not in result.stderr
+    for name in ("test_no_start", "test_unprocessed", "test_unmarked"):
+        assert f"PASSED tests/test_sample.py::{name}" in result.stdout
+    assert "ERROR tests/test_sample.py::test_capture_failure" in result.stdout
+    assert "Empty history for Execution" in result.stdout
     manifests = [
         json.loads(path.read_text()) for path in directory.glob("*/*/*/manifest.json")
     ]
@@ -336,13 +332,10 @@ async def test_invalid_factory():
     }, result.stdout + result.stderr
     assert all(not manifest["closed"] for manifest in manifests)
     export_report = json.loads((directory / "export-report.json").read_text())
-    assert export_report["counts"]["retained"] == len(manifests)
-    assert export_report["unresolved_cases"]
-    assert all(
-        {"test_id", "source_revision", "replay_factory", "workflow_type", "reason"}
-        <= entry.keys()
-        for entry in export_report["unresolved_cases"]
-    )
+    assert export_report == {
+        "version": 1,
+        "counts": {"candidates": len(manifests), "retained": len(manifests)},
+    }
     assert "History export" in result.stdout
     assert all(
         manifest["replay_factory"] == "tests.test_sample:make_replayer"

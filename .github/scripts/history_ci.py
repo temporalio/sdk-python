@@ -296,7 +296,9 @@ def main() -> int:
     check.add_argument("--source-revision")
     check.add_argument("--environment", action="append")
     check.add_argument(
-        "--fresh", action="store_true", help="Require a local export report"
+        "--fresh",
+        action="store_true",
+        help="Require a nonempty export of local-server histories from --source-revision",
     )
     fetch = commands.add_parser("fetch-sources")
     fetch.add_argument("directory", type=Path)

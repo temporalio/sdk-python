@@ -70,20 +70,11 @@ jobs:
       - run: mkdir junit-xml
       - run: >-
           poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment local
-          ${{ matrix.historyTarget && '-m "not export_history"' || '' }}
+          ${{ matrix.historyTarget && '--export-history-environment local --export-histories=build/test-histories' || '' }}
           --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}.xml
         timeout-minutes: 20
         env:
           TEMPORAL_TEST_CORE_HISTORY: ${{ steps.core-history.outputs.executable }}
-      # Keep this selection aligned with release capture; the local pass above
-      # runs the complement so the test matrix does not run these tests twice.
-      - name: Export local-server histories from the checkout
-        if: ${{ matrix.historyTarget }}
-        run: >-
-          poe test -s -m export_history --workflow-environment local
-          --export-history-environment local --export-histories=build/test-histories
-          --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--fresh-histories.xml
-        timeout-minutes: 20
       # Keep test IDs in the logs even if Windows times out before writing JUnit.
       - run: poe test ${{matrix.pytestExtraArgs}} -s ${{ matrix.os == 'windows-latest' && matrix.python == '3.11' && '-vv' || '' }} --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
         timeout-minutes: 20
