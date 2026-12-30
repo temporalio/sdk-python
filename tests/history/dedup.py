@@ -93,6 +93,9 @@ class Module:
                         if isinstance(node, ast.Import)
                         else alias.name
                     )
+                    if local in self.bindings:
+                        # Defaults and decorators can capture an earlier binding.
+                        raise Unresolved(f"rebound import {name}:{local}")
                     if isinstance(node, ast.Import):
                         self.bindings[local] = (
                             "module",

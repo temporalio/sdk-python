@@ -84,10 +84,9 @@ class HistoryWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires local-server histories"):
             history_ci.check_fresh(self.source, version=VERSION, revision=REVISION)
 
-    def test_fresh_rejects_report_without_histories(self):
+    def test_fresh_rejects_empty_export(self):
         empty = self.root / "empty"
         empty.mkdir()
-        (empty / "export-report.json").write_text('{"version": 1, "counts": {}}')
         with self.assertRaisesRegex(ValueError, "No history cases"):
             history_ci.check_fresh(empty, version=VERSION, revision=REVISION)
 

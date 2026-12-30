@@ -99,9 +99,8 @@ Export keys each recipe by the raw history, execution identity, and replay
 sidecars. Only exact repeats share a directory; normalization and structural
 comparison cannot remove a recording before replay.
 
-Each export writes `export-report.json` and prints a terminal summary of capture
-counts across pytest workers. Source analysis runs only during publication
-planning. A marked test can pass without exporting a history.
+A marked test can pass without exporting a history. CI checks the exported
+cases directly, and source analysis runs only during publication planning.
 
 ## Deduplicate histories for publication
 

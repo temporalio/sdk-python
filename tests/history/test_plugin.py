@@ -4,42 +4,7 @@ import json
 import os
 import subprocess
 import sys
-from collections import Counter
 from pathlib import Path
-from types import SimpleNamespace
-
-from tests.history import plugin
-
-
-def test_export_reporting_aggregates_workers(tmp_path: Path) -> None:
-    config = SimpleNamespace(
-        stash={plugin._CORPUS: SimpleNamespace(directory=tmp_path, counts=Counter())}
-    )
-    for count in (1, 2):
-        plugin.pytest_testnodedown(
-            SimpleNamespace(
-                config=config,
-                workeroutput={
-                    "history_export_counts": {"candidates": count, "retained": count}
-                },
-            )
-        )
-    plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
-    assert json.loads((tmp_path / "export-report.json").read_text()) == {
-        "version": 1,
-        "counts": {"candidates": 3, "retained": 3},
-    }
-
-
-def test_export_worker_returns_counts_without_writing(tmp_path: Path) -> None:
-    counts = {"retained": 1}
-    config = SimpleNamespace(
-        stash={plugin._CORPUS: SimpleNamespace(directory=tmp_path, counts=counts)},
-        workeroutput={},
-    )
-    plugin.pytest_sessionfinish(SimpleNamespace(config=config))  # type: ignore[arg-type]
-    assert config.workeroutput["history_export_counts"] == counts
-    assert not list(tmp_path.iterdir())
 
 
 def test_history_plugin_lifecycle(tmp_path: Path) -> None:
@@ -336,12 +301,6 @@ async def test_invalid_factory():
         if manifest["workflow_environment"] == "time-skipping-v2"
     } == {"tests/test_sample.py::test_time_skipping"}
     assert all(not manifest["closed"] for manifest in manifests)
-    export_report = json.loads((directory / "export-report.json").read_text())
-    assert export_report == {
-        "version": 1,
-        "counts": {"candidates": len(manifests), "retained": len(manifests)},
-    }
-    assert "History export" in result.stdout
     assert all(
         manifest["replay_factory"] == "tests.test_sample:make_replayer"
         for manifest in manifests

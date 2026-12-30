@@ -288,6 +288,29 @@ def test_unresolved_code_keeps_case_instead_of_guessing():
     assert "unbound" in report["unresolved_cases"][0]["reason"]
 
 
+def test_rebound_import_keeps_cases_with_early_bound_defaults():
+    texts = setup("def transform(value): return value.upper()")
+    for revision in ("old", "new"):
+        texts[revision, "tests/flows.py"] = WORKFLOW.replace(
+            "@workflow.defn",
+            """
+def apply(value, converter=transform):
+    return converter(value)
+
+from tests.other import transform
+
+@workflow.defn""",
+        ).replace("return transform(value)", "return apply(value)")
+        texts[revision, "tests/other.py"] = "def transform(value): return value"
+
+    e = equivalence(texts)
+    for revision in ("old", "new"):
+        assert e.key(manifest(source_revision=revision), "core-key", {}) is None
+    assert e.report()["unresolved_reasons"] == {
+        "rebound import tests.flows:transform": 2
+    }
+
+
 @pytest.fixture
 def core_history() -> Path:
     executable = os.environ.get("TEMPORAL_TEST_CORE_HISTORY")
@@ -407,17 +430,12 @@ def test_collection_preserves_variants_across_tests_runs_and_versions(
 
     output = tmp_path / "corpus"
     corpus = Corpus(output, repository)
-    assert corpus.add(**options())[1]
-    assert corpus.add(**options("other", test_id="another-test"))[1]
-    assert Corpus(output, repository).add(**options("new", sdk_version="2.0"))[1]
-    assert not corpus.add(**options())[1]
+    assert corpus.add(**options())
+    assert corpus.add(**options("other", test_id="another-test"))
+    assert Corpus(output, repository).add(**options("new", sdk_version="2.0"))
+    assert not corpus.add(**options())
     paths = list(output.glob("*/*/*/manifest.json"))
     assert len(paths) == 3
-    assert corpus.counts == {
-        "candidates": 3,
-        "retained": 2,
-        "exact_duplicates": 1,
-    }
 
 
 def test_publication_plan_deduplicates_within_a_release(
@@ -429,9 +447,8 @@ def test_publication_plan_deduplicates_within_a_release(
     source, baseline = tmp_path / "fresh", tmp_path / "baseline"
     baseline.mkdir()
     corpus = Corpus(source, repository)
-    assert corpus.add(**options())[1]
-    assert corpus.add(**options("two"))[1]
-    assert corpus.counts == {"candidates": 2, "retained": 2}
+    assert corpus.add(**options())
+    assert corpus.add(**options("two"))
     assert len(list(source.glob("*/*/*/manifest.json"))) == 2
     output = source / "deduplication.json"
     publication_plan(repository, source, baseline, output, core_history)
@@ -450,14 +467,14 @@ def test_explicit_baseline_is_not_modified(
     from tests.history.dedup import publication_plan
 
     approved = tmp_path / "approved"
-    assert Corpus(approved, repository).add(**options())[1]
+    assert Corpus(approved, repository).add(**options())
     before = {
         p.relative_to(approved): p.read_bytes()
         for p in approved.rglob("*")
         if p.is_file()
     }
     fresh = tmp_path / "fresh"
-    assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))[1]
+    assert Corpus(fresh, repository).add(**options("new", sdk_version="2.0"))
     plan = tmp_path / "plan.json"
     publication_plan(repository, fresh, approved, plan, core_history)
     assert len(json.loads(plan.read_text())["duplicates"]) == 1
@@ -475,8 +492,8 @@ def test_workers_keep_equivalent_variants_for_validation(
 
     output = tmp_path / "corpus"
     first, second = Corpus(output, repository), Corpus(output, repository)
-    assert first.add(**options())[1]
-    assert second.add(**options("different", test_id="second-worker"))[1]
+    assert first.add(**options())
+    assert second.add(**options("different", test_id="second-worker"))
     assert len(list(output.glob("*/*/*/manifest.json"))) == 2
 
 
@@ -488,8 +505,8 @@ def test_publication_plan_leaves_validated_cases_intact(
 
     baseline = tmp_path / "baseline"
     source = tmp_path / "fresh"
-    assert Corpus(baseline, repository).add(**options())[1]
-    assert Corpus(source, repository).add(**options("new", sdk_version="2.0"))[1]
+    assert Corpus(baseline, repository).add(**options())
+    assert Corpus(source, repository).add(**options("new", sdk_version="2.0"))
     before = {
         p.relative_to(source): p.read_bytes() for p in source.rglob("*") if p.is_file()
     }
@@ -511,7 +528,7 @@ def test_expected_failures_are_not_baseline_representatives(
     from tests.history.dedup import Index
 
     output = tmp_path / "corpus"
-    assert Corpus(output, repository).add(**options())[1]
+    assert Corpus(output, repository).add(**options())
     case = next(output.glob("*/*/*/manifest.json"))
     policy = repository / "tests/history/expected-failures.json"
     policy.parent.mkdir()
@@ -543,21 +560,21 @@ def test_publication_plan_keeps_core_differences_and_unresolved_inputs(
     source = tmp_path / "fresh"
     manual = Corpus(baseline, repository)
     recorded = Corpus(source, repository)
-    assert manual.add(**options())[1]
-    assert recorded.add(**options("equivalent", test_id="equivalent"))[1]
+    assert manual.add(**options())
+    assert recorded.add(**options("equivalent", test_id="equivalent"))
     future = sample_history()
     payload = future["events"][0]["workflowExecutionStartedEventAttributes"]["input"][
         "payloads"
     ][0]
     payload["futureField"] = 1
-    assert recorded.add(**options(history=future, test_id="future field"))[1]
-    assert recorded.add(**options(history=future, test_id="lossy number"))[1]
+    assert recorded.add(**options(history=future, test_id="future field"))
+    assert recorded.add(**options(history=future, test_id="lossy number"))
     assert recorded.add(
         **options(
             test_id="extra event",
             history={"events": [*sample_history()["events"], {"eventId": "2"}]},
         )
-    )[1]
+    )
     cases = {
         json.loads(manifest_path.read_text())["test_id"]: manifest_path.parent
         for manifest_path in source.glob("*/*/*/manifest.json")

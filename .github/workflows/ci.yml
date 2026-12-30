@@ -73,8 +73,7 @@ jobs:
         timeout-minutes: 20
         env:
           TEMPORAL_TEST_CORE_HISTORY: ${{ steps.core-history.outputs.executable }}
-      # Keep test IDs in the logs even if Windows times out before writing JUnit.
-      - run: poe test ${{matrix.pytestExtraArgs}} -s ${{ matrix.os == 'windows-latest' && matrix.python == '3.11' && '-vv' || '' }} --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
+      - run: poe test ${{matrix.pytestExtraArgs}} -s --workflow-environment time-skipping-v2 --junit-xml=junit-xml/${{ matrix.python }}--${{ matrix.os }}--time-skipping-v2.xml
         timeout-minutes: 20
       - name: Validate and replay freshly exported histories
         if: matrix.historyTarget

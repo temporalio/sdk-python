@@ -3082,7 +3082,7 @@ class CustomPayloadConverter(CompositePayloadConverter):
 
 
 @pytest.mark.export_history(
-    replay_factory=make_user_customization_of_default_payload_converter_replayer,
+    replay_factory=make_user_customization_of_default_payload_converter_replayer
 )
 async def test_user_customization_of_default_payload_converter(
     client: Client,

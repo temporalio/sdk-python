@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import os
 import subprocess
 from collections.abc import AsyncIterator, Callable
@@ -55,47 +54,6 @@ def pytest_configure(config: pytest.Config) -> None:
             )
         except (ValueError, subprocess.CalledProcessError) as err:
             raise pytest.UsageError(str(err)) from err
-
-
-@pytest.hookimpl(optionalhook=True)
-def pytest_testnodedown(node: Any) -> None:
-    if _CORPUS not in node.config.stash:
-        return
-    counts = getattr(node, "workeroutput", {}).get("history_export_counts")
-    if counts is not None:
-        node.config.stash[_CORPUS].counts.update(counts)
-
-
-def pytest_sessionfinish(session: pytest.Session) -> None:
-    config = session.config
-    if _CORPUS not in config.stash:
-        return
-    corpus = config.stash[_CORPUS]
-    workeroutput = getattr(config, "workeroutput", None)
-    if workeroutput is not None:
-        workeroutput["history_export_counts"] = dict(corpus.counts)
-        return
-    report = {"version": 1, "counts": dict(corpus.counts)}
-    corpus.directory.mkdir(parents=True, exist_ok=True)
-    (corpus.directory / "export-report.json").write_text(
-        json.dumps(report, sort_keys=True, indent=2) + "\n"
-    )
-
-
-def pytest_terminal_summary(terminalreporter: Any) -> None:
-    config = terminalreporter.config
-    if _CORPUS not in config.stash or hasattr(config, "workeroutput"):
-        return
-    corpus = config.stash[_CORPUS]
-    terminalreporter.section("History export")
-    terminalreporter.write_line(
-        f"{corpus.counts['candidates']} candidates; "
-        f"{corpus.counts['retained']} retained; "
-        f"{corpus.counts['exact_duplicates']} exact repeats"
-    )
-    terminalreporter.write_line(
-        f"Export report: {corpus.directory / 'export-report.json'}"
-    )
 
 
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)

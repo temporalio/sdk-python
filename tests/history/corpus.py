@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import collections
 import errno
 import hashlib
 import importlib
@@ -181,7 +180,6 @@ class Corpus:
     def __init__(self, directory: Path, source_root: Path) -> None:
         self.directory = directory.resolve()
         self.source_root = source_root.resolve()
-        self.counts: collections.Counter[str] = collections.Counter()
         self.source_revision = subprocess.check_output(
             ["git", "rev-parse", "--verify", "HEAD^{commit}"],
             cwd=self.source_root,
@@ -245,8 +243,7 @@ class Corpus:
         history: dict[str, Any],
         closed: bool,
         in_memory_storage: Mapping[str, Mapping[str, bytes]] | None = None,
-    ) -> tuple[Path, bool]:
-        self.counts["candidates"] += 1
+    ) -> bool:
         recipe = {
             "sdk_version": sdk_version,
             "test_id": test_id,
@@ -296,6 +293,4 @@ class Corpus:
             }
         )
         destination = self.directory / sdk_version / digest(recipe) / fingerprint
-        added = _publish_directory(destination, files)
-        self.counts["retained" if added else "exact_duplicates"] += 1
-        return destination, added
+        return _publish_directory(destination, files)
