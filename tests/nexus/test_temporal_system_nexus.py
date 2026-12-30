@@ -20,6 +20,7 @@ import temporalio.exceptions
 import temporalio.nexus.system as nexus_system
 import temporalio.nexus.system.workflow_service as workflow_service
 import temporalio.nexus.system.workflow_service.models as workflow_service_models
+import temporalio.worker
 from temporalio import workflow
 from temporalio.bridge._visitor import PayloadVisitor
 from temporalio.bridge._visitor_functions import VisitorFunctions
@@ -53,6 +54,73 @@ from temporalio.worker import (
 from temporalio.worker._nexus import _NexusPayloadSerializer
 from temporalio.worker._workflow_instance import UnsandboxedWorkflowRunner
 from tests.test_extstore import InMemoryTestDriver
+
+
+def _signal_with_start_storage(
+    namespace: str,
+) -> tuple[ExternalStorage, InMemoryTestDriver]:
+    caller_driver = InMemoryTestDriver("caller")
+    target_driver = InMemoryTestDriver("target")
+    target = StorageDriverWorkflowInfo(
+        namespace=namespace,
+        id="system-nexus-workflow-id",
+        type="test-workflow",
+    )
+    return (
+        ExternalStorage(
+            drivers=[caller_driver, target_driver],
+            driver_selector=lambda context, _: (
+                target_driver if context.target == target else caller_driver
+            ),
+            payload_size_threshold=1,
+        ),
+        target_driver,
+    )
+
+
+def make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer() -> (
+    temporalio.worker.Replayer
+):
+    namespace = "default"
+    storage, _ = _signal_with_start_storage(namespace)
+    return temporalio.worker.Replayer(
+        workflows=[ExternalHandleSignalWithStartWorkflowCaller],
+        namespace=namespace,
+        data_converter=dataclasses.replace(
+            temporalio.converter.default(),
+            payload_codec=RejectOuterSystemNexusCodec(),
+            external_storage=storage,
+        ),
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        interceptors=[TracingWorkflowInterceptor()],
+    )
+
+
+def make_signal_with_start_uses_target_workflow_serialization_context_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ExternalHandleSignalWithStartWorkflowCaller],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=CaptureSystemNexusPayloadContextCodec([])
+        ),
+    )
+
+
+def make_signal_with_start_uses_operation_context_for_converter_and_codec_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ContextSignalWithStartWorkflowCaller],
+        workflow_runner=temporalio.worker.UnsandboxedWorkflowRunner(),
+        data_converter=temporalio.converter.DataConverter(
+            payload_converter_class=ContextPayloadConverterSet,
+            payload_codec=ContextPayloadCodec([]),
+            failure_converter_class=ContextFailureConverter,
+        ),
+    )
+
 
 interceptor_traces: list[tuple[str, object]] = []
 SYSTEM_NEXUS_PAYLOAD_METADATA_KEY = "__temporal_system_payload"
@@ -819,6 +887,9 @@ def test_system_nexus_payload_converter_restores_user_context_on_failure() -> No
 
 
 # Cloud namespaces created by CI do not have the System Nexus dynamic config.
+@pytest.mark.export_history(
+    replay_factory=make_external_workflow_handle_signal_with_start_workflow_uses_system_nexus_replayer
+)
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize("use_default_task_queue", [False, True])
 async def test_external_workflow_handle_signal_with_start_workflow_uses_system_nexus(
@@ -830,24 +901,12 @@ async def test_external_workflow_handle_signal_with_start_workflow_uses_system_n
 
     codec = RejectOuterSystemNexusCodec()
     interceptor_traces.clear()
-    caller_driver = InMemoryTestDriver("caller")
-    target_driver = InMemoryTestDriver("target")
-    target = StorageDriverWorkflowInfo(
-        namespace=env.client.namespace,
-        id="system-nexus-workflow-id",
-        type="test-workflow",
-    )
+    storage, target_driver = _signal_with_start_storage(env.client.namespace)
     caller_config = env.client.config()
     caller_config["data_converter"] = dataclasses.replace(
         temporalio.converter.default(),
         payload_codec=codec,
-        external_storage=ExternalStorage(
-            drivers=[caller_driver, target_driver],
-            driver_selector=lambda context, _: (
-                target_driver if context.target == target else caller_driver
-            ),
-            payload_size_threshold=1,
-        ),
+        external_storage=storage,
     )
     caller_client = Client(**caller_config)
     caller_task_queue = str(uuid.uuid4())
@@ -888,6 +947,9 @@ async def test_external_workflow_handle_signal_with_start_workflow_uses_system_n
 
 
 # Cloud namespaces created by CI do not have the System Nexus dynamic config.
+@pytest.mark.export_history(
+    replay_factory=make_signal_with_start_uses_target_workflow_serialization_context_replayer
+)
 @pytest.mark.requires_local_server
 async def test_signal_with_start_uses_target_workflow_serialization_context(
     env: WorkflowEnvironment,
@@ -946,6 +1008,9 @@ async def test_signal_with_start_uses_target_workflow_serialization_context(
     )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_signal_with_start_uses_operation_context_for_converter_and_codec_replayer
+)
 @pytest.mark.requires_local_server
 @pytest.mark.parametrize("use_operation_context", [True, False])
 async def test_signal_with_start_uses_operation_context_for_converter_and_codec(

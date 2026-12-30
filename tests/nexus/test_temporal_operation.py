@@ -19,6 +19,7 @@ from typing_extensions import override
 
 import temporalio.exceptions
 import temporalio.service
+import temporalio.worker
 from temporalio import activity, nexus, workflow
 from temporalio.api.activity.v1 import ActivityExecutionInfo
 from temporalio.api.common.v1 import Link
@@ -50,8 +51,95 @@ from tests.helpers.nexus import (
     make_nexus_endpoint_name,
 )
 
+
 # Cloud CI's namespace credentials cannot manage Nexus endpoints.
 # See https://github.com/temporalio/sdk-python/issues/1704.
+def make_echo_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[EchoWorkflow, EchoWorkflowCaller],
+    )
+
+
+def make_updatable_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[UpdatableWorkflow, UpdateWorkflowCaller],
+    )
+
+
+def make_bad_update_stage_caller_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BadUpdateStageCaller, UpdatableWorkflow],
+    )
+
+
+def make_blocking_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BlockingWorkflow, QueryWorkflowCaller],
+    )
+
+
+def make_blocking_workflow_4_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BlockingWorkflow, CancelBlockingWorkflowCaller],
+    )
+
+
+def make_double_start_workflow_caller_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[DoubleStartWorkflowCaller, EchoWorkflow],
+    )
+
+
+def make_concurrent_start_workflow_caller_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[ConcurrentStartWorkflowCaller, EchoWorkflow],
+    )
+
+
+def make_blocking_workflow_7_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[BlockingWorkflow, EchoWorkflow, FailedStartRollbackWorkflowCaller],
+    )
+
+
+def make_echo_workflow_8_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[EchoWorkflow],
+    )
+
+
+def make_signal_count_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SignalCountWorkflow],
+    )
+
+
+def make_sync_result_caller_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SyncResultCaller],
+    )
+
+
+def make_direct_result_caller_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[DirectResultCaller],
+    )
+
+
+def make_temporal_operation_overload_test_caller_workflow_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[
+            TemporalOperationOverloadTestCallerWorkflow,
+            TemporalOperationOverloadTestWorkflow,
+            TemporalOperationOverloadTestWorkflowNoParam,
+        ],
+    )
+
+
 pytestmark = pytest.mark.requires_local_server
 
 
@@ -604,6 +692,7 @@ class EchoWorkflowCaller:
         return await client.execute_operation(TestService.echo, input)
 
 
+@pytest.mark.export_history(replay_factory=make_echo_workflow_history_replayer)
 async def test_temporal_operation_start_workflow(
     client: Client, env: WorkflowEnvironment
 ):
@@ -635,6 +724,7 @@ async def test_temporal_operation_start_workflow(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_updatable_workflow_history_replayer)
 async def test_temporal_operation_update_workflow(
     client: Client, env: WorkflowEnvironment
 ) -> None:
@@ -818,6 +908,7 @@ async def test_temporal_operation_update_workflow(
         await check_updates_on_completed_workflows_fail()
 
 
+@pytest.mark.export_history(replay_factory=make_updatable_workflow_history_replayer)
 async def test_temporal_operation_update_workflow_delayed(
     client: Client, env: WorkflowEnvironment
 ) -> None:
@@ -916,6 +1007,9 @@ async def test_temporal_operation_update_workflow_delayed(
         assert expected_backward_link in handler_links
 
 
+@pytest.mark.export_history(
+    replay_factory=make_bad_update_stage_caller_history_replayer
+)
 async def test_start_workflow_update_rejects_non_accepted_wait_for_stage(
     client: Client, env: WorkflowEnvironment
 ) -> None:
@@ -1053,6 +1147,7 @@ class QueryWorkflowCaller:
         return await client.execute_operation(TestService.query_op, input.value)
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_workflow_history_replayer)
 async def test_temporal_operation_query_workflow(
     client: Client, env: WorkflowEnvironment
 ) -> None:
@@ -1125,6 +1220,7 @@ class CancelBlockingWorkflowCaller:
         await workflow.wait_condition(lambda: self.op_started)
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_workflow_4_history_replayer)
 async def test_temporal_operation_cancel_workflow(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1160,6 +1256,7 @@ async def test_temporal_operation_cancel_workflow(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_workflow_4_history_replayer)
 async def test_customized_temporal_operation_cancel_workflow(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1249,6 +1346,9 @@ class FailedStartRollbackWorkflowCaller:
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_double_start_workflow_caller_history_replayer
+)
 async def test_temporal_operation_double_start_raises_handler_err(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1272,6 +1372,9 @@ async def test_temporal_operation_double_start_raises_handler_err(
         _assert_guard_error(handler.guard_error, ASYNC_START_GUARD_MESSAGE)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_concurrent_start_workflow_caller_history_replayer
+)
 async def test_temporal_operation_concurrent_start_raises_handler_err(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1294,6 +1397,7 @@ async def test_temporal_operation_concurrent_start_raises_handler_err(
         assert result == "test"
 
 
+@pytest.mark.export_history(replay_factory=make_blocking_workflow_7_history_replayer)
 async def test_temporal_operation_failed_start_allows_retry(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1329,6 +1433,7 @@ async def test_temporal_operation_failed_start_allows_retry(
             await conflict_handle.cancel()
 
 
+@pytest.mark.export_history(replay_factory=make_echo_workflow_8_history_replayer)
 async def test_temporal_operation_mixed_start_raises_handler_err(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1379,6 +1484,7 @@ class SignalCountWorkflow:
         self.done = True
 
 
+@pytest.mark.export_history(replay_factory=make_signal_count_workflow_history_replayer)
 async def test_temporal_operation_double_signal_raises_handler_err(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1405,6 +1511,7 @@ async def test_temporal_operation_double_signal_raises_handler_err(
         _assert_guard_error(handler.guard_error, SIGNAL_GUARD_MESSAGE)
 
 
+@pytest.mark.export_history(replay_factory=make_signal_count_workflow_history_replayer)
 async def test_temporal_operation_concurrent_signal_raises_handler_err(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1441,6 +1548,7 @@ async def test_temporal_operation_concurrent_signal_raises_handler_err(
         assert await handle.result() == 1
 
 
+@pytest.mark.export_history(replay_factory=make_signal_count_workflow_history_replayer)
 async def test_sync_operation_signals_not_limited(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1472,6 +1580,7 @@ async def test_sync_operation_signals_not_limited(
         assert await handle.result() == 3
 
 
+@pytest.mark.export_history(replay_factory=make_signal_count_workflow_history_replayer)
 async def test_temporal_operation_failed_signal_allows_retry(
     client: Client, env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
 ):
@@ -1527,6 +1636,7 @@ async def test_temporal_operation_failed_signal_allows_retry(
         assert await handle.result() == 1
 
 
+@pytest.mark.export_history(replay_factory=make_signal_count_workflow_history_replayer)
 async def test_temporal_operation_signal_deduped_across_handler_retry(
     client: Client, env: WorkflowEnvironment
 ):
@@ -1571,6 +1681,7 @@ class SyncResultCaller:
         return await client.execute_operation(TestService.sync_result, input)
 
 
+@pytest.mark.export_history(replay_factory=make_sync_result_caller_history_replayer)
 async def test_temporal_operation_sync_result(client: Client, env: WorkflowEnvironment):
     task_queue = str(uuid.uuid4())
     endpoint_name = make_nexus_endpoint_name(task_queue)
@@ -1618,6 +1729,7 @@ class DirectResultCaller:
         return result
 
 
+@pytest.mark.export_history(replay_factory=make_direct_result_caller_history_replayer)
 @pytest.mark.parametrize(
     ("value", "expected"), [("test", [DirectResult("test")]), ("", None)]
 )
@@ -2055,6 +2167,9 @@ class TemporalOperationOverloadTestCallerWorkflow:
             raise ValueError(f"Unknown op: {op}")
 
 
+@pytest.mark.export_history(
+    replay_factory=make_temporal_operation_overload_test_caller_workflow_history_replayer
+)
 @pytest.mark.parametrize(
     "op",
     [
@@ -2094,6 +2209,7 @@ async def test_temporal_operation_overloads(
         )
 
 
+@pytest.mark.export_history(replay_factory=make_echo_workflow_history_replayer)
 async def test_temporal_operation_includes_token_in_callback(
     client: Client, env: WorkflowEnvironment
 ):

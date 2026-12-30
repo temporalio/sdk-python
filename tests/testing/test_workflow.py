@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.api.streamservice.v1 import CreateStreamRequest
 from temporalio.client import (
@@ -37,6 +38,18 @@ from tests.helpers.streams import FaultStore
 from tests.helpers.time_skipping import skip_if_time_skipping_v1_unsupported
 
 
+def make_sleep_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[SleepWorkflow],
+    )
+
+
+def make_activity_wait_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ActivityWaitWorkflow],
+    )
+
+
 @workflow.defn
 class SleepWorkflow:
     """Sleeps a parameterized duration. Returns the virtual clock at start and end.
@@ -61,6 +74,7 @@ class SleepWorkflow:
         return workflow.now().timestamp()
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_basic():
     skip_if_time_skipping_v1_unsupported()
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -79,6 +93,7 @@ async def test_workflow_env_time_skipping_basic():
             assert_timestamp_from_now(await env.get_current_time(), 100000)
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_manual():
     skip_if_time_skipping_v1_unsupported()
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -131,6 +146,7 @@ class ActivityWaitWorkflow:
         )
 
 
+@pytest.mark.export_history(replay_factory=make_activity_wait_workflow_history_replayer)
 async def test_workflow_env_time_skipping_heartbeat_timeout():
     skip_if_time_skipping_v1_unsupported()
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -151,6 +167,7 @@ async def test_workflow_env_time_skipping_heartbeat_timeout():
             assert err.value.cause.cause.type == TimeoutType.HEARTBEAT
 
 
+@pytest.mark.export_history(replay_factory=make_sleep_workflow_history_replayer)
 async def test_workflow_env_time_skipping_disabled():
     skip_if_time_skipping_v1_unsupported()
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -216,6 +233,14 @@ class SimpleClientOutboundInterceptor(OutboundInterceptor):
         return await super().start_workflow(input)
 
 
+def make_assertion_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[AssertFailWorkflow],
+        workflow_failure_exception_types=[AssertionError],
+    )
+
+
+@pytest.mark.export_history(replay_factory=make_assertion_history_replayer)
 async def test_workflow_env_assert(client: Client):
     # Set the interceptor on the client. This used to fail for being
     # accidentally overridden.

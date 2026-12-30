@@ -3,6 +3,7 @@ from datetime import timedelta
 
 import pytest
 
+import temporalio.worker
 from temporalio import activity, workflow
 from temporalio.api.worker.v1 import WorkerHeartbeat
 from temporalio.api.workflowservice.v1 import (
@@ -15,6 +16,13 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import PollerBehaviorSimpleMaximum
 from tests import DEV_SERVER_DOWNLOAD_VERSION
 from tests.helpers import assert_eventually, new_worker
+
+
+def make_noop_workflow_history_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[NoopWorkflow],
+    )
+
 
 AUTO_ENROLL_EXTRA_ARGS = [
     "--dynamic-config-value",
@@ -57,6 +65,7 @@ async def _heartbeat(client: Client, task_queue: str) -> WorkerHeartbeat:
     return heartbeats[0]
 
 
+@pytest.mark.export_history(replay_factory=make_noop_workflow_history_replayer)
 async def test_poller_autoscaling_auto_enroll(env: WorkflowEnvironment):
     if env.supports_time_skipping:
         pytest.skip("Time-skipping server does not implement ListWorkers")

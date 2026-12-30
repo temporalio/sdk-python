@@ -2,11 +2,13 @@ import asyncio
 import uuid
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any, NoReturn
 
 import nexusrpc
 import pytest
 
+import temporalio.worker
 from temporalio import activity, nexus, workflow
 from temporalio.client import Client, WorkflowUpdateFailedError
 from temporalio.exceptions import ApplicationError, NexusOperationError
@@ -35,7 +37,25 @@ from temporalio.worker import (
     WorkflowInterceptorClassInput,
     WorkflowOutboundInterceptor,
 )
+from tests.helpers import assert_eventually
 from tests.helpers.nexus import make_nexus_endpoint_name
+
+
+def make_worker_interceptor_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=[ExpectCancelNexusWorkflow, InterceptedWorkflow],
+        interceptors=[TracingWorkerInterceptor()],
+    )
+
+
+def make_workflow_instance_access_from_interceptor_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return temporalio.worker.Replayer(
+        workflows=[WorkflowInstanceAccessWorkflow],
+        interceptors=[WorkflowInstanceAccessInterceptor()],
+    )
+
 
 interceptor_traces: list[tuple[str, Any]] = []
 
@@ -269,6 +289,7 @@ class InterceptedWorkflow:
             raise ApplicationError("Invalid update")
 
 
+@pytest.mark.export_history(replay_factory=make_worker_interceptor_replayer)
 @pytest.mark.requires_local_server
 async def test_worker_interceptor(client: Client, env: WorkflowEnvironment):
     # TODO(cretz): Fix
@@ -277,7 +298,11 @@ async def test_worker_interceptor(client: Client, env: WorkflowEnvironment):
             "Java test server: https://github.com/temporalio/sdk-java/issues/1424"
         )
     task_queue = f"task-queue-{uuid.uuid4()}"
-    await env.create_nexus_endpoint(make_nexus_endpoint_name(task_queue), task_queue)
+    await assert_eventually(
+        partial(
+            env.create_nexus_endpoint, make_nexus_endpoint_name(task_queue), task_queue
+        )
+    )
 
     async with Worker(
         client,
@@ -402,6 +427,9 @@ class WorkflowInstanceAccessWorkflow:
         return id(self)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_workflow_instance_access_from_interceptor_replayer
+)
 async def test_workflow_instance_access_from_interceptor(client: Client):
     task_queue = f"task_queue_{uuid.uuid4()}"
     async with Worker(

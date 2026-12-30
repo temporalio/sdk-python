@@ -61,6 +61,109 @@ from tests.test_extstore import (
 )
 
 
+def make_extstore_without_storage_replayer() -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(workflows=[ExtStoreWorkflow])
+
+
+def _extstore_replayer(
+    workflows: Sequence[type],
+    *,
+    driver: temporalio.converter.StorageDriver | None = None,
+    payload_size_threshold: int = 512,
+    payload_codec: PayloadCodec | None = None,
+) -> temporalio.worker.Replayer:
+    return temporalio.worker.Replayer(
+        workflows=workflows,
+        data_converter=temporalio.converter.DataConverter(
+            payload_codec=payload_codec,
+            external_storage=temporalio.converter.ExternalStorage(
+                drivers=[driver if driver is not None else InMemoryTestDriver()],
+                payload_size_threshold=payload_size_threshold,
+            ),
+        ),
+    )
+
+
+def _context_tracking_replayer(workflows: Sequence[type]) -> temporalio.worker.Replayer:
+    return _extstore_replayer(
+        workflows, driver=ContextTrackingStorageDriver(), payload_size_threshold=0
+    )
+
+
+def make_extstore_activity_input_no_retrieve_replayer() -> temporalio.worker.Replayer:
+    return _extstore_replayer(
+        [ExtStoreWorkflow],
+        driver=BadTestDriver(no_retrieve=True),
+        payload_size_threshold=1024,
+    )
+
+
+def make_extstore_activity_result_no_store_replayer() -> temporalio.worker.Replayer:
+    return _extstore_replayer(
+        [ExtStoreWorkflow],
+        driver=BadTestDriver(no_store=True),
+        payload_size_threshold=1024,
+    )
+
+
+def make_extstore_workflow_replayer() -> temporalio.worker.Replayer:
+    return _extstore_replayer([ExtStoreWorkflow])
+
+
+def make_extstore_reference_payloads_codec_encoded_in_history_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(
+        [ExtStoreWorkflow],
+        payload_codec=RecordingPayloadCodec("binary/test-encoded"),
+    )
+
+
+def make_extstore_reference_payloads_use_payload_serialization_context_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _extstore_replayer(
+        [ExtStoreWorkflow],
+        payload_codec=ReferenceContextRecordingCodec([]),
+    )
+
+
+def make_extstore_chained_activities_replayer() -> temporalio.worker.Replayer:
+    return _extstore_replayer([ChainedExtStoreWorkflow], payload_size_threshold=1024)
+
+
+def make_store_metadata_start_workflow_replayer() -> temporalio.worker.Replayer:
+    return _context_tracking_replayer([EchoWorkflow])
+
+
+def make_store_metadata_signal_with_start_replayer() -> temporalio.worker.Replayer:
+    return _context_tracking_replayer([SignalWaitWorkflow])
+
+
+def make_store_metadata_child_workflow_replayer() -> temporalio.worker.Replayer:
+    return _context_tracking_replayer(
+        [ChildWorkflowStoreMetadataTestWorkflow, EchoWorkflow]
+    )
+
+
+def make_store_metadata_activity_scheduling_replayer() -> temporalio.worker.Replayer:
+    return _context_tracking_replayer([ActivityScheduleMetadataWorkflow])
+
+
+def make_store_metadata_signal_external_workflow_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _context_tracking_replayer(
+        [SignalExternalMetadataWorkflow, SignalWaitWorkflow]
+    )
+
+
+def make_store_and_select_contexts_carry_ambient_namespace_replayer() -> (
+    temporalio.worker.Replayer
+):
+    return _context_tracking_replayer([AsyncCompletedActivityWorkflow])
+
+
 @dataclass(frozen=True)
 class ExtStoreActivityInput:
     input_data: str
@@ -224,6 +327,9 @@ async def _first_workflow_task_failure(
     return await assert_eventually(check)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_extstore_activity_input_no_retrieve_replayer
+)
 async def test_extstore_activity_input_no_retrieve(
     env: WorkflowEnvironment,
 ):
@@ -277,6 +383,9 @@ async def test_extstore_activity_input_no_retrieve(
     ]
 
 
+@pytest.mark.export_history(
+    replay_factory=make_extstore_activity_result_no_store_replayer
+)
 async def test_extstore_activity_result_no_store(
     env: WorkflowEnvironment,
 ):
@@ -625,6 +734,7 @@ async def _run_extstore_workflow_and_fetch_history(
     return handle
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_replay_extstore_history_fails_without_extstore(
     env: WorkflowEnvironment,
 ) -> None:
@@ -652,6 +762,7 @@ async def test_replay_extstore_history_fails_without_extstore(
     )
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_replay_extstore_history_succeeds_with_correct_extstore(
     env: WorkflowEnvironment,
 ) -> None:
@@ -676,6 +787,9 @@ async def test_replay_extstore_history_succeeds_with_correct_extstore(
     ).replay_workflow(history)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_extstore_reference_payloads_codec_encoded_in_history_replayer
+)
 @pytest.mark.parametrize("encoded_references", [True, False])
 async def test_extstore_reference_payloads_in_history(
     env: WorkflowEnvironment,
@@ -1043,6 +1157,9 @@ class ReferenceContextRecordingCodec(PayloadCodec, WithSerializationContext):
         return await self._codec.decode(payloads)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_extstore_reference_payloads_use_payload_serialization_context_replayer
+)
 async def test_extstore_reference_payloads_use_payload_serialization_context(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1185,6 +1302,7 @@ async def test_replay_decodes_encoded_references() -> None:
     await _replay_recorded_history(history, driver)
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_replay_extstore_history_fails_with_empty_driver(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1213,6 +1331,7 @@ async def test_replay_extstore_history_fails_with_empty_driver(
     assert "External storage retrieve failed" in result.replay_failure.args[0]
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_replay_extstore_activity_result_fails_without_extstore(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1242,6 +1361,7 @@ async def test_replay_extstore_activity_result_fails_without_extstore(
     )
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_chained_activities_replayer)
 async def test_extstore_chained_activities(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1387,6 +1507,7 @@ async def _expected_payload_size(
     return payloads[0].ByteSize()
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_without_storage_replayer)
 async def test_tmprl1104_no_extstore(env: WorkflowEnvironment) -> None:
     """Without external storage configured, completions carry no storage metrics."""
     with _capture_completions() as completions:
@@ -1411,6 +1532,7 @@ async def test_tmprl1104_no_extstore(env: WorkflowEnvironment) -> None:
         assert not c.HasField("payload_upload_metrics")
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_tmprl1104_with_extstore_download(env: WorkflowEnvironment) -> None:
     """When external storage retrieves payloads, the completion for the WFT that
     retrieved them carries download metrics."""
@@ -1455,6 +1577,7 @@ async def test_tmprl1104_with_extstore_download(env: WorkflowEnvironment) -> Non
     assert not any(c.HasField("payload_upload_metrics") for c in completions)
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_tmprl1104_with_extstore_upload(env: WorkflowEnvironment) -> None:
     """When external storage stores payloads, the completion for the WFT that
     produced them carries upload metrics."""
@@ -1499,6 +1622,7 @@ async def test_tmprl1104_with_extstore_upload(env: WorkflowEnvironment) -> None:
     assert not any(c.HasField("payload_download_metrics") for c in completions)
 
 
+@pytest.mark.export_history(replay_factory=make_extstore_workflow_replayer)
 async def test_tmprl1104_with_extstore_download_and_upload(
     env: WorkflowEnvironment,
 ) -> None:
@@ -1557,11 +1681,11 @@ async def test_tmprl1104_with_extstore_download_and_upload(
 # ---------------------------------------------------------------------------
 
 
-class ContextTrackingStorageDriver(StorageDriver):
+class ContextTrackingStorageDriver(InMemoryTestDriver):
     """In-memory driver that records the store context on each store/retrieve."""
 
     def __init__(self) -> None:
-        self._storage: dict[str, bytes] = {}
+        super().__init__("context-tracking")
         self.store_contexts: list[StorageDriverStoreContext] = []
         self.stored_targets: dict[bytes, list[Any]] = {}
 
@@ -1657,6 +1781,7 @@ async def _make_tracking_client(
     return client, driver
 
 
+@pytest.mark.export_history(replay_factory=make_store_metadata_start_workflow_replayer)
 async def test_store_metadata_start_workflow(env: WorkflowEnvironment) -> None:
     """start_workflow should set workflow id and type on store context."""
     client, driver = await _make_tracking_client(env)
@@ -1689,6 +1814,9 @@ async def test_store_metadata_start_workflow(env: WorkflowEnvironment) -> None:
     assert worker_ctx.target.run_id is not None
 
 
+@pytest.mark.export_history(
+    replay_factory=make_store_metadata_signal_with_start_replayer
+)
 async def test_store_metadata_signal_with_start(env: WorkflowEnvironment) -> None:
     """signal_with_start should set workflow metadata for signal arg encoding."""
     client, driver = await _make_tracking_client(env)
@@ -1729,6 +1857,9 @@ async def test_store_metadata_signal_with_start(env: WorkflowEnvironment) -> Non
     assert result_ctx.target.run_id is not None
 
 
+@pytest.mark.export_history(
+    replay_factory=make_store_metadata_signal_with_start_replayer
+)
 async def test_store_metadata_signal_workflow(env: WorkflowEnvironment) -> None:
     """signal_workflow should set workflow id on store context."""
     client, driver = await _make_tracking_client(env)
@@ -1808,6 +1939,7 @@ async def test_store_metadata_schedule_action(env: WorkflowEnvironment) -> None:
             pass
 
 
+@pytest.mark.export_history(replay_factory=make_store_metadata_child_workflow_replayer)
 async def test_store_metadata_child_workflow(env: WorkflowEnvironment) -> None:
     """External storage should receive the child workflow as the target when scheduling."""
     client, driver = await _make_tracking_client(env)
@@ -1930,6 +2062,9 @@ class ContinueAsNewStoreMetadataWorkflow:
         workflow.continue_as_new("third", workflow=EchoWorkflow.run)
 
 
+@pytest.mark.export_history(
+    replay_factory=make_store_metadata_activity_scheduling_replayer
+)
 async def test_store_metadata_activity_scheduling(env: WorkflowEnvironment) -> None:
     """When a workflow schedules an activity, context.activity should be populated."""
     client, driver = await _make_tracking_client(env)
@@ -1980,6 +2115,9 @@ async def test_store_metadata_activity_scheduling(env: WorkflowEnvironment) -> N
     assert result_ctx.target.run_id is not None
 
 
+@pytest.mark.export_history(
+    replay_factory=make_store_metadata_signal_external_workflow_replayer
+)
 async def test_store_metadata_signal_external_workflow(
     env: WorkflowEnvironment,
 ) -> None:
@@ -2150,6 +2288,9 @@ class AsyncCompletedActivityWorkflow:
         )
 
 
+@pytest.mark.export_history(
+    replay_factory=make_store_and_select_contexts_carry_ambient_namespace_replayer
+)
 async def test_store_and_select_contexts_carry_ambient_namespace(
     env: WorkflowEnvironment,
 ) -> None:
