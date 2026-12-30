@@ -111,7 +111,7 @@ Use the same executable for both corpora:
 
 ```sh
 uv run python -m tests.history.dedup /path/to/new-cases \
-  --against /path/to/shared-corpus/python \
+  --against /path/to/sdk-history-corpus/python \
   --core-history /path/to/sdk-rust/target/release/core-history \
   --output /path/to/new-cases/deduplication.json
 ```
@@ -206,7 +206,7 @@ corpus.
 
 CI checks two sets of histories on Linux with Python 3.11:
 
-- **Shared corpus.** The **Replay shared Python history corpus** job builds
+- **Existing histories.** The **Replay Python history corpus** job builds
   the SDK under test and replays histories under `python/` on `main` of
   [temporalio/sdk-history-corpus](https://github.com/temporalio/sdk-history-corpus).
   It fetches missing recorded SDK commits from the SDK checkout's `origin`
@@ -217,7 +217,7 @@ CI checks two sets of histories on Linux with Python 3.11:
   time-skipping run and other matrix entries do not export.
 
 The replay checks report failures without blocking SDK merges. Capture errors
-during the ordinary test run can still fail that run. The shared corpus job
+during the ordinary test run can still fail that run. The history replay job
 records the exact corpus commit in its summary. To reproduce it locally, use
 Python 3.11 and the same SDK revision, then run:
 
@@ -232,7 +232,7 @@ uv run python -m tests.history.replay ../sdk-history-corpus/python --jobs 4 \
 ### Release collection
 
 The release workflow installs the verified wheel, runs export-enabled tests
-against the local server, and uses the wheel to replay both the shared corpus
+against the local server, and uses the wheel to replay both the existing corpus
 and the fresh exports. It verifies the installed version and module paths so
 the checkout's SDK cannot silently replace the wheel. Missing exports,
 provenance mismatches, and unexpected replay failures stop the corpus update.
@@ -246,7 +246,7 @@ fresh cases and a deduplication plan as an artifact for 90 days.
 After the PyPI smoke test passes, the publisher uses the plan to propose a PR
 from `python-histories/<version>` in the corpus repository. It checks the
 validated case bytes again. If a matching case changed or was removed from the
-shared corpus in the meantime, the fresh case is appended instead. If every
+repository in the meantime, the fresh case is appended instead. If every
 case is already represented, no PR is needed. The publisher never loads SDK
 test code with its App token or commits the plan. Review and merge the corpus
 PR there; the next SDK run picks it up without a pin update.
@@ -268,7 +268,7 @@ in the validated-history artifact for manual publication.
 
 ### Known replay incompatibilities
 
-Replay is strict by default. The shared corpus job explicitly supplies
+Replay is strict by default. The history replay job explicitly supplies
 `--expected-failures tests/history/expected-failures.json` for reviewed, existing
 compatibility limitations. Rules name immutable cases, a specific error, and a
 reason. Omit `python` when the failure is independent of the Python version;
@@ -293,7 +293,7 @@ fails if the case becomes loadable. Rules outside their Python version range are
 inactive; stale case references, malformed policies, and overlapping active rules
 are errors.
 
-The same policy applies when a release wheel checks the shared corpus, but
+The same policy applies when a release wheel checks the existing corpus, but
 **not** when CI or release collection replays freshly generated histories.
 Those must pass without exceptions on their producing SDK/runtime.
 
