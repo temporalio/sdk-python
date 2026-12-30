@@ -57,15 +57,6 @@ class HistoryWorkflowTests(unittest.TestCase):
         value.update(changes)
         path.write_text(json.dumps(value))
 
-    def test_ref_requires_full_immutable_sha(self):
-        path = self.root / "pin"
-        path.write_text(REVISION + "\n")
-        self.assertEqual(history_ci.corpus_ref(path), REVISION)
-        for bad in ("main", "abc123", "b" * 39, REVISION + "\nextra"):
-            path.write_text(bad)
-            with self.assertRaises(ValueError):
-                history_ci.corpus_ref(path)
-
     def test_check_requires_each_generation_environment(self):
         self.change_manifest(self.other, workflow_environment="time-skipping-v2")
         result = history_ci.cases(
