@@ -1,8 +1,14 @@
 # Test history corpus
 
-This experimental test infrastructure collects replay cases into an accumulating
-local directory. The directory can live outside this checkout, including in a
-separate Git repository.
+Workflow replay checks whether a Python SDK can reproduce the decisions in a
+recorded Temporal workflow history. This guide explains how SDK tests export
+those histories and how to replay them against another SDK build. Each case
+contains the original history and enough information to load the workflow code
+and replay configuration that produced it. A collection of these cases is a
+history corpus.
+
+Run the commands below from an SDK checkout with the dependencies and Rust
+extension installed. See [local SDK development setup](../../README.md#local-sdk-development-environment).
 
 ## Opt in a test
 
@@ -10,6 +16,10 @@ Declare an importable, zero-argument factory returning a `Replayer`, then pass t
 function directly to the marker:
 
 ```python
+import pytest
+from temporalio.worker import Replayer
+
+
 def make_replayer() -> Replayer:
     return Replayer(workflows=[ParentWorkflow, ChildWorkflow])
 
@@ -34,22 +44,16 @@ deleted, but are discarded when the test fails or is skipped.
 
 ## Collect
 
-```sh
-poe test --export-histories=/path/to/corpus
-# Or:
-TEMPORAL_TEST_HISTORY_DIR=/path/to/corpus poe test
-```
-
-Explicit opt-ins cover workflow and activity behavior, client operations,
-Event Groups, update-with-start, Nexus, workflow streams, Pydantic, and
-time-skipping. Replay factories live in the test module that uses them, grouping
-related workflows with compatible converters, runners, and other settings.
-
-To collect opted-in tests:
+Run the ordinary suite with export enabled, or select only opted-in tests:
 
 ```sh
-poe test -m export_history --export-histories=/path/to/corpus
+poe test --export-histories="$PWD/build/test-histories"
+poe test -m export_history --export-histories="$PWD/build/test-histories"
 ```
+
+Without `-m export_history`, unmarked tests still run but do not export. You
+can also set `TEMPORAL_TEST_HISTORY_DIR` instead of using `--export-histories`.
+The output is local; collecting cases does not publish them.
 
 Opt-ins exclude tests that create no executions, deliberately cause
 nondeterminism or deadlocks, rely on mutable process-global workflow state,
@@ -159,36 +163,45 @@ development corpus.
 
 ## CI and releases
 
-CI checks two independent inputs on Linux/Python 3.11:
+CI checks two sets of histories on Linux with Python 3.11:
 
-- The `history-replay` job builds the candidate SDK and replays a checkout of
-  `main` in `temporalio/sdk-history-corpus`. It does not run the test suite.
-  Missing recorded SDK commits are fetched from the SDK's `origin` remote.
-- The existing Linux/Python 3.11 test-matrix entry exports histories during its
-  local-server run, then replays those new cases. Time-skipping V2 tests still
-  run normally, without exporting histories. Other matrix entries do not export
-  histories.
+- **Shared corpus.** The **Replay shared Python history corpus** job builds
+  the SDK under test and replays histories under `python/` on `main` of
+  [temporalio/sdk-history-corpus](https://github.com/temporalio/sdk-history-corpus).
+  It fetches missing recorded SDK commits from the SDK checkout's `origin`
+  remote. It does not run the SDK test suite.
+- **Fresh histories.** The ordinary Linux/Python 3.11 local-server test run
+  exports histories from opted-in tests. A subsequent step replays those
+  histories against the same SDK build without rerunning the tests. The
+  time-skipping run and other matrix entries do not export.
 
-New runs pick up merged corpus changes automatically. To reproduce a run, check
-out the corpus commit recorded in its job summary.
+The replay checks report failures without blocking SDK merges. Capture errors
+during the ordinary test run can still fail that run. The shared corpus job
+records the exact corpus commit in its summary. To reproduce it locally, use
+Python 3.11 and the same SDK revision, then run:
 
-The release workflow's `history_cases` job installs a verified release wheel,
-runs export-enabled tests against the local server, and replays both the checked-out
-corpus and its new cases using that wheel. The launcher checks the installed
-version and the Python/native module paths so checkout code cannot silently
-replace the wheel. Empty output, missing environments, wrong producing versions
-or source commits, and replay failures fail history validation.
+```sh
+git clone https://github.com/temporalio/sdk-history-corpus.git ../sdk-history-corpus
+git -C ../sdk-history-corpus checkout <corpus-commit-from-job-summary>
+uv run python .github/scripts/history_ci.py fetch-sources ../sdk-history-corpus/python
+uv run python -m tests.history.replay ../sdk-history-corpus/python --jobs 4 \
+  --expected-failures tests/history/expected-failures.json
+```
 
-History generation runs in parallel with package publication. Neither PyPI
-publication nor draft-release creation depends on it. Validated cases are kept
-as a workflow artifact for 90 days; a failed history job can be retried without
-republishing the package.
+### Release collection
 
-After history validation and the PyPI smoke test succeed, `publish_history_corpus`
-opens or reuses a `python-histories/<version>` PR in the corpus repository.
-Existing case directories keep their first representative; reruns neither rewrite
-them nor create duplicate PRs. Cases are never automatically removed.
-Merging the corpus PR and opening the subsequent SDK pin-update PR are manual.
+The release workflow installs the verified wheel, runs export-enabled tests
+against the local server, and uses the wheel to replay both the shared corpus
+and the fresh exports. It verifies the installed version and module paths so
+the checkout's SDK cannot silently replace the wheel. Missing exports,
+provenance mismatches, and unexpected replay failures stop the corpus update.
+They do not block PyPI publication or GitHub release-draft creation.
+
+After history validation and the PyPI smoke test pass, the publisher opens or
+updates a PR from `python-histories/<version>` in the corpus repository. Existing cases
+are not rewritten or removed. Review and merge the corpus PR there; the next
+SDK run picks it up automatically, without an SDK pin update. Validated cases
+remain available as a workflow artifact for 90 days.
 
 ### Publisher setup
 
@@ -207,7 +220,7 @@ in the validated-history artifact for manual publication.
 
 ### Known replay incompatibilities
 
-Replay is strict by default. The approved-corpus CI check explicitly supplies
+Replay is strict by default. The shared corpus job explicitly supplies
 `--expected-failures tests/history/expected-failures.json` for reviewed, existing
 compatibility limitations. Rules name immutable cases, a specific error, and a
 reason. Omit `python` when the failure is independent of the Python version;
@@ -232,7 +245,7 @@ fails if the case becomes loadable. Rules outside their Python version range are
 inactive; stale case references, malformed policies, and overlapping active rules
 are errors.
 
-The same policy applies when a release wheel checks the approved corpus, but
+The same policy applies when a release wheel checks the shared corpus, but
 **not** when CI or release collection replays freshly generated histories.
 Those must pass without exceptions on their producing SDK/runtime.
 
@@ -248,8 +261,8 @@ uv run python -m tests.history.replay /path/to/corpus --jobs 4
 uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-python
 ```
 
-This replays **every retained case**, including cases from older producing SDK
-versions. Run it against the producing SDK first to establish a baseline.
+This attempts every retained case, including cases from older SDK versions.
+Replaying against the producing SDK can help diagnose compatibility failures.
 
 `--jobs N` bounds concurrent child processes and defaults to `1`. Each source
 commit is extracted once, and each factory's histories stay together in one
@@ -270,7 +283,8 @@ across histories; workflow instances remain distinct. Factory-provided codecs,
 interceptors, plugins, and runners therefore have the same shared lifetime as
 when using the SDK's multi-history replay API.
 Loading/configuration failures are reported separately from replay failures;
-either produces a nonzero exit status. No Temporal server is required.
+unless they match an explicit exception, either produces a nonzero exit status.
+No Temporal server is required.
 Nondeterminism is reported per case and does not stop the remaining histories.
 If a replay stream itself fails, its unreported cases fail explicitly, and other
 factory groups are still checked.
