@@ -1,0 +1,1 @@
+`@workflow.update(name=...)`, `@workflow.update(description=...)` and `@workflow.update(dynamic=True)` on an `async def` handler now type the update with the handler's awaited return type instead of the coroutine, as bare `@workflow.update` already did, so `execute_update` and `start_update` infer the right result type.

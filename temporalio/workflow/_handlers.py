@@ -275,6 +275,22 @@ class UpdateMethodMultiParam(Protocol[MultiParamSpec, ProtocolReturnType]):
         ...
 
 
+class _UpdateDecorator(Protocol):
+    # What the keyword forms of update() return. It needs the same two
+    # overloads as bare @workflow.update, or an async handler's return type
+    # is inferred as the coroutine instead of its result.
+
+    @overload
+    def __call__(
+        self, fn: Callable[MultiParamSpec, Awaitable[ReturnType]]
+    ) -> UpdateMethodMultiParam[MultiParamSpec, ReturnType]: ...
+
+    @overload
+    def __call__(
+        self, fn: Callable[MultiParamSpec, ReturnType]
+    ) -> UpdateMethodMultiParam[MultiParamSpec, ReturnType]: ...
+
+
 @overload
 def update(
     fn: Callable[MultiParamSpec, Awaitable[ReturnType]],
@@ -292,10 +308,7 @@ def update(
     *,
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> Callable[
-    [Callable[MultiParamSpec, ReturnType]],
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-]: ...
+) -> _UpdateDecorator: ...
 
 
 @overload
@@ -304,10 +317,7 @@ def update(
     name: str,
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> Callable[
-    [Callable[MultiParamSpec, ReturnType]],
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-]: ...
+) -> _UpdateDecorator: ...
 
 
 @overload
@@ -316,10 +326,7 @@ def update(
     dynamic: Literal[True],
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> Callable[
-    [Callable[MultiParamSpec, ReturnType]],
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-]: ...
+) -> _UpdateDecorator: ...
 
 
 def update(
@@ -329,13 +336,7 @@ def update(
     dynamic: bool | None = False,
     unfinished_policy: HandlerUnfinishedPolicy = HandlerUnfinishedPolicy.WARN_AND_ABANDON,
     description: str | None = None,
-) -> (
-    UpdateMethodMultiParam[MultiParamSpec, ReturnType]
-    | Callable[
-        [Callable[MultiParamSpec, ReturnType]],
-        UpdateMethodMultiParam[MultiParamSpec, ReturnType],
-    ]
-):
+) -> UpdateMethodMultiParam[..., Any] | _UpdateDecorator:
     """Decorator for a workflow update handler method.
 
     This is used on any async or non-async method that you wish to be called upon
