@@ -58,7 +58,7 @@ the typed request of its call and returns the typed response.
 - Stream calls don't reach `start_nexus_operation` or the other generic Nexus hooks.
 - In a client, each call of the next interceptor for a create is a new create. Suppose the
   first call made the Stream and only its response got lost. Then a second call raises
-  `ALREADY_EXISTS`, or returns the Stream with the policy
+  `ALREADY_EXISTS`, or returns the Stream with `created=False` if the policy is
   `StreamIdConflictPolicyUseExisting`.
 - Don't call the next interceptor twice for an append. Each call gets a new request id,
   so the Store writes the Records twice.

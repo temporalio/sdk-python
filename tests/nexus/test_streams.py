@@ -1173,6 +1173,29 @@ async def test_a_store_gets_the_rpc_metadata_of_each_call() -> None:
     ]
 
 
+@dataclasses.dataclass
+class _Order:
+    item: str
+
+
+async def test_each_client_read_returns_bodies_of_the_body_type() -> None:
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([FaultStore()]),
+    )
+    stream = await client.create_stream(id="s", body_type=_Order)
+    order = _Order("book")
+    await _append_and_flush(stream, order)
+    pages = stream.read_pages()
+    bodies = {
+        "read_page": (await stream.read_page()).records[0].body,
+        "read_pages": (await anext(pages)).records[0].body,
+        "read": (await anext(stream.read())).body,
+    }
+    await pages.aclose()
+    assert bodies == {"read_page": order, "read_pages": order, "read": order}
+
+
 async def test_a_stream_hook_can_return_without_calling_the_store() -> None:
     class Cached(temporalio.client.OutboundInterceptor):
         async def start_describe_stream(
@@ -2203,8 +2226,7 @@ def test_a_client_uses_one_producer_for_all_its_streams() -> None:
 def test_a_client_call_past_its_rpc_timeout_cancels_the_store_call() -> None:
     async def script() -> None:
         loop = asyncio.get_running_loop()
-        store, hold = FaultStore(), Hold()
-        store.faults["describe_stream"].append(hold)
+        store = FaultStore()
         client = temporalio.client.Client(
             Mock(spec=temporalio.service.ServiceClient),
             stream_config=temporalio.streams.StreamConfig([store]),
@@ -2212,16 +2234,31 @@ def test_a_client_call_past_its_rpc_timeout_cancels_the_store_call() -> None:
         stream = client.get_stream(
             temporalio.nexus.system.stream_service.StreamRef[str](id="s")
         )
-        with pytest.raises(temporalio.streams.StreamError) as timed_out:
-            await stream.describe(rpc_timeout=timedelta(seconds=5))
-        assert timed_out.value.reason == _UNAVAILABLE
-        assert timed_out.value.message == (
-            "The Stream Store 'memory' didn't answer the DescribeStream call within "
-            "its rpc_timeout"
-        )
-        assert loop.time() == 5
-        assert hold.cancelled.is_set()
-        assert asyncio.all_tasks() == {asyncio.current_task()}
+        timeout = timedelta(seconds=5)
+        calls: dict[str, tuple[str, Callable[[], Awaitable[Any]]]] = {
+            "create_stream": (
+                "CreateStream",
+                lambda: client.create_stream(id="s", rpc_timeout=timeout),
+            ),
+            "describe_stream": (
+                "DescribeStream",
+                lambda: stream.describe(rpc_timeout=timeout),
+            ),
+        }
+        for method, (operation, call) in calls.items():
+            with failure_note(method):
+                hold, start = Hold(), loop.time()
+                store.faults[method].append(hold)
+                with pytest.raises(temporalio.streams.StreamError) as timed_out:
+                    await call()
+                assert timed_out.value.reason == _UNAVAILABLE
+                assert timed_out.value.message == (
+                    f"The Stream Store 'memory' didn't answer the {operation} call "
+                    "within its rpc_timeout"
+                )
+                assert loop.time() - start == 5
+                assert hold.cancelled.is_set()
+                assert asyncio.all_tasks() == {asyncio.current_task()}
 
     run_with_virtual_clock(script())
 
