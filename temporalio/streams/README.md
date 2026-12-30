@@ -50,9 +50,23 @@ without a body type accepts any body.
 
 `read` returns an async iterator of the Records after an offset, which also has an
 `aclose` method. It waits for the next Record as long as it takes, because a Stream has
-no end. To get the last offset that a Stream has now, call `describe`.
+no end.
+
+To read only the Records that a Stream has now, stop at the last offset that `describe`
+returns. Skip the read if there is no Record after your offset, because it would wait:
+
+```python
+end = (await stream.describe()).last_offset
+if end and end != last_offset:
+    async for record in stream.read(after_offset=last_offset):
+        await handle(record.body)
+        last_offset = record.offset
+        if last_offset == end:
+            break
+```
 
 - `read` itself makes no call. The first `anext` does.
+- `max_records` and `max_bytes` limit one page, not the whole read.
 - For a timeout, use `asyncio.wait_for(anext(records), 30)`. The next `anext` continues
   with the next Record, so a timeout loses no Record and repeats none.
 - If the Store refuses the read, such as with `NOT_FOUND`, `anext` raises a `StreamError`.
@@ -123,7 +137,8 @@ the typed request of its call and returns the typed response. A
 
 - `start_append_records` returns nothing, because an append doesn't wait for its result.
 - `start_read_records` runs one time per `read`, not for each page. It returns the
-  iterator of the read, which an interceptor can wrap.
+  iterator of the read, which an interceptor can wrap. The SDK sets the wait of each page
+  and ignores a `wait` in the request.
 - `start_flush_stream` gets no `rpc_metadata` or `rpc_timeout`, because a flush makes no
   Store call.
 - Stream calls don't reach `start_nexus_operation` or the other generic Nexus hooks.

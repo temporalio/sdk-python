@@ -1195,6 +1195,31 @@ async def test_a_client_read_returns_bodies_of_the_body_type() -> None:
     assert (await anext(stream.read())).body == order
 
 
+async def test_a_client_read_keeps_the_store_of_its_first_page() -> None:
+    choices: list[str] = []
+
+    def selector(_: temporalio.streams.StreamSelectContext) -> FaultStore:
+        # An empty list raises, as a selector that has no Store for the Stream does.
+        return stores[choices.pop(0)]
+
+    stores = {"a": FaultStore("a"), "b": FaultStore("b")}
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig(
+            list(stores.values()), store_selector=selector
+        ),
+    )
+    for store, bodies in (("a", (1, 2)), ("b", (101, 102))):
+        created = await client.create_stream(id="s", store=store, body_type=int)
+        await _append_and_flush(created, *bodies)
+    ref = temporalio.nexus.system.stream_service.StreamRef[int](id="s")
+    records = client.get_stream(ref).read(max_records=1)
+    with pytest.raises(IndexError):
+        await anext(records)
+    choices.extend("ab")
+    assert [(await anext(records)).body for _ in range(2)] == [1, 2]
+
+
 async def test_a_stream_hook_can_return_without_calling_the_store() -> None:
     class Cached(temporalio.client.OutboundInterceptor):
         async def start_describe_stream(
@@ -1396,6 +1421,33 @@ async def test_a_store_answer_that_breaks_the_contract_is_corrupt() -> None:
     assert raised.value.message == (
         "The last offset from the Store has 1025 bytes, more than 1024"
     )
+
+    def page(*offsets: bytes) -> Fault:
+        body = temporalio.converter.PayloadConverter.default.to_payload(1)
+        return answers(
+            proto.ReadRecordsResponse(
+                records=[stream_api.StreamRecord(body=body, offset=o) for o in offsets]
+            )
+        )
+
+    records = stream.read(after_offset=b"1")
+    for at, before, offsets in (
+        (0, "the after_offset of the read", [b"1", b"2"]),
+        (1, "the one before it", [b"2", b"2"]),
+        (2, "the one before it", [b"2", b"4", b"3"]),
+    ):
+        with failure_note(f"offsets {offsets}"):
+            store.faults["read_records"].append(page(*offsets))
+            with pytest.raises(temporalio.streams.StreamError) as raised:
+                await anext(records)
+            assert raised.value.reason == _CORRUPT
+            assert raised.value.message == (
+                f"The Store returned Record {at} of a page with an offset that is not "
+                f"higher than {before}"
+            )
+    # The iterator keeps nothing of a refused page.
+    store.faults["read_records"].append(page(b"2", b"3"))
+    assert [(await anext(records)).offset for _ in range(2)] == [b"2", b"3"]
     assert not any(store.faults.values())
 
 
@@ -2043,15 +2095,30 @@ def test_a_client_reader_that_retries_gets_each_record_once_in_order(
             loses_answer(),
             answers(proto.ReadRecordsResponse()),
         ]
+        max_records, max_bytes = rng.choice([None, 1, 3]), rng.choice([None, 200])
+        metadata: dict[str, str | bytes] = {"read": "s"}
+
+        def read(after_offset: bytes) -> Any:
+            return stream.read(
+                after_offset, max_records, max_bytes, rpc_metadata=metadata
+            )
+
+        async def close() -> None:
+            for _ in range(2):
+                await records.aclose()
+            with pytest.raises(StopAsyncIteration):
+                await anext(records)
+
         writing = asyncio.create_task(write())
-        max_records = rng.choice([None, 1, 3])
-        records = stream.read(max_records=max_records)
         got: list[int] = []
         offset = b""
+        records = read(offset)
         while len(got) < total:
             if rng.random() < 0.1:
-                # A new read goes on after the offset of the last Record.
-                records = stream.read(after_offset=offset, max_records=max_records)
+                # The page can still have Records, which the closed iterator doesn't
+                # return. A new read goes on after the offset of the last Record.
+                await close()
+                records = read(offset)
             store.faults["read_records"].clear()
             store.faults["read_records"].extend(rng.choices(faults, k=rng.randrange(3)))
             Converter.refuse = rng.random() < 0.2
@@ -2077,18 +2144,19 @@ def test_a_client_reader_that_retries_gets_each_record_once_in_order(
             else:
                 got.append(record.body)
                 seen["records"] += 1
-            # Each page starts after the last Record that the reader got before.
-            for request in store.requests[calls:]:
+            # Each page starts after the last Record that the reader got before, and has
+            # the options of the read.
+            for request, context in zip(store.requests[calls:], store.contexts[calls:]):
                 if isinstance(request, proto.ReadRecordsRequest):
                     assert request.after_offset == offset
+                    assert request.max_records == (max_records or 0)
+                    assert request.max_bytes == (max_bytes or 0)
+                    assert context.rpc_metadata == metadata
             if got:
                 offset = len(got).to_bytes(8, "big")
         assert got == list(range(total))
         await writing
-        for _ in range(2):
-            await records.aclose()
-        with pytest.raises(StopAsyncIteration):
-            await anext(records)
+        await close()
 
     for seed in range(150):
         with failure_note(f"seed {seed}"):
@@ -2321,29 +2389,16 @@ def test_a_client_call_past_its_rpc_timeout_cancels_the_store_call() -> None:
 
 
 def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
-    class ReadLog(temporalio.testing.MemoryStreamStore):
-        def __init__(self) -> None:
-            super().__init__()
-            self.reads: list[proto.ReadRecordsRequest] = []
-
-        async def read_records(
-            self,
-            request: proto.ReadRecordsRequest,
-            *,
-            context: temporalio.streams.StreamStoreCallContext,
-        ) -> proto.ReadRecordsResponse:
-            self.reads.append(request)
-            return await super().read_records(request, context=context)
-
-    def waits(store: ReadLog) -> list[timedelta | None]:
+    def waits(store: FaultStore) -> list[timedelta | None]:
         return [
             request.wait.ToTimedelta() if request.HasField("wait") else None
-            for request in store.reads
+            for request in store.requests
+            if isinstance(request, proto.ReadRecordsRequest)
         ]
 
     async def script() -> None:
         loop = asyncio.get_running_loop()
-        store = ReadLog()
+        store = FaultStore()
         client = temporalio.client.Client(
             Mock(spec=temporalio.service.ServiceClient),
             stream_config=temporalio.streams.StreamConfig([store]),
@@ -2363,7 +2418,7 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
         ]
         for rpc_timeout, wait in cases:
             with failure_note(f"rpc_timeout {rpc_timeout}"):
-                store.reads.clear()
+                store.calls.clear()
                 # The caller stops in the middle of the fourth wait.
                 with pytest.raises(TimeoutError):
                     async with asyncio.timeout(3.5 * wait.total_seconds()):
@@ -2375,7 +2430,7 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
             await asyncio.sleep(90)
             await _append_and_flush(stream, 1)
 
-        store.reads.clear()
+        store.calls.clear()
         start = loop.time()
         appending = asyncio.create_task(append_later())
         async with asyncio.timeout(600):

@@ -210,6 +210,21 @@ def _check_create_answer(
         )
 
 
+def _check_read_answer(
+    request: ReadRecordsRequest, response: ReadRecordsResponse
+) -> None:
+    # A page that goes back would give the reader a Record twice, or without end.
+    newest = request.after_offset
+    for at, record in enumerate(response.records):
+        if record.offset <= newest:
+            before = "the one before it" if at else "the after_offset of the read"
+            raise _corrupt(
+                f"The Store returned Record {at} of a page with an offset that is not "
+                f"higher than {before}"
+            )
+        newest = record.offset
+
+
 def _check_describe_answer(response: DescribeStreamResponse) -> None:
     size = len(response.last_offset)
     if size > _MAX_OFFSET_BYTES:
@@ -435,6 +450,7 @@ async def _read_records(
         ReadRecordsResponse,
         timeout,
     )
+    _check_read_answer(read, response)
     if codec:
         await PayloadVisitor().visit(PayloadTransformVisitor(codec.decode), response)
     return response
@@ -581,6 +597,13 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         self._rpc_timeout = rpc_timeout
         self._after_offset = request.after_offset
         """The offset of the last Record that the caller got."""
+        self._call: (
+            tuple[
+                temporalio.streams.StreamStore,
+                temporalio.streams.StreamStoreCallContext,
+            ]
+            | None
+        ) = None
         self._wait: timedelta | None = None
         self._page: collections.deque[StreamRecord] = collections.deque()
         self._running = False
@@ -614,9 +637,12 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
 
     async def _read_page(self) -> None:
         client = self._client
-        store, context = _client_call(
-            client, self._request.stream_ref, self._rpc_metadata
-        )
+        # An offset is only valid in its own Store, and a selector can change its choice.
+        if self._call is None:
+            self._call = _client_call(
+                client, self._request.stream_ref, self._rpc_metadata
+            )
+        store, context = self._call
         request = dataclasses.replace(
             self._request, after_offset=self._after_offset, wait=self._wait
         )
