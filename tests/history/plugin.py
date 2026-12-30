@@ -38,10 +38,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=os.environ.get("TEMPORAL_TEST_HISTORY_DIR"),
         help="Accumulate replay histories from passing export_history-marked tests",
     )
-    parser.addoption(
-        "--export-history-environment",
-        help="Keep only histories from this server environment",
-    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -119,10 +115,7 @@ def pytest_runtest_makereport(item: pytest.Item):
         if collector is None or not {"setup", "call", "teardown"} <= reports.keys():
             return
         try:
-            collector.publish(
-                item.config.stash[_CORPUS],
-                item.config.getoption("--export-history-environment"),
-            )
+            collector.publish(item.config.stash[_CORPUS])
         except Exception as err:  # noqa: BLE001 - report export errors as test failures
             report.outcome = "failed"
             report.longrepr = f"History export failed for {item.nodeid}: {err}"
@@ -242,15 +235,13 @@ class HistoryCollector:
         else:
             self.server_environments[target] = "local"
 
-    def publish(self, corpus: Corpus, only_environment: str | None) -> None:
+    def publish(self, corpus: Corpus) -> None:
         if self.histories.keys() != self.executions.keys():
             raise ValueError("Not every observed execution has a captured history")
         for execution, history in self.histories.items():
             environment = self.server_environments.get(
                 execution.target, self.environment
             )
-            if only_environment is not None and environment != only_environment:
-                continue
             # Replayer needs a completed task; unprocessed starts have no
             # durable workflow commands and can otherwise wait indefinitely.
             if not has_replayable_workflow_task(history.events):

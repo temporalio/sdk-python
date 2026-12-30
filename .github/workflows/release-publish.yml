@@ -247,7 +247,6 @@ jobs:
           env -u PYTHONPATH .venv/bin/python .github/scripts/history_ci.py \
             wheel-tests --version "$VERSION" -- \
             -m export_history -n 0 --workflow-environment local \
-            --export-history-environment local \
             --export-histories="$PWD/build/release-histories"
         timeout-minutes: 20
       - name: Check release history provenance

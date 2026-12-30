@@ -309,7 +309,6 @@ async def test_invalid_factory():
         "-n",
         "2",
         "-rA",
-        "--export-history-environment=local",
         f"--export-histories={directory}",
     )
     assert result.returncode == 1, result.stdout + result.stderr
@@ -323,6 +322,7 @@ async def test_invalid_factory():
     ]
     assert {manifest["test_id"] for manifest in manifests} == {
         "tests/test_sample.py::test_pass",
+        "tests/test_sample.py::test_time_skipping",
         "tests/test_sample.py::test_shutdown",
         "tests/test_sample.py::test_delete",
         "tests/test_sample.py::test_delete_failure",
@@ -330,6 +330,11 @@ async def test_invalid_factory():
         "tests/test_sample.py::test_reset",
         "tests/test_sample.py::test_update_with_start",
     }, result.stdout + result.stderr
+    assert {
+        manifest["test_id"]
+        for manifest in manifests
+        if manifest["workflow_environment"] == "time-skipping-v2"
+    } == {"tests/test_sample.py::test_time_skipping"}
     assert all(not manifest["closed"] for manifest in manifests)
     export_report = json.loads((directory / "export-report.json").read_text())
     assert export_report == {

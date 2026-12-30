@@ -232,14 +232,6 @@ def make_external_stack_trace_workflow_history_replayer() -> temporalio.worker.R
     )
 
 
-def make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer() -> (
-    temporalio.worker.Replayer
-):
-    return temporalio.worker.Replayer(
-        workflows=[CancelSignalAndTimerFiredInSameTaskWorkflow],
-    )
-
-
 def make_ticking_workflow_history_replayer() -> temporalio.worker.Replayer:
     return temporalio.worker.Replayer(
         workflows=[TickingWorkflow],
@@ -5613,9 +5605,6 @@ class CancelSignalAndTimerFiredInSameTaskWorkflow:
         self.timer_task.cancel()
 
 
-@pytest.mark.export_history(
-    replay_factory=make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer
-)
 async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v1():
     skip_if_time_skipping_v1_unsupported()
 
@@ -5660,9 +5649,6 @@ async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v1():
             await result_task
 
 
-@pytest.mark.export_history(
-    replay_factory=make_cancel_signal_and_timer_fired_in_same_task_workflow_history_replayer
-)
 async def test_workflow_cancel_signal_and_timer_fired_in_same_task_ts_v2(
     env: WorkflowEnvironment,
 ):

@@ -55,6 +55,10 @@ Without `-m export_history`, unmarked tests still run but do not export. You
 can also set `TEMPORAL_TEST_HISTORY_DIR` instead of using `--export-histories`.
 The output is local; collecting cases does not publish them.
 
+Leave tests that require a dedicated time-skipping environment unmarked.
+CI and release collect local-server cases; tests that also work on a local
+server can opt in without changing how they run in the time-skipping suite.
+
 Opt-ins exclude tests that create no executions, deliberately cause
 nondeterminism or deadlocks, rely on mutable process-global workflow state,
 or switch between incompatible implementations/configurations for one
