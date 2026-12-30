@@ -140,7 +140,7 @@ jobs:
           path: history-corpus
           persist-credentials: false
       - name: Record corpus revision
-        run: git -C history-corpus log -1 --format='Corpus revision: %H' >> "$GITHUB_STEP_SUMMARY"
+        run: git -C history-corpus log -1 --format='Corpus revision %H' >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch recorded SDK test sources
         run: python .github/scripts/history_ci.py fetch-sources history-corpus/python
       - run: uv run python -m tests.history.replay history-corpus/python --jobs 4 --expected-failures tests/history/expected-failures.json
