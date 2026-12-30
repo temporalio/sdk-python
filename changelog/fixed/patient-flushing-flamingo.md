@@ -1,0 +1,1 @@
+The AWS Lambda worker now awaits any awaitable returned by a shutdown hook, such as the future from `asyncio.gather()`. Previously only coroutines were awaited, so other async cleanup could be cut off when the invocation ended.

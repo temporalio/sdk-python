@@ -114,6 +114,24 @@ class TestLambdaWorkerConfig:
         assert called
 
     @pytest.mark.asyncio
+    async def test_run_shutdown_hooks_non_coroutine_awaitable(self) -> None:
+        config = LambdaWorkerConfig()
+        order: list[str] = []
+
+        async def flush(name: str) -> None:
+            await asyncio.sleep(0)
+            order.append(name)
+
+        async def flush_all() -> None:
+            await asyncio.gather(flush("traces"), flush("metrics"))
+
+        # Returns a Task, which is awaitable but not a coroutine
+        config.shutdown_hooks.append(lambda: asyncio.ensure_future(flush_all()))
+        config.shutdown_hooks.append(lambda: order.append("last"))
+        await _run_shutdown_hooks(config)
+        assert order == ["traces", "metrics", "last"]
+
+    @pytest.mark.asyncio
     async def test_run_shutdown_hooks_error_continues(self) -> None:
         config = LambdaWorkerConfig()
         second_called = False
