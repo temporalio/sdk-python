@@ -100,6 +100,7 @@ class Module:
                         if isinstance(node, ast.Import)
                         else alias.name
                     )
+                    binding: tuple[str, str | tuple[str, str]]
                     if isinstance(node, ast.Import):
                         binding = (
                             "module",
