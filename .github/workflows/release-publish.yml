@@ -219,15 +219,15 @@ jobs:
             --find-links release-dist "temporalio==$VERSION"
           env -u PYTHONPATH .venv/bin/python .github/scripts/history_ci.py \
             verify-wheel --version "$VERSION"
-      - name: Read approved corpus revision
-        id: history-ref
-        run: python .github/scripts/history_ci.py ref --github-output "$GITHUB_OUTPUT"
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - name: Check out the merged corpus baseline
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: temporalio/sdk-history-corpus
-          ref: ${{ steps.history-ref.outputs.sha }}
+          ref: main
           path: history-corpus
           persist-credentials: false
+      - name: Record corpus revision
+        run: git -C history-corpus log -1 --format='Corpus revision: %H' >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch recorded SDK test sources
         run: python .github/scripts/history_ci.py fetch-sources history-corpus/python
       - name: Replay approved corpus with the release wheel

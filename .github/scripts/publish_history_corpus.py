@@ -139,8 +139,7 @@ def publish(
         f"Add histories generated and replay-validated with the verified Python "
         f"{version} release wheel at SDK commit `{revision}`.\n\n"
         f"Source run: {run_url}\n\n"
-        "After merging, manually open an sdk-python PR updating "
-        "`.github/history-corpus-revision` to the merged corpus commit.",
+        "After merging, SDK replay picks up the new histories on the next run.",
         cwd=checkout,
     )
     print(result.stdout)

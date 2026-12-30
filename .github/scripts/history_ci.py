@@ -21,13 +21,6 @@ SHA = re.compile(r"[0-9a-f]{40}")
 FINGERPRINT = re.compile(r"[0-9a-f]{64}")
 
 
-def corpus_ref(path: Path) -> str:
-    value = path.read_text().strip()
-    if not SHA.fullmatch(value):
-        raise ValueError(f"Expected a full corpus commit SHA in {path}")
-    return value
-
-
 def cases(
     directory: Path,
     *,
@@ -216,11 +209,6 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    ref = commands.add_parser("ref")
-    ref.add_argument(
-        "--file", type=Path, default=REPOSITORY / ".github/history-corpus-revision"
-    )
-    ref.add_argument("--github-output", type=Path)
     check = commands.add_parser("check")
     check.add_argument("directory", type=Path)
     check.add_argument("--version")
@@ -245,13 +233,7 @@ def main() -> int:
     append.add_argument("--version", required=True)
     append.add_argument("--source-revision", required=True)
     args = parser.parse_args()
-    if args.command == "ref":
-        value = corpus_ref(args.file)
-        if args.github_output:
-            with args.github_output.open("a") as output:
-                print(f"sha={value}", file=output)
-        print(value)
-    elif args.command == "check":
+    if args.command == "check":
         cases(
             args.directory,
             version=args.version,
