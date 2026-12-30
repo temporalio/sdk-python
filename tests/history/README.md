@@ -159,8 +159,95 @@ was killed during export.
 
 This layout can be committed to a separate Git repository. Release tags there
 can preserve immutable corpus snapshots while subsequent commits grow the
-development corpus. This implementation does not manage that repository or
-publish release artifacts.
+development corpus.
+
+## CI and releases
+
+CI checks two sets of histories on Linux with Python 3.11:
+
+- **Existing histories.** The **Replay Python history corpus** job builds
+  the SDK under test and replays histories under `python/` on `main` of
+  [temporalio/sdk-history-corpus](https://github.com/temporalio/sdk-history-corpus).
+  It fetches missing recorded SDK commits from the SDK checkout's `origin`
+  remote. It does not run the SDK test suite.
+- **Fresh histories.** The ordinary Linux/Python 3.11 local-server test run
+  exports histories from opted-in tests. A subsequent step replays those
+  histories against the same SDK build without rerunning the tests. The
+  time-skipping run and other matrix entries do not export.
+
+The replay checks report failures without blocking SDK merges. Capture errors
+during the ordinary test run can still fail that run. The history replay job
+records the exact corpus commit in its summary. To reproduce it locally, use
+Python 3.11 and the same SDK revision, then run:
+
+```sh
+git clone https://github.com/temporalio/sdk-history-corpus.git ../sdk-history-corpus
+git -C ../sdk-history-corpus checkout <corpus-commit-from-job-summary>
+uv run python .github/scripts/history_ci.py fetch-sources ../sdk-history-corpus/python
+uv run python -m tests.history.replay ../sdk-history-corpus/python --jobs 4 \
+  --expected-failures tests/history/expected-failures.json
+```
+
+### Release collection
+
+The release workflow installs the verified wheel, runs export-enabled tests
+against the local server, and uses the wheel to replay both the existing corpus
+and the fresh exports. It verifies the installed version and module paths so
+the checkout's SDK cannot silently replace the wheel. Missing exports,
+provenance mismatches, and unexpected replay failures stop the corpus update.
+They do not block PyPI publication or GitHub release-draft creation.
+
+After history validation and the PyPI smoke test pass, the publisher opens or
+updates a PR from `python-histories/<version>` in the corpus repository. Existing cases
+are not rewritten or removed. Review and merge the corpus PR there; the next
+SDK run picks it up automatically, without an SDK pin update. Validated cases
+remain available as a workflow artifact for 90 days.
+
+### Publisher setup
+
+Automatic corpus PRs require a GitHub App installed on
+`temporalio/sdk-history-corpus`, with **Contents: write** and
+**Pull requests: write** permissions. Configure these in `sdk-python`:
+
+- Repository variable `HISTORY_CORPUS_APP_ID`.
+- Actions secret `HISTORY_CORPUS_APP_PRIVATE_KEY`.
+
+Only the separate publication job receives this narrowly scoped token; it does
+not execute SDK tests or replay factories. Ordinary PR CI uses read-only access
+and needs no publisher credentials. Until the App is configured, collection and
+validation still run, the workflow emits a warning, and cases remain available
+in the validated-history artifact for manual publication.
+
+### Known replay incompatibilities
+
+Replay is strict by default. The history replay job explicitly supplies
+`--expected-failures tests/history/expected-failures.json` for reviewed, existing
+compatibility limitations. Rules name immutable cases, a specific error, and a
+reason. Omit `python` when the failure is independent of the Python version;
+otherwise, restrict it with a PEP 440 version range:
+`==3.11.*` selects a minor series, `>=3.11,<3.13` selects a bounded range, and
+`>=3.11` includes later supported versions. Use `sdk` with a PEP 440 range when
+the exception depends on the SDK under test, not the producing SDK in the case
+manifest. When both ranges are present, both must match. There are no wildcard
+case selections or automatic additions.
+
+`expected_failures` entries match a specific `NondeterminismError` message.
+Entries with an explicit `phase: "replay"` also require a qualified exception
+type and match the message prefix, allowing varying stack traces after that
+prefix. `expected_load_failures` groups share an exception type, exact message,
+reason, and optional version ranges across an explicit list of case paths.
+
+The runner attempts every case. Expected replay failures are reported as `XFAIL`;
+expected factory-import/configuration failures are reported as `XFAIL load` and
+have not been replay-validated. A different error or failure phase, a session
+failure, or an unexpected pass (`XPASS`) fails the job. A load exception also
+fails if the case becomes loadable. Rules outside their Python version range are
+inactive; stale case references, malformed policies, and overlapping active rules
+are errors.
+
+The same policy applies when a release wheel checks the existing corpus, but
+**not** when CI or release collection replays freshly generated histories.
+Those must pass without exceptions on their producing SDK/runtime.
 
 ## Replay
 
@@ -174,8 +261,8 @@ uv run python -m tests.history.replay /path/to/corpus --jobs 4
 uv run python -m tests.history.replay /path/to/corpus --repository /path/to/sdk-python
 ```
 
-This replays **every retained case**, including cases from older producing SDK
-versions. Run it against the producing SDK first to establish a baseline.
+This attempts every retained case, including cases from older SDK versions.
+Replaying against the producing SDK can help diagnose compatibility failures.
 
 `--jobs N` bounds concurrent child processes and defaults to `1`. Each source
 commit is extracted once, and each factory's histories stay together in one
@@ -196,7 +283,8 @@ across histories; workflow instances remain distinct. Factory-provided codecs,
 interceptors, plugins, and runners therefore have the same shared lifetime as
 when using the SDK's multi-history replay API.
 Loading/configuration failures are reported separately from replay failures;
-either produces a nonzero exit status. No Temporal server is required.
+unless they match an explicit exception, either produces a nonzero exit status.
+No Temporal server is required.
 Nondeterminism is reported per case and does not stop the remaining histories.
 If a replay stream itself fails, its unreported cases fail explicitly, and other
 factory groups are still checked.

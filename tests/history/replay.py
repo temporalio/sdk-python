@@ -11,6 +11,7 @@ import asyncio
 import importlib
 import io
 import json
+import platform
 import re
 import shutil
 import subprocess
@@ -25,6 +26,9 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import Version
+
 
 def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
     return any(
@@ -32,7 +36,194 @@ def has_replayable_workflow_task(events: Iterable[Any]) -> bool:
     )
 
 
-async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
+def _load_expected_failures(path: Path, directory: Path) -> dict[Path, dict[str, str]]:
+    import temporalio
+
+    policy = json.loads(path.read_text())
+    if not isinstance(policy, dict) or policy.get("version") != 1:
+        raise ValueError("Unsupported expected-failure policy version")
+    entries = policy.get("expected_failures")
+    if not isinstance(entries, list):
+        raise ValueError("Expected a list of expected failures")
+    entries = list(entries)
+    loads = policy.get("expected_load_failures", [])
+    if not isinstance(loads, list):
+        raise ValueError("Expected a list of expected load failures")
+    for group in loads:
+        if (
+            not isinstance(group, dict)
+            or set(group) - {"python", "sdk"}
+            != {
+                "cases",
+                "exception_type",
+                "message",
+                "reason",
+            }
+            or not isinstance(group["cases"], list)
+            or not group["cases"]
+        ):
+            raise ValueError(
+                "Expected load failures require explicit cases and an exact error"
+            )
+        entries.extend(
+            {
+                **{key: value for key, value in group.items() if key != "cases"},
+                "case": case,
+                "phase": "load",
+            }
+            for case in group["cases"]
+        )
+    fields = {"case", "message", "reason"}
+    active = {}
+    seen = set()
+    runtime = Version(platform.python_version())
+    sdk = Version(temporalio.__version__)
+    for entry in entries:
+        typed = (
+            isinstance(entry, dict)
+            and isinstance(entry.get("phase"), str)
+            and entry["phase"] in {"load", "replay"}
+        )
+        required = fields | {"phase", "exception_type"} if typed else fields
+        if (
+            not isinstance(entry, dict)
+            or set(entry) - {"python", "sdk"} != required
+            or any(
+                not isinstance(value, str) or not value.strip()
+                for value in entry.values()
+            )
+        ):
+            raise ValueError(
+                "Each expected failure needs exact case/error and reason fields"
+            )
+        case = Path(entry["case"])
+        if (
+            case.is_absolute()
+            or len(case.parts) != 4
+            or any(part in {".", ".."} for part in case.parts)
+            or "\\" in entry["case"]
+            or case.as_posix() != entry["case"]
+            or case.name != "manifest.json"
+        ):
+            raise ValueError(f"Invalid expected-failure identity: {entry['case']}")
+        ranges = {}
+        for field, label in (("python", "Python"), ("sdk", "SDK")):
+            if field in entry:
+                try:
+                    ranges[field] = SpecifierSet(entry[field])
+                except InvalidSpecifier as error:
+                    raise ValueError(
+                        f"Invalid {label} version range: {entry[field]}"
+                    ) from error
+        prefix = "[TMPRL1100] Nondeterminism error: "
+        if typed:
+            if not re.fullmatch(
+                r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", entry["exception_type"]
+            ):
+                raise ValueError(
+                    "Typed expected failures require a qualified exception type"
+                )
+        elif (
+            not entry["message"].startswith(prefix)
+            or not entry["message"][len(prefix) :].strip()
+        ):
+            raise ValueError(
+                "Expected failures require a specific nondeterminism message"
+            )
+        resolved = (directory / case).resolve()
+        if not resolved.is_relative_to(directory.resolve()) or not resolved.is_file():
+            raise ValueError(
+                f"Expected failure references a missing corpus case: {case}"
+            )
+        key = (entry["case"], str(ranges.get("python")), str(ranges.get("sdk")))
+        if key in seen:
+            raise ValueError(f"Duplicate expected failure: {case}")
+        seen.add(key)
+        if all(
+            field not in ranges or ranges[field].contains(version, prereleases=True)
+            for field, version in (("python", runtime), ("sdk", sdk))
+        ):
+            if resolved in active:
+                raise ValueError(
+                    f"Overlapping expected failures for Python {runtime}, SDK {sdk}: {case}"
+                )
+            active[resolved] = entry
+    return active
+
+
+def _report_replay_result(
+    path: Path,
+    failure: Exception | None,
+    expected: dict[Path, dict[str, str]],
+) -> int:
+    import temporalio.workflow
+
+    rule = expected.get(path)
+    if rule is not None:
+        if rule.get("phase") == "load":
+            print(
+                f"XPASS load {path}: source is now loadable; review expected failure: "
+                f"{rule['reason']}",
+                flush=True,
+            )
+            if failure is not None:
+                print(f"FAIL replay {path}: {failure}", flush=True)
+            return 1
+        if failure is None:
+            print(
+                f"XPASS {path}: remove or review expected failure: {rule['reason']}",
+                flush=True,
+            )
+            return 1
+        matches = (
+            (
+                f"{type(failure).__module__}.{type(failure).__qualname__}"
+                == rule["exception_type"]
+                and str(failure).startswith(rule["message"])
+            )
+            if "exception_type" in rule
+            else (
+                isinstance(failure, temporalio.workflow.NondeterminismError)
+                and rule["message"] in str(failure)
+            )
+        )
+        if matches:
+            print(f"XFAIL {path}: {rule['message']} ({rule['reason']})", flush=True)
+            return 0
+    if failure is not None:
+        print(f"FAIL replay {path}: {failure}", flush=True)
+        return 1
+    print(f"PASS {path}", flush=True)
+    return 0
+
+
+def _report_load_failure(
+    path: Path, failure: Exception, expected: dict[Path, dict[str, str]]
+) -> int:
+    rule = expected.get(path)
+    error_type = f"{type(failure).__module__}.{type(failure).__qualname__}"
+    if (
+        rule is not None
+        and rule.get("phase") == "load"
+        and rule["exception_type"] == error_type
+        and rule["message"] == str(failure)
+    ):
+        print(
+            f"XFAIL load {path}: {error_type}: {failure} ({rule['reason']})", flush=True
+        )
+        return 0
+    print(f"FAIL load {path}: {failure}", flush=True)
+    return 1
+
+
+async def _replay(
+    source: Path,
+    manifests: list[Path],
+    sdk_path: Path,
+    expected: dict[Path, dict[str, str]] | None = None,
+    *,
+    require_all: bool = False,
+) -> int:
     # Import the candidate SDK before making the old commit's tests importable.
     sys.path.insert(0, str(sdk_path))
     import temporalio.client
@@ -66,7 +257,19 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
                 unreported.remove(path)
                 continue
             if not has_replayable_workflow_task(history.events):
-                print(f"SKIP {path}: no completed workflow tasks", flush=True)
+                if require_all or (expected and path in expected):
+                    reason = (
+                        "fresh export has"
+                        if require_all
+                        else "expected-failure case has"
+                    )
+                    print(
+                        f"FAIL replay {path}: {reason} no completed workflow tasks",
+                        flush=True,
+                    )
+                    failures += 1
+                else:
+                    print(f"SKIP {path}: no completed workflow tasks", flush=True)
                 unreported.remove(path)
                 continue
             yield path, history
@@ -122,8 +325,7 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
                 raise TypeError("Replay factory must return a Replayer")
         except Exception as err:  # noqa: BLE001 - factories can raise arbitrary errors
             for path, _ in chain((first,), histories):
-                print(f"FAIL load {path}: {err}", flush=True)
-                failures += 1
+                failures += _report_load_failure(path, err, expected or {})
             continue
 
         pending: dict[tuple[str, str], deque[Path]] = defaultdict(deque)
@@ -146,13 +348,9 @@ async def _replay(source: Path, manifests: list[Path], sdk_path: Path) -> int:
                     if not paths:
                         del pending[key]
                     unreported.remove(path)
-                    if result.replay_failure:
-                        print(
-                            f"FAIL replay {path}: {result.replay_failure}", flush=True
-                        )
-                        failures += 1
-                    else:
-                        print(f"PASS {path}", flush=True)
+                    failures += _report_replay_result(
+                        path, result.replay_failure, expected or {}
+                    )
             if unreported:
                 raise RuntimeError("Replay stream ended before reporting every history")
         except Exception as err:  # noqa: BLE001 - continue with other configurations
@@ -237,6 +435,8 @@ async def _run_shards(
     directory: Path,
     sdk_path: Path,
     jobs: int,
+    expected: dict[Path, dict[str, str]] | None = None,
+    require_all: bool = False,
 ) -> int:
     semaphore = asyncio.Semaphore(jobs)
 
@@ -255,7 +455,17 @@ async def _run_shards(
             )
             try:
                 await process.communicate(
-                    json.dumps([str(path) for path in manifests]).encode()
+                    json.dumps(
+                        {
+                            "manifests": [str(path) for path in manifests],
+                            "require_all": require_all,
+                            "expected_failures": {
+                                str(path): expected[path]
+                                for path in manifests
+                                if expected and path in expected
+                            },
+                        }
+                    ).encode()
                 )
             finally:
                 if process.returncode is None:
@@ -305,19 +515,54 @@ def main() -> int:
         default=Path(__file__).resolve().parents[2],
         help="SDK Git repository containing the recorded commits (defaults to this checkout)",
     )
+    parser.add_argument(
+        "--expected-failures",
+        type=Path,
+        help="Explicit reviewed policy for known case/runtime/error combinations (default: strict)",
+    )
     parser.add_argument("--source", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--sdk-path", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--require-all",
+        action="store_true",
+        help="Fail if any history would be skipped",
+    )
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be a positive integer")
+    if args.require_all and args.expected_failures:
+        parser.error("--require-all cannot be combined with an expected-failure policy")
     if args.source:
-        manifests = [Path(path) for path in json.load(sys.stdin)]
-        return asyncio.run(_replay(args.source, manifests, args.sdk_path))
+        request = json.load(sys.stdin)
+        manifests = [Path(path) for path in request["manifests"]]
+        expected = {
+            Path(path): rule for path, rule in request["expected_failures"].items()
+        }
+        return asyncio.run(
+            _replay(
+                args.source,
+                manifests,
+                args.sdk_path,
+                expected,
+                require_all=request["require_all"],
+            )
+        )
 
     import temporalio
     from tests.history.corpus import SCHEMA_VERSION
 
     directory = args.directory.resolve()
+    expected = {}
+    if args.expected_failures:
+        try:
+            expected = _load_expected_failures(args.expected_failures, directory)
+        except (ValueError, OSError) as err:
+            parser.error(f"Invalid expected-failure policy: {err}")
+        print(
+            f"Using {len(expected)} expected failures for "
+            f"Python {platform.python_version()}",
+            flush=True,
+        )
     groups: dict[str, list[tuple[Path, dict[str, Any]]]] = defaultdict(list)
     for path in sorted(directory.glob("*/*/*/manifest.json")):
         manifest = json.loads(path.read_text())
@@ -350,6 +595,8 @@ def main() -> int:
                 directory=directory,
                 sdk_path=Path(temporalio.__file__).resolve().parent.parent,
                 jobs=args.jobs,
+                expected=expected,
+                require_all=args.require_all,
             )
         )
 
