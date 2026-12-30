@@ -5,6 +5,8 @@ from __future__ import annotations
 import abc
 import typing
 
+import temporalio.nexus.system._support as _support
+
 from .. import models
 
 if typing.TYPE_CHECKING:
@@ -83,7 +85,6 @@ class _SystemNexusClientOutboundInterceptorBase(abc.ABC):
 
 
 class _SystemNexusClientOutboundInterceptorTerminal(abc.ABC):
-    @abc.abstractmethod
     async def start_create_stream(
         self,
         request: models.CreateStreamRequest[typing.Any],
@@ -91,24 +92,32 @@ class _SystemNexusClientOutboundInterceptorTerminal(abc.ABC):
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
         rpc_timeout: datetime.timedelta | None,
-    ) -> models.CreateStreamResult[typing.Any]: ...
+    ) -> models.CreateStreamResult[typing.Any]:
+        return await _support.client_create_stream(
+            self,
+            request,
+            output_type,
+            rpc_metadata=rpc_metadata,
+            rpc_timeout=rpc_timeout,
+        )
 
-    @abc.abstractmethod
     def start_append_records(
         self,
         request: models.AppendRecordsRequest[typing.Any],
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
         rpc_timeout: datetime.timedelta | None,
-    ) -> None: ...
+    ) -> None:
+        return _support.client_append_records(
+            self, request, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
+        )
 
-    @abc.abstractmethod
     async def start_flush_stream(
         self,
         request: models.FlushStreamRequest[typing.Any],
-    ) -> models.FlushStreamResponse: ...
+    ) -> models.FlushStreamResponse:
+        return await _support.client_flush_stream(self, request)
 
-    @abc.abstractmethod
     async def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
@@ -116,13 +125,22 @@ class _SystemNexusClientOutboundInterceptorTerminal(abc.ABC):
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
         rpc_timeout: datetime.timedelta | None,
-    ) -> models.ReadRecordsResponse[typing.Any]: ...
+    ) -> models.ReadRecordsResponse[typing.Any]:
+        return await _support.client_read_records(
+            self,
+            request,
+            output_type,
+            rpc_metadata=rpc_metadata,
+            rpc_timeout=rpc_timeout,
+        )
 
-    @abc.abstractmethod
     async def start_describe_stream(
         self,
         request: models.DescribeStreamRequest[typing.Any],
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
         rpc_timeout: datetime.timedelta | None,
-    ) -> models.DescribeStreamResponse: ...
+    ) -> models.DescribeStreamResponse:
+        return await _support.client_describe_stream(
+            self, request, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
+        )

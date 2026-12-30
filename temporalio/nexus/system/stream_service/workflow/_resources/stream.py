@@ -56,7 +56,7 @@ class Stream(typing.Generic[BodyT]):
             records=[AppendRecord(body=value) for value in records],
             producer=_support.workflow_producer(),
         )
-        _support.workflow_append_records(request)
+        _support.workflow_outbound_interceptor().start_append_records(request)
 
     async def flush(
         self,
@@ -70,7 +70,9 @@ class Stream(typing.Generic[BodyT]):
             stream_ref=self.stream_ref,
             producer=_support.workflow_producer(),
         )
-        return await _support.workflow_flush_stream(request)
+        return await _support.workflow_outbound_interceptor().start_flush_stream(
+            request
+        )
 
     async def read_page(
         self,
@@ -89,7 +91,7 @@ class Stream(typing.Generic[BodyT]):
             max_bytes=max_bytes,
             wait=wait,
         )
-        return await _support.workflow_read_records(
+        return await _support.workflow_outbound_interceptor().start_read_records(
             request, ReadRecordsResponse[self.body_type]
         )
 
@@ -121,8 +123,10 @@ class Stream(typing.Generic[BodyT]):
             wait=wait,
         )
         while True:
-            response = await _support.workflow_read_records(
-                request, ReadRecordsResponse[self.body_type]
+            response = (
+                await _support.workflow_outbound_interceptor().start_read_records(
+                    request, ReadRecordsResponse[self.body_type]
+                )
             )
             next_request = _support.next_read_request(request, response)
             yield response
@@ -160,14 +164,20 @@ class Stream(typing.Generic[BodyT]):
             max_bytes=max_bytes,
             wait=wait,
         )
+
+        async def read_page(
+            request: ReadRecordsRequest[BodyT],
+        ) -> ReadRecordsResponse[BodyT]:
+            response = (
+                await _support.workflow_outbound_interceptor().start_read_records(
+                    request, ReadRecordsResponse[self.body_type]
+                )
+            )
+            return response
+
         return PollIterator(
             request,
-            self.read_pages(
-                after_offset=after_offset,
-                max_records=max_records,
-                wait=wait,
-                max_bytes=max_bytes,
-            ),
+            read_page,
             lambda response: response.records,
             _support.next_read_request,
             _support.resume_read_request,
@@ -180,7 +190,9 @@ class Stream(typing.Generic[BodyT]):
         request = DescribeStreamRequest(
             stream_ref=self.stream_ref,
         )
-        return await _support.workflow_describe_stream(request)
+        return await _support.workflow_outbound_interceptor().start_describe_stream(
+            request
+        )
 
 
 @typing.overload

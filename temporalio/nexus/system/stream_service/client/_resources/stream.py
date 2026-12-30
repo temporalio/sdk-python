@@ -71,11 +71,8 @@ class Stream(typing.Generic[BodyT]):
             ),
             records=[AppendRecord(body=value) for value in records],
         )
-        _support.client_append_records(
-            self._nexus_client,
-            request,
-            rpc_metadata=rpc_metadata,
-            rpc_timeout=rpc_timeout,
+        _support.client_outbound_interceptor(self._nexus_client).start_append_records(
+            request, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
         )
 
     async def flush(
@@ -95,7 +92,9 @@ class Stream(typing.Generic[BodyT]):
                 else producer
             ),
         )
-        return await _support.client_flush_stream(self._nexus_client, request)
+        return await _support.client_outbound_interceptor(
+            self._nexus_client
+        ).start_flush_stream(request)
 
     async def read_page(
         self,
@@ -117,8 +116,9 @@ class Stream(typing.Generic[BodyT]):
             max_bytes=max_bytes,
             wait=wait,
         )
-        return await _support.client_read_records(
-            self._nexus_client,
+        return await _support.client_outbound_interceptor(
+            self._nexus_client
+        ).start_read_records(
             request,
             ReadRecordsResponse[self.body_type],
             rpc_metadata=rpc_metadata,
@@ -157,8 +157,9 @@ class Stream(typing.Generic[BodyT]):
         )
         nexus_client = self._nexus_client
         while True:
-            response = await _support.client_read_records(
-                nexus_client,
+            response = await _support.client_outbound_interceptor(
+                nexus_client
+            ).start_read_records(
                 request,
                 ReadRecordsResponse[self.body_type],
                 rpc_metadata=rpc_metadata,
@@ -203,16 +204,24 @@ class Stream(typing.Generic[BodyT]):
             max_bytes=max_bytes,
             wait=wait,
         )
-        return PollIterator(
-            request,
-            self.read_pages(
-                after_offset=after_offset,
-                max_records=max_records,
-                wait=wait,
-                max_bytes=max_bytes,
+        nexus_client = self._nexus_client
+
+        async def read_page(
+            request: ReadRecordsRequest[BodyT],
+        ) -> ReadRecordsResponse[BodyT]:
+            response = await _support.client_outbound_interceptor(
+                nexus_client
+            ).start_read_records(
+                request,
+                ReadRecordsResponse[self.body_type],
                 rpc_metadata=rpc_metadata,
                 rpc_timeout=rpc_timeout,
-            ),
+            )
+            return response
+
+        return PollIterator(
+            request,
+            read_page,
             lambda response: response.records,
             _support.next_read_request,
             _support.resume_read_request,
@@ -228,11 +237,10 @@ class Stream(typing.Generic[BodyT]):
         request = DescribeStreamRequest(
             stream_ref=self.stream_ref,
         )
-        return await _support.client_describe_stream(
-            self._nexus_client,
-            request,
-            rpc_metadata=rpc_metadata,
-            rpc_timeout=rpc_timeout,
+        return await _support.client_outbound_interceptor(
+            self._nexus_client
+        ).start_describe_stream(
+            request, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
         )
 
 

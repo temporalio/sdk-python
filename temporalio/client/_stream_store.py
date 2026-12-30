@@ -12,12 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import collections
-import contextlib
 import contextvars
 import dataclasses
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Coroutine, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from datetime import timedelta
 from typing import Any, TypeVar
 
@@ -500,23 +499,6 @@ def _stream_config(client: temporalio.client.Client) -> temporalio.streams.Strea
     return stream_config
 
 
-_create_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "_create_request_id", default=None
-)
-
-
-@contextlib.contextmanager
-def _create_call() -> Iterator[None]:  # pyright: ignore[reportUnusedFunction]
-    """Give one create call one request id, so the Store creates the Stream once if an
-    interceptor retries the call.
-    """
-    token = _create_request_id.set(str(uuid.uuid4()))
-    try:
-        yield
-    finally:
-        _create_request_id.reset(token)
-
-
 def _client_call(
     client: temporalio.client.Client,
     ref: models.StreamRef[Any],
@@ -549,7 +531,7 @@ async def _client_create_stream(  # pyright: ignore[reportUnusedFunction]
     rpc_timeout: timedelta | None,
 ) -> models.CreateStreamResult[Any]:
     store, context = _client_call(client, request.new_stream_ref, rpc_metadata)
-    request_id = _create_request_id.get() or str(uuid.uuid4())
+    request_id = str(uuid.uuid4())
     response = await _create_stream(store, request, request_id, context, rpc_timeout)
     return _client_model(client, response, output_type or models.CreateStreamResult)
 

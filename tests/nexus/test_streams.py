@@ -45,7 +45,6 @@ from tests.helpers.streams import (
     Hold,
     answers,
     failure_note,
-    loses_answer,
     raises,
     run_with_virtual_clock,
     sets,
@@ -1256,51 +1255,6 @@ async def test_a_created_stream_keeps_its_selected_store() -> None:
         proto.DescribeStreamRequest,
     ]
     assert not b.calls
-
-
-async def test_a_client_retry_recovers_a_lost_store_answer() -> None:
-    class Retry(temporalio.client.OutboundInterceptor):
-        async def _retry(self, call: Callable[[], Awaitable[ReturnType]]) -> ReturnType:
-            try:
-                return await call()
-            except temporalio.streams.StreamError as err:
-                if err.reason != _UNAVAILABLE:
-                    raise
-            return await call()
-
-        async def start_create_stream(
-            self,
-            request: temporalio.nexus.system.stream_service.models.CreateStreamRequest[
-                Any
-            ],
-            output_type: type[
-                temporalio.nexus.system.stream_service.models.CreateStreamResult[Any]
-            ]
-            | None = None,
-            *,
-            rpc_metadata: Mapping[str, str | bytes] | None,
-            rpc_timeout: timedelta | None,
-        ) -> temporalio.nexus.system.stream_service.models.CreateStreamResult[Any]:
-            return await self._retry(
-                lambda: self.next.start_create_stream(
-                    request,
-                    output_type,
-                    rpc_metadata=rpc_metadata,
-                    rpc_timeout=rpc_timeout,
-                )
-            )
-
-    store = FaultStore()
-    store.faults["create_stream"].append(loses_answer())
-    client = temporalio.client.Client(
-        Mock(spec=temporalio.service.ServiceClient),
-        stream_config=temporalio.streams.StreamConfig([store]),
-        interceptors=[_Interceptor(Retry)],
-    )
-    stream = await client.create_stream(id="s", body_type=int)
-    assert stream.created is True
-    create, create_retry = (key for _, key in store.calls)
-    assert create == create_retry
 
 
 async def test_each_store_failure_becomes_a_stream_error_with_its_reason() -> None:
