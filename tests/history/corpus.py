@@ -21,8 +21,6 @@ import temporalio.api.history.v1
 
 SCHEMA_VERSION = 2
 NORMALIZATION_VERSION = 1
-# Existing manifests retain their original identity; new exports key raw cases.
-RAW_EXPORT_VERSION = 2
 TEST_SOURCE_PATHS = ("tests", "scripts", "conftest.py", "pyproject.toml", "uv.lock")
 
 
@@ -255,7 +253,6 @@ class Corpus:
             "replay_factory": factory,
             "workflow_environment": environment,
             "source_revision": self.source_revision,
-            "normalization_version": RAW_EXPORT_VERSION,
         }
         files: dict[str, bytes] = {}
         storage: dict[str, Any] = {"version": 1, "drivers": {}}

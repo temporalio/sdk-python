@@ -271,6 +271,7 @@ def test_history_corpus_accumulates(
     assert all(manifest["source_revision"] == "1" * 40 for manifest in manifests)
     assert all(manifest["test_id"] == options["test_id"] for manifest in manifests)
     assert all(manifest["schema_version"] == 2 for manifest in manifests)
+    assert all("normalization_version" not in manifest for manifest in manifests)
 
     stored = {"memory": {"payload-0": b"first", "payload-1": b"first"}}
     assert corpus.add(**options, history=history_json(), in_memory_storage=stored)[1]

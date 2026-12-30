@@ -37,7 +37,6 @@ class HistoryWorkflowTests(unittest.TestCase):
         folder.mkdir(parents=True)
         manifest = {
             "schema_version": 2,
-            "normalization_version": 1,
             "sdk_version": VERSION,
             "source_revision": REVISION,
             "test_id": "tests/test_example.py::test_example",
@@ -92,7 +91,21 @@ class HistoryWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "No history cases"):
             history_ci.check_fresh(empty, version=VERSION, revision=REVISION)
 
+    def test_append_and_rerun_without_normalization_version(self):
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 4
+        )
+        self.assertEqual(
+            history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 0
+        )
+        retained = self.destination / self.local.relative_to(self.source)
+        self.assertEqual(
+            (retained / "manifest.json").read_bytes(),
+            (self.local / "manifest.json").read_bytes(),
+        )
+
     def test_append_and_rerun_keep_first_normalized_representative(self):
+        self.change_manifest(self.local, normalization_version=1)
         self.assertEqual(
             history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 4
         )
@@ -104,6 +117,12 @@ class HistoryWorkflowTests(unittest.TestCase):
             history_ci.append_cases(self.source, self.destination, VERSION, REVISION), 0
         )
         retained = self.destination / self.local.relative_to(self.source)
+        self.assertEqual(
+            json.loads((retained / "manifest.json").read_text())[
+                "normalization_version"
+            ],
+            1,
+        )
         self.assertEqual(
             json.loads((retained / "manifest.json").read_text())["workflow_id"],
             "first-run",

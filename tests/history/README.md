@@ -154,7 +154,7 @@ corpus/
 
 `history.json` is unmodified Temporal history JSON. `manifest.json` records:
 
-- Schema and normalization versions.
+- Manifest schema version.
 - Producing SDK version and workflow environment.
 - Parametrized pytest test ID and replay factory import path.
 - Full SDK Git commit ID identifying the test sources (`source_revision`).
@@ -162,7 +162,7 @@ corpus/
   was closed.
 - The history fingerprint used as the case ID. New exports derive it from the
   raw history, execution identity, and storage references; older cases retain
-  the IDs assigned when they were exported.
+  their original IDs and `normalization_version` metadata.
 - For in-memory external storage, an optional `in_memory_storage` index mapping
   driver names and original claim keys to payload files and SHA-256 checksums.
 

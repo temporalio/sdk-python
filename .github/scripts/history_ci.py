@@ -234,13 +234,14 @@ def append_cases(source: Path, destination: Path, version: str, revision: str) -
                 "test_id",
                 "replay_factory",
                 "workflow_environment",
-                "normalization_version",
                 "fingerprint",
             )
-            if any(existing[key] != manifest[key] for key in identity):
+            if any(existing[key] != manifest[key] for key in identity) or existing.get(
+                "normalization_version"
+            ) != manifest.get("normalization_version"):
                 raise ValueError(f"Conflicting existing case identity: {target_folder}")
-            # A new run can have different raw IDs/timestamps but the same
-            # normalized fingerprint. Keep the first representative immutable.
+            # Legacy normalized cases can have different raw IDs and timestamps
+            # at the same path. Keep the existing representative immutable.
             continue
         for name in sorted(allowed):
             path = folder / name
