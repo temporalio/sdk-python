@@ -21,6 +21,7 @@ from ...models import (
     StreamRecord,
     StreamRef,
 )
+from .._system_nexus_interceptor import _first_system_nexus_interceptor
 
 BodyT = typing.TypeVar("BodyT")
 
@@ -56,7 +57,7 @@ class Stream(typing.Generic[BodyT]):
             records=[AppendRecord(body=value) for value in records],
             producer=_support.workflow_producer(),
         )
-        _support.workflow_outbound_interceptor().start_append_records(request)
+        _first_system_nexus_interceptor().start_append_records(request)
 
     async def flush(
         self,
@@ -70,9 +71,7 @@ class Stream(typing.Generic[BodyT]):
             stream_ref=self.stream_ref,
             producer=_support.workflow_producer(),
         )
-        return await _support.workflow_outbound_interceptor().start_flush_stream(
-            request
-        )
+        return await _first_system_nexus_interceptor().start_flush_stream(request)
 
     async def read_page(
         self,
@@ -91,7 +90,7 @@ class Stream(typing.Generic[BodyT]):
             max_bytes=max_bytes,
             wait=wait,
         )
-        return await _support.workflow_outbound_interceptor().start_read_records(
+        return await _first_system_nexus_interceptor().start_read_records(
             request, ReadRecordsResponse[self.body_type]
         )
 
@@ -123,10 +122,8 @@ class Stream(typing.Generic[BodyT]):
             wait=wait,
         )
         while True:
-            response = (
-                await _support.workflow_outbound_interceptor().start_read_records(
-                    request, ReadRecordsResponse[self.body_type]
-                )
+            response = await _first_system_nexus_interceptor().start_read_records(
+                request, ReadRecordsResponse[self.body_type]
             )
             next_request = _support.next_read_request(request, response)
             yield response
@@ -168,10 +165,8 @@ class Stream(typing.Generic[BodyT]):
         async def read_page(
             request: ReadRecordsRequest[BodyT],
         ) -> ReadRecordsResponse[BodyT]:
-            response = (
-                await _support.workflow_outbound_interceptor().start_read_records(
-                    request, ReadRecordsResponse[self.body_type]
-                )
+            response = await _first_system_nexus_interceptor().start_read_records(
+                request, ReadRecordsResponse[self.body_type]
             )
             return response
 
@@ -190,9 +185,7 @@ class Stream(typing.Generic[BodyT]):
         request = DescribeStreamRequest(
             stream_ref=self.stream_ref,
         )
-        return await _support.workflow_outbound_interceptor().start_describe_stream(
-            request
-        )
+        return await _first_system_nexus_interceptor().start_describe_stream(request)
 
 
 @typing.overload

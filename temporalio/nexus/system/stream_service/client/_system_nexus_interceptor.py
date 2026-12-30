@@ -13,11 +13,22 @@ if typing.TYPE_CHECKING:
     import collections.abc
     import datetime
 
+    import temporalio.client
+
 
 __all__ = [
+    "_first_system_nexus_interceptor",
     "_SystemNexusClientOutboundInterceptorBase",
     "_SystemNexusClientOutboundInterceptorTerminal",
 ]
+
+
+def _first_system_nexus_interceptor(
+    nexus_client: temporalio.client.NexusClient[typing.Any],
+) -> _SystemNexusClientOutboundInterceptorBase:
+    """Return the first interceptor of the client's outbound chain."""
+    # `NexusClient` is abstract and has no `_client`, so this step is untyped.
+    return typing.cast(typing.Any, nexus_client)._client._impl
 
 
 class _SystemNexusClientOutboundInterceptorBase(abc.ABC):
