@@ -121,9 +121,10 @@ the typed request of its call and returns the typed response. A
 - `start_flush_stream` gets no `rpc_metadata` or `rpc_timeout`, because a flush makes no
   Store call.
 - Stream calls don't reach `start_nexus_operation` or the other generic Nexus hooks.
-- To retry a create, call the next interceptor again in the same hook. The SDK keeps the
-  request id for the whole create call. So if the Store made the write and only its
-  response got lost, the Store can skip the second write.
+- In a client, each call of the next interceptor for a create is a new create. Suppose the
+  first call made the Stream and only its response got lost. Then a second call raises
+  `ALREADY_EXISTS`, or returns the Stream with `created=False` if the policy is
+  `StreamIdConflictPolicyUseExisting`.
 - Don't call the next interceptor twice for an append. Each call gets a new request id,
   so the Store writes the Records twice.
 
