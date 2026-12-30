@@ -209,17 +209,28 @@ in the validated-history artifact for manual publication.
 
 Replay is strict by default. The approved-corpus CI check explicitly supplies
 `--expected-failures tests/history/expected-failures.json` for reviewed, existing
-compatibility limitations. Each entry names one immutable case, an exact Python
-minor version and implementation, the specific nondeterminism message, and a
-reason. A non-nondeterminism exception also requires an SDK version range, the
-qualified error type, a message prefix, and a specific cause. There are no
-wildcard case selections or automatic additions.
+compatibility limitations. Rules name immutable cases, a specific error, and a
+reason. Omit `python` when the failure is independent of the Python version;
+otherwise, restrict it with a PEP 440 version range:
+`==3.11.*` selects a minor series, `>=3.11,<3.13` selects a bounded range, and
+`>=3.11` includes later supported versions. Use `sdk` with a PEP 440 range when
+the exception depends on the SDK under test, not the producing SDK in the case
+manifest. When both ranges are present, both must match. There are no wildcard
+case selections or automatic additions.
 
-Every history still executes. A matching error is reported as
-`XFAIL` without failing the job. A different error, a load/setup/session failure,
-or an unexpected pass (`XPASS`) fails the job. An unexpected pass requires
-reviewing or removing the obsolete exception. Rules for other runtimes are
-inactive; stale case references and malformed policies are errors.
+`expected_failures` entries match a specific `NondeterminismError` message.
+Entries with an explicit `phase: "replay"` also require a qualified exception
+type and match the message prefix, allowing varying stack traces after that
+prefix. `expected_load_failures` groups share an exception type, exact message,
+reason, and optional version ranges across an explicit list of case paths.
+
+The runner attempts every case. Expected replay failures are reported as `XFAIL`;
+expected factory-import/configuration failures are reported as `XFAIL load` and
+have not been replay-validated. A different error or failure phase, a session
+failure, or an unexpected pass (`XPASS`) fails the job. A load exception also
+fails if the case becomes loadable. Rules outside their Python version range are
+inactive; stale case references, malformed policies, and overlapping active rules
+are errors.
 
 The same policy applies when a release wheel checks the approved corpus, but
 **not** when CI or release collection replays freshly generated histories.
