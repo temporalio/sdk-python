@@ -1093,49 +1093,59 @@ async def test_eager_start_keeps_the_pending_store_call() -> None:
     assert [r.body for r in (await stream.read_page()).records] == [1, 2]
 
 
-async def test_a_client_keeps_a_bounded_number_of_idle_append_lines(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(temporalio.client._stream_store, "_MAX_LINES", 4)
+async def test_a_client_drops_only_idle_append_lines() -> None:
+    limit = temporalio.client._stream_store._MAX_LINES
+    fenced = temporalio.streams.StreamError(
+        "fenced",
+        reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED,
+    )
     store, held = FaultStore(), Hold()
-    store.faults["append_records"].append(held)
+    store.faults["append_records"].extend([held, raises(fenced)])
     client = temporalio.client.Client(
         Mock(spec=temporalio.service.ServiceClient),
         stream_config=temporalio.streams.StreamConfig([store]),
     )
     stream = await client.create_stream(id="s", body_type=int)
-    stream.append(0, producer=_client_producer("held"))
-    await held.started.wait()
-    fenced = temporalio.streams.StreamError(
-        "fenced",
-        reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED,
-    )
-    # Each Activity attempt is a new Producer, so a Worker keeps making new lines. A
-    # line with a pending append stays. A line whose refusal no flush raised doesn't.
-    for i in range(1, 8):
-        producer = _client_producer(f"p{i}")
-        if i % 2:
-            store.faults["append_records"].append(raises(fenced))
-            stream.append(i, producer=producer)
-        else:
-            stream.append(i, producer=producer)
-            await stream.flush(producer=producer)
+    pending, refused = _client_producer("pending"), _client_producer("refused")
+    stream.append(0, producer=pending)
+    stream.append(0, producer=refused)
+    # Each Activity attempt is a new Producer, so a Worker keeps making new lines.
+    producers = [_client_producer(f"p{i}") for i in range(limit)]
+    offsets = []
+    for producer in producers:
+        stream.append(1, producer=producer)
+        offsets.append((await stream.flush(producer=producer)).last_offset)
     lines = cast(Any, client._impl)._stream_appends._lines
-    assert len(lines) == 4
-    held.release()
-    flushed = await stream.flush(producer=_client_producer("held"))
-    records = (await stream.read_page()).records
-    assert flushed.last_offset == records[-1].offset
-    # The newest lines are kept. A flush with no new append returns the offset of its
-    # line, or raises the refusal that no flush raised.
-    flushed = await stream.flush(producer=_client_producer("p6"))
-    assert flushed.last_offset == records[-2].offset
+    assert len(lines) == limit
+    # The client dropped the oldest idle line, and kept the newest one.
+    assert (await stream.flush(producer=producers[0])).last_offset is None
+    assert (await stream.flush(producer=producers[-1])).last_offset == offsets[-1]
     with pytest.raises(temporalio.streams.StreamError) as raised:
-        await stream.flush(producer=_client_producer("p7"))
+        await stream.flush(producer=refused)
     assert raised.value is fenced
-    # The oldest were dropped with their refusals, so their flush is empty.
-    flushed = await stream.flush(producer=_client_producer("p1"))
-    assert flushed.last_offset is None
+    held.release()
+    assert (await stream.flush(producer=pending)).last_offset
+
+    # A line isn't idle while its append is pending, or after a refusal that no flush
+    # raised. With no idle line, the client refuses an append of another Producer.
+    store.faults["append_records"].extend([raises(fenced)] * limit)
+    for producer in producers:
+        stream.append(2, producer=producer)
+    new = _client_producer("new")
+    with pytest.raises(RuntimeError, match=f"at most {limit} append lines"):
+        stream.append(3, producer=new)
+    while any(line._calls for line in lines.values()):
+        await asyncio.sleep(0)
+    with pytest.raises(RuntimeError, match=f"at most {limit} append lines"):
+        stream.append(3, producer=new)
+    assert (await stream.flush(producer=new)).last_offset is None
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await stream.flush(producer=producers[0])
+    assert raised.value is fenced
+    # The flush raised the refusal, so its line can go.
+    stream.append(3, producer=new)
+    assert (await stream.flush(producer=new)).last_offset
+    assert len(lines) == limit
 
 
 def test_client_appends_to_a_stream_refuse_a_second_open_event_loop() -> None:

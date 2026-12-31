@@ -80,6 +80,9 @@ the typed request of its call and returns the typed response.
 - Outside an Activity, one client is one Producer. If you cancel a flush there, the SDK
   drops the pending appends of every asyncio task that appends to the Stream through
   that client.
+- Flush before an Activity ends, because a client raises a `RuntimeError` for an append of
+  a new Producer or to a new Stream while 1,024 others have a pending append or a failure
+  that no flush raised.
 - The SDK doesn't limit the bytes of pending appends. During a Store outage they stay
   in memory, so flush often or pass an `rpc_timeout`.
 

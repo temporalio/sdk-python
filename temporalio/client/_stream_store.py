@@ -564,11 +564,14 @@ async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]
 
 
 _MAX_LINES = 1024
-"""Most append lines that one client keeps. A line holds the appends of one Producer
-to one Stream, and each Activity attempt is its own Producer. Once the client has
-more, it drops the least recently used lines that have nothing pending. A dropped
-line loses a failure that no flush raised, and a later flush of it with no new append
-returns an empty offset."""
+"""Maximum number of append lines that one client keeps. A line has the appends of one
+Producer to one Stream, and each Activity attempt is a separate Producer.
+
+A client with this many lines drops the least recently used idle line to make room for a
+new one. An idle line has no pending append, and no failure that no flush raised. If no
+line is idle, the client refuses an append that needs a new line. A dropped line loses
+its last offset, so the next flush of that Producer returns no offset if no new append
+comes before it."""
 
 
 class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
@@ -659,9 +662,14 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
             request, converter.payload_converter, converter.failure_converter
         )
         assert isinstance(message, sdk.FlushStreamRequest)
-        line = self._line(store, request.stream_ref.id, message.producer)
+        key = _line_key(store, request.stream_ref.id, message.producer)
+        response = sdk.FlushStreamResponse()
+        # Without a line, no append is pending and no failure is left to raise.
+        if key in self._lines:
+            self._lines.move_to_end(key)
+            response = await self._lines[key].flush()
         return _model_from_proto(
-            await line.flush(),
+            response,
             models.FlushStreamResponse,
             converter.payload_converter,
             converter.failure_converter,
@@ -673,23 +681,22 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         stream_id: str,
         producer: Producer,
     ) -> _Line:
-        key = (store.name(), stream_id, _producer_key(producer))
-        line = self._lines.get(key)
-        if line is None:
-            line = self._lines[key] = _Line()
-            self._evict_idle(key)
-        else:
+        key = _line_key(store, stream_id, producer)
+        if key in self._lines:
             self._lines.move_to_end(key)
+            return self._lines[key]
+        if len(self._lines) >= _MAX_LINES:
+            idle = next((k for k, line in self._lines.items() if line._is_idle()), None)
+            if idle is None:
+                raise RuntimeError(
+                    f"The client keeps at most {_MAX_LINES} append lines, one for each "
+                    "Producer and Stream, and each of them has a pending append or a "
+                    "failure that no flush raised. A flush of those Producers makes "
+                    "room for a new line"
+                )
+            del self._lines[idle]
+        line = self._lines[key] = _Line()
         return line
-
-    def _evict_idle(self, keep: tuple[str, str, bytes]) -> None:
-        # Drop the least recently used lines that have nothing pending, so a client
-        # that appends from many Producers or to many Streams stays bounded.
-        for key in list(self._lines):
-            if len(self._lines) <= _MAX_LINES:
-                break
-            if key != keep and self._lines[key]._is_idle():
-                del self._lines[key]
 
 
 @dataclasses.dataclass(eq=False)
@@ -750,7 +757,7 @@ class _Line:
         self._last_offset = b""
 
     def _is_idle(self) -> bool:
-        return not self._calls and not self._flushes
+        return not self._calls and not self._flushes and self._failure is None
 
     def append(
         self,
@@ -976,8 +983,10 @@ def _unavailable(message: str) -> StreamError:
     )
 
 
-def _producer_key(producer: Producer) -> bytes:
-    return producer.SerializeToString(deterministic=True)
+def _line_key(
+    store: temporalio.streams.StreamStore, stream_id: str, producer: Producer
+) -> tuple[str, str, bytes]:
+    return store.name(), stream_id, producer.SerializeToString(deterministic=True)
 
 
 class _StoreCaller:  # pyright: ignore[reportUnusedClass]
