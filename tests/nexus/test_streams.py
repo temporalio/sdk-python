@@ -1059,8 +1059,8 @@ def test_a_client_append_dropped_before_or_during_its_codec_skips_the_store() ->
                 await stream.flush()
         with pytest.raises(temporalio.streams.StreamError, match="was cancelled"):
             await stream.flush()
-        gate.set()
-        await _append_and_flush(stream, 4)
+        async with asyncio.timeout(1):
+            await _append_and_flush(stream, 4)
         assert encoded == [b"1", b"2", b"4"]
         appends = [
             r for r in store.requests if isinstance(r, proto.AppendRecordsRequest)

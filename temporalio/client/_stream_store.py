@@ -702,7 +702,7 @@ class _Call:
     caller: contextvars.Context
     """The context of the caller. The codec and the Store call run in it, as for a
     create."""
-    task: asyncio.Task[None] | None = None
+    task: asyncio.Task[Any] | None = None
     result: AppendRecordsResponse | BaseException | None = None
 
 
@@ -849,7 +849,15 @@ class _Line:
             return
         loop = asyncio.get_running_loop()
         try:
-            append = await loop.create_task(call.encode(), context=call.caller)
+            encoding = loop.create_task(call.encode(), context=call.caller)
+            call.task = encoding
+            append = await encoding
+        except asyncio.CancelledError:
+            # Dropping an append cancels its codec. Keep starting the remaining calls.
+            starter = asyncio.current_task()
+            if call.result is not None and starter and not starter.cancelling():
+                return
+            raise
         except Exception as err:
             self._resolve(call, err)
             return
