@@ -3,6 +3,8 @@ import uuid
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 
+import pytest
+
 from temporalio import workflow
 from temporalio.client import Client
 from temporalio.plugin import SimplePlugin
@@ -64,8 +66,9 @@ class StuckCleanupPlugin(SimplePlugin):
                 raise
 
 
+@pytest.mark.parametrize("timeout_ms", [0, 100])
 async def test_plugin_cleanup_is_cancelled_after_plugin_shutdown_timeout(
-    client: Client,
+    client: Client, timeout_ms: int
 ):
     plugin = StuckCleanupPlugin()
     async with Worker(
@@ -73,7 +76,7 @@ async def test_plugin_cleanup_is_cancelled_after_plugin_shutdown_timeout(
         task_queue=f"tq-{uuid.uuid4()}",
         workflows=[NothingWorkflow],
         plugins=[plugin],
-        plugin_shutdown_timeout=timedelta(milliseconds=100),
+        plugin_shutdown_timeout=timedelta(milliseconds=timeout_ms),
     ):
         pass
     # The cancel reaches the cleanup code on a later loop iteration, so wait for it.

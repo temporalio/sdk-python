@@ -277,8 +277,9 @@ class Worker:
             plugin_shutdown_timeout: Amount of time that exiting
                 ``async with Worker(...)`` waits, after shutdown, for the code
                 that plugins run after the Worker stops in ``run_worker``. That
-                code is cancelled after this time. ``None`` waits with no limit.
-                The default is 60 seconds.
+                code is cancelled after this time. ``timedelta(0)`` requests
+                cancellation immediately after shutdown. ``None`` waits with
+                no limit. The default is 60 seconds.
                 WARNING: This setting is experimental.
             workflow_failure_exception_types: The types of exceptions that, if a
                 workflow-thrown exception extends, will cause the
@@ -1014,7 +1015,8 @@ class Worker:
         try:
             # wait() doesn't raise for the task's own outcome, only when this call is cancelled.
             await asyncio.wait(
-                [run_task], timeout=timeout.total_seconds() if timeout else None
+                [run_task],
+                timeout=timeout.total_seconds() if timeout is not None else None,
             )
         except asyncio.CancelledError:
             run_task.cancel()
