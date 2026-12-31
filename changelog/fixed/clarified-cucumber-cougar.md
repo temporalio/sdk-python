@@ -1,0 +1,1 @@
+Include the target kind and name in return value decoding failure messages (for example, `Failed decoding return value for child workflow <name>`, `Failed decoding return value for activity <name>`, and `Failed decoding return value for Nexus operation <service>/<operation>`) instead of `Failed decoding arguments`.
