@@ -15,11 +15,11 @@ whose response can change. So Workflow code doesn't call a Store itself:
   The appends stay pending, and Core retries a refused one. Core records the result of
   the flush in a ``core_stream_flush`` marker. A replay takes the result from the marker
   and doesn't call the Store.
-* A read is a subscription. The first ``anext`` opens it with a command. After that,
-  each completion lists the subscriptions that Workflow code awaits, and Core gives a
-  page of Records only to one of those.
-  Core records in a marker which activation got how many Records. A replay reads the
-  same Records from the Store and gets them in the same activations.
+* A read is a subscription, which the first ``anext`` opens with a command. Each
+  completion lists the subscriptions that Workflow code awaits, and Core delivers pages
+  of Records only to those. Core records in a ``core_stream_read`` marker how many
+  Records each activation received. During a replay, Core reads the same Records from
+  the Store and delivers them in the same activations.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
@@ -107,7 +107,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self._stream_config = stream_config
         self._submit = submit
         self._flushes: dict[int, asyncio.Future[StreamFlushed]] = {}
-        # Workflow code can drop an iterator without a close, and its page goes with it.
+        # A strong reference here would keep abandoned iterators and their pages alive.
         self._reads: weakref.WeakValueDictionary[int, _StreamRead] = (
             weakref.WeakValueDictionary()
         )
@@ -190,14 +190,12 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         request: models.ReadRecordsRequest[Any],
         item_type: type[models.StreamRecord[Any]] | None,
     ) -> ItemIterator[models.StreamRecord[Any]]:
-        """Return an iterator that reads a Stream. It adds no command before its first
-        ``anext``.
-        """
+        """Return a Stream iterator that subscribes on the first ``anext``."""
         return _StreamRead(self, request, item_type or models.StreamRecord)
 
     def awaited_subscriptions(self) -> list[int] | None:
         """Return the ``seq`` of each subscription that Workflow code awaits, or ``None``
-        if the run never opened one.
+        if the run hasn't opened a subscription yet.
         """
         if _SUBSCRIPTION_SEQ not in self._instance._curr_seqs:
             return None
@@ -206,8 +204,8 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
     def resolve_read(
         self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamRead
     ) -> None:
-        """Give a result to its iterator. There is none if Workflow code closed or dropped
-        the iterator in the same activation.
+        """Deliver the result unless Workflow code closed or discarded the
+        iterator in this activation.
         """
         if read := self._reads.get(job.seq):
             read.resolve(job)
@@ -333,10 +331,11 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
 
 
 class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
-    """The Records of a Stream after an offset, for Workflow code.
+    """Async iterator over the Records of a Stream, for Workflow code.
 
-    This isn't an async generator. Python closes a dropped generator from the garbage
-    collector, and a command from there would differ between a run and its replay.
+    Only ``aclose`` adds the command that ends the subscription. An async generator
+    would also add it when the garbage collector closes the generator, and that can
+    happen at a different point in a replay.
     """
 
     def __init__(
@@ -354,20 +353,21 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
         self._store_name: str | None = None
         self._item_type = item_type
         self._after_offset = request.after_offset or b""
-        """The offset of the last Record that Workflow code got."""
+        """Offset of the last Record that the iterator returned. Before the first one,
+        the ``after_offset`` of the request."""
         self._seq: int | None = None
         """The open subscription, if there is one."""
         self._page: collections.deque[temporalio.api.stream.v1.StreamRecord] = (
             collections.deque()
         )
         self._failure: StreamError | None = None
-        """The refusal that ended the subscription. It comes after the Records of the
-        page."""
+        """The refusal that ended the subscription. ``anext`` raises it after it
+        returned the Records of the page."""
         self._backoff_ends: float | None = None
-        """The Workflow time before which Workflow code must not await the subscription.
-        Core would take an earlier wait for one more failed try."""
+        """The Workflow time when the backoff ends. The iterator must not await the
+        subscription before that, because Core would read again too soon."""
         self._result: asyncio.Future[None] | None = None
-        """What ``anext`` waits on while it awaits the subscription."""
+        """Future that ``resolve`` completes while ``anext`` awaits the subscription."""
         self._running = False
         self._closed = False
 
@@ -381,7 +381,8 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
 
     async def __anext__(self) -> models.StreamRecord[Any]:
         instance = self._instance
-        # A Record of the page needs no command, whose check would come too late.
+        # Reading a buffered Record skips command creation, so enforce the
+        # read-only restriction before checking the page.
         instance._assert_not_read_only("read a Stream")
         self._assert_not_running("anext")
         if self._closed:
@@ -392,8 +393,7 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
                 await self._next_result()
         finally:
             self._running = False
-        # A Record whose body doesn't convert stays in the page, so that the next call
-        # doesn't skip it.
+        # Convert before removing the Record so a failed conversion can be retried.
         record = self._page[0]
         converted = _model_from_proto(
             record,
@@ -406,7 +406,7 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
         return converted
 
     async def aclose(self) -> None:
-        """End the subscription. The iterator then has no more Records."""
+        """Close the iterator and cancel any open subscription."""
         self._instance._assert_not_read_only("close a read of a Stream")
         self._assert_not_running("aclose")
         self._closed = True
@@ -426,9 +426,8 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
         else:
             self._failure = StreamError(job.failed.message, reason=job.failed.reason)
             self._end(job.seq)
-        # Without the single-batch flag, the Signals and Updates of an activation run before
-        # this job, and one of them can cancel the wait. The next `anext` then takes the
-        # result.
+        # Without the single-batch flag, a Signal or an Update can cancel the wait
+        # before this job runs. The next `anext` then uses the result.
         if self._result and not self._result.done():
             self._result.set_result(None)
 
@@ -456,7 +455,8 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
         ref = request.stream_ref
         if self._store_name is None:
             self._store_name = self._streams._store(ref).name()
-        # Core fails the Workflow Task for a bad argument, so check them here.
+        # Core would fail the Workflow Task for an invalid argument. Check here first,
+        # so that Workflow code receives an error instead.
         read = proto.ReadRecordsRequest(
             stream_id=ref.id,
             after_offset=self._after_offset,

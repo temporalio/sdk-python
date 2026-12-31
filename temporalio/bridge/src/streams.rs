@@ -31,8 +31,8 @@ use tokio::{runtime::Handle, sync::mpsc};
 
 use crate::runtime;
 
-/// The number of watches in the channel between a Store and Core. A Store can be 100 watches ahead
-/// of Core, and the last one waits in its `send`.
+/// Number of watches the channel can buffer. With 99 buffered and one waiting in `send`,
+/// the Store can read at most 100 watches ahead of Core.
 const WATCHES_AHEAD: usize = 99;
 
 struct PythonStore {
@@ -71,8 +71,8 @@ impl OnTask {
     }
 }
 
-// Core drops the future or the stream of a call when it stops waiting for it. The guard then
-// cancels the Python Store task too, so the Store doesn't go on with a call that nobody waits for.
+// Guard that cancels the Python task of a Store call when Core drops the Rust future or stream of
+// the call. Otherwise the Store could keep working after Core stops waiting.
 struct CallGuard {
     state: Arc<Mutex<CallState>>,
     task_locals: pyo3_async_runtimes::TaskLocals,
@@ -179,8 +179,8 @@ impl PythonStore {
     }
 }
 
-/// Gives the due watches of a Python Store to Core. The call returns an awaitable, which waits for
-/// room in the channel.
+/// Python callback that forwards a due watch to Core. The returned awaitable waits
+/// for space in the channel.
 #[pyclass]
 struct WatchSender {
     watches: mpsc::Sender<DueWatch>,
@@ -202,22 +202,23 @@ impl WatchSender {
 }
 
 struct DueWatches {
-    // Fields drop in this order. The guard comes first, so that the Python task gets its cancel
-    // before a `send` can fail.
+    // Fields drop in this order. The guard in `call` comes first, so the Python task is cancelled
+    // before the closed channel can fail a pending `send`.
     call: StartedCall,
     watches: mpsc::Receiver<DueWatch>,
 }
 
 impl DueWatches {
-    // Returns the next watch, or the last watches and the error after the Python task ended.
+    // Returns the next watch. After the Python task has ended, returns the watches that are left in
+    // the channel, and then the error of the task if it has one.
     async fn next(mut self) -> (Vec<Result<DueWatch, WatchError>>, Option<Self>) {
         let answer = tokio::select! {
             biased;
             Some(watch) = self.watches.recv() => return (vec![Ok(watch)], Some(self)),
             answer = &mut self.call.answer => answer,
         };
-        // The Python task can end between the two polls, right after its last `send`. The channel
-        // doesn't close then, because the traceback of an exception keeps the `WatchSender`.
+        // The Python task can end between the two polls, after its last `send`. Don't wait for the
+        // channel to close, because the traceback of an exception can keep the `WatchSender` alive.
         let watches = iter::from_fn(|| self.watches.try_recv().ok());
         let mut last: Vec<_> = watches.map(Ok).collect();
         let ended = Python::try_attach(|py| {
@@ -253,8 +254,9 @@ fn store_error<R: WireReason>(py: Python<'_>, err: PyErr) -> StreamError<R> {
     }
 }
 
-// `from_wire` needs the reasons of an operation, and the two watch calls have only the reasons that
-// any call can return. So their errors start as the ones of a describe.
+// The watch calls have no reasons of their own, and `from_wire` needs the reason type of an
+// operation. So their errors are decoded as a `DescribeError`, and only the reasons that any call
+// can return are accepted.
 fn watch_error(err: DescribeError) -> WatchError {
     match err.reason {
         DescribeReason::Other(reason) => StreamError::new(reason, err.message),

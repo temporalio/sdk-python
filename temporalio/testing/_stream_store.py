@@ -113,11 +113,11 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         self._fence = fence
         self._streams: dict[str, _Stream] = {}
         self._watches: dict[_Watch, float] = {}
-        """Each watch, with the event loop time at which the Store last sent it, or
-        minus infinity if it didn't send it yet."""
+        """Last delivery time for each watch on the event loop clock.
+        Negative infinity means the watch hasn't been sent."""
         self._changed = asyncio.Event()
-        """The next append that writes sets this event and puts a new one here, so
-        that each wait ends at the first append after it starts."""
+        """Event that the next write sets. The write also puts a new event here, so
+        that a wait that starts after it ends at the following write."""
 
     def name(self) -> str:
         """See base class."""
@@ -216,8 +216,8 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         start = bisect.bisect_right(
             stream.records, request.after_offset, key=lambda record: record.offset
         )
-        # No `await` comes between this check and the write of the watch, so no append can
-        # come between them either.
+        # Avoid an `await` between checking for Records and registering the
+        # watch. An intervening append could leave the reader waiting.
         if request.HasField("watch") and start == len(stream.records):
             watch = _Watch(
                 request.watch.notifier,
@@ -271,8 +271,8 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         if request.HasField("redeliver_after"):
             redeliver_after = request.redeliver_after.ToTimedelta().total_seconds()
         while True:
-            # Another iterator can send a watch while this one waits, so look at the times
-            # of all watches again before each one.
+            # Another iterator may deliver a watch while this one waits.
+            # Recheck delivery times before choosing the next watch.
             due = [
                 (sent_at + redeliver_after, watch)
                 for watch, sent_at in self._watches.items()

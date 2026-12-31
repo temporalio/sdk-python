@@ -351,15 +351,15 @@ def _store_errors(
 ) -> Iterator[None]:
     """Turn an unknown exception of a Store method into ``STORE_UNAVAILABLE``."""
     task = asyncio.current_task()
-    # A task that caught a cancel before this call keeps its count above zero.
+    # If the task caught a cancel without calling `uncancel`, its count is above zero.
     cancels = task.cancelling() if task else 0
     try:
         yield
     except StreamError:
         raise
     except (Exception, asyncio.CancelledError) as err:
-        # A Store that cancels its own call, as a cancelled gRPC call does,
-        # didn't serve it. A cancel of the caller stays a cancel.
+        # Propagate caller cancellation. Treat a cancelled Store call
+        # (e.g. a cancelled gRPC request) as an outage.
         if isinstance(err, asyncio.CancelledError) and (
             task is None or task.cancelling() > cancels
         ):
@@ -1198,8 +1198,8 @@ class _StoreCaller:  # pyright: ignore[reportUnusedClass]
                         )
                     await send(watch.SerializeToString())
             finally:
-                # Only a generator has `aclose`. Without this call, its cleanup would wait
-                # for the garbage collector.
+                # Close generators and other iterators that support `aclose`
+                # without waiting for garbage collection.
                 if aclose := getattr(watches, "aclose", None):
                     await aclose()
 

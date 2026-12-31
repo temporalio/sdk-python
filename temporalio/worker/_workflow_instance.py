@@ -622,12 +622,13 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 self._versioning_behavior.value
             )
 
-        # Core keeps the last list after a query, in which no other Workflow code runs.
+        # A Query leaves the set of waiting subscriptions unchanged.
         awaited = self._streams.awaited_subscriptions()
         if awaited is not None and not any(
             job.HasField("query_workflow") for job in act.jobs
         ):
-            # An empty list has to be there too.
+            # An explicit empty list clears the previous waits. Omitting the
+            # field would leave them active in Core.
             subscriptions = self._current_completion.successful.awaited_subscriptions
             subscriptions.SetInParent()
             subscriptions.seqs.extend(awaited)

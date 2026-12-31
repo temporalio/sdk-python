@@ -15,8 +15,9 @@ OnTask = Callable[[asyncio.Task[Any]], None]
 Raises :py:class:`asyncio.CancelledError` if Core already dropped the call."""
 
 SendWatch = Callable[[bytes], Awaitable[None]]
-"""Gives one encoded ``DueWatch`` to SDK Core, and waits while Core has no room for it.
-It raises :py:class:`asyncio.CancelledError` if Core dropped the call."""
+"""Sends one encoded ``DueWatch`` to SDK Core. The returned awaitable waits until Core
+has space for it, and raises :py:class:`asyncio.CancelledError` if Core dropped the
+call."""
 
 
 class StoreCaller(Protocol):
@@ -52,7 +53,7 @@ class StoreCaller(Protocol):
     ) -> None:
         """Pass each watch of the Store's ``due_watches`` to ``send``.
 
-        It has no response. It ends when the Store's iterator ends.
+        Return ``None`` when the Store iterator ends.
         """
         ...
 

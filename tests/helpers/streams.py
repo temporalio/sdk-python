@@ -171,8 +171,8 @@ class Hold:
 
 class FaultStore(temporalio.streams.StreamStore):
     """Stream Store around a :py:class:`MemoryStreamStore`, which logs each request
-    and runs the next fault of its method, if one is queued. Core also calls the two
-    watch methods for a Worker that reads no Stream, so they aren't in the log.
+    and runs the next queued fault of its method. The log leaves out the watch calls,
+    because Core also makes them for a Worker that doesn't read a Stream.
     """
 
     def __init__(self, name: str = "memory") -> None:
@@ -188,9 +188,9 @@ class FaultStore(temporalio.streams.StreamStore):
         self.watched: asyncio.Queue[temporalio.api.streamservice.v1.StreamWatch] = (
             asyncio.Queue()
         )
-        """The watch of each read that left one. Its run then waits for its notifier."""
+        """Watches registered by reads, in registration order."""
         self.open_iterators = 0
-        """The number of iterators of due watches that nobody closed."""
+        """Number of open watch iterators."""
 
     @property
     def requests(self) -> list[Any]:

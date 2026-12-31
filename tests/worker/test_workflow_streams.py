@@ -637,7 +637,7 @@ async def test_a_read_with_no_valid_anext_reaches_only_the_interceptors() -> Non
     assert [operation for operation, _ in _Script.intercepted] == ["read"] * 3
     [command] = completion.successful.commands
     assert command.HasField("complete_workflow_execution")
-    # Core reads no Stream for the run, so its completions have no list.
+    # A run without subscriptions omits the field from completions.
     assert not completion.successful.HasField("awaited_subscriptions")
 
 
@@ -709,7 +709,8 @@ class _ReadOnlyWorkflow:
     def _assert_read_only(self) -> None:
         for call in (self.records.__anext__, self.records.aclose):
             with pytest.raises(workflow.ReadOnlyContextError):
-                # A query and a validator can't await, so take the first step only.
+                # A Query handler and an Update validator can't await, so run only the
+                # first step.
                 next(iter(call().__await__()))
 
     @workflow.query
@@ -766,7 +767,8 @@ class _ReadScript:
 
 @workflow.defn
 class _ReadScriptWorkflow:
-    """Readers of one Stream each, whose Records have the bodies 1, 2, 3 and so on."""
+    """Workflow with one Stream per reader. The Records of each Stream have the bodies
+    1, 2, 3 and so on."""
 
     def __init__(self) -> None:
         self.bodies: list[list[int]] = [[] for _ in _ReadScript.readers]
@@ -808,8 +810,8 @@ class _ReadScriptWorkflow:
                     await records.aclose()
                     records = stream.read(after_offset=offset)
                 else:
-                    # A result can come in the activation of the interrupt, and then no
-                    # `anext` waits for it.
+                    # The result can arrive in the same activation as the interrupt. The
+                    # sleep makes the iterator keep it until the next `anext`.
                     await workflow.sleep(1)
 
     @workflow.signal
@@ -829,13 +831,13 @@ class _Subscription:
 
     reader: int
     cursor: int
-    """The number of the last Record that the subscription got."""
+    """Last Record number delivered to this subscription."""
     backoff_ends: int = 0
 
 
 @dataclass
 class _ReadCore:
-    """Core's side of the Stream reads of a run, with results in a random order."""
+    """Model of Core delivering read results to a run in random order."""
 
     rng: random.Random
     instance: _WorkflowInstanceImpl
@@ -874,13 +876,13 @@ class _ReadCore:
                 case "subscribe_stream":
                     subscribe = command.subscribe_stream
                     reader = int(subscribe.stream.id[1:])
-                    # The Records come in one activation, so the reader can take some after
-                    # it subscribed. The first one is the next one of the reader.
+                    # A new subscription must resume immediately after the
+                    # Records already consumed by this reader.
                     cursor = int.from_bytes(subscribe.after_offset, "big")
                     assert cursor == len(bodies[reader])
                     self.subscriptions[subscribe.seq] = _Subscription(reader, cursor)
-                # In the same activation, a Signal can run before the job of a refusal or a
-                # Timer. So Workflow code can cancel what has already ended.
+                # A Signal can run before a refusal or Timer job of the same activation.
+                # So Workflow code can cancel a subscription that already ended.
                 case "cancel_stream_subscription":
                     closed = command.cancel_stream_subscription.seq
                     self.subscriptions.pop(closed, None)
@@ -931,7 +933,7 @@ class _ReadCore:
         return job
 
     def next_jobs(self) -> list[WorkflowActivationJob]:
-        """Return random jobs in the order of Core, with at least one of them."""
+        """Return a nonempty random batch of jobs in Core delivery order."""
         jobs: list[WorkflowActivationJob] = []
         while not jobs:
             if self.timers and self.rng.random() < 0.4:
@@ -941,7 +943,7 @@ class _ReadCore:
                     del self.timers[seq]
                     jobs.append(WorkflowActivationJob(fire_timer=FireTimer(seq=seq)))
             else:
-                # A timer that ends in this time would come before the result.
+                # Stop at the next Timer, because it would fire before the read result.
                 until = min(self.timers.values(), default=self.now + 2000)
                 self.now = self.rng.randint(self.now, max(self.now, until))
             if self.rng.random() < 0.15:
@@ -984,7 +986,7 @@ async def _read_script(rng: random.Random) -> collections.Counter[str]:
         await core.step(*core.next_jobs())
     refusals = [core.refused.count(at) for at in range(len(_ReadScript.readers))]
     for got, sent in zip(core.instance._object.refusals, refusals):
-        # An interrupt or a timeout can take the refusal of the call that it ends.
+        # Cancellation or timeout can prevent the reader from seeing a refusal.
         assert got <= sent
     replay = _new_instance(_ReadScriptWorkflow, config)
     for activation, completion in core.activations:

@@ -548,8 +548,8 @@ class _Reader:
 
 @dataclass
 class _WatchScript:
-    """Runs that park with a watch, and Workers that each run a notifier, in a random
-    order of steps.
+    """State of a random sequence of appends, reads, watch deliveries and Worker
+    crashes.
     """
 
     rng: random.Random
@@ -562,18 +562,17 @@ class _WatchScript:
     open: list[
         tuple[str, asyncio.Task[None], list[temporalio.api.streamservice.v1.DueWatch]]
     ] = field(default_factory=list)
-    """The notifier of each open iterator, with its task and the watches that it
-    received and didn't handle yet."""
+    """Notifier, task and unprocessed watches for each open iterator."""
     sent_at: dict[bytes, float] = field(default_factory=dict)
     kept: dict[bytes, temporalio.api.streamservice.v1.DueWatch] = field(
         default_factory=dict
     )
-    """Each watch that a read left and that nobody removed."""
+    """Registered watches pending removal."""
     repeated: int = 0
     lost: int = 0
     """The number of watches that a Worker had when it crashed."""
     redeliver_after: int | None = field(init=False)
-    """In seconds. ``None`` leaves the time to the Store."""
+    """Redelivery delay in seconds, or ``None`` for the Store default."""
 
     def __post_init__(self) -> None:
         self.redeliver_after = self.rng.choice([None, 4])
@@ -628,7 +627,7 @@ class _WatchScript:
         self.open.append((notifier, self.workers.create_task(receive()), received))
 
     def check_sent(self) -> None:
-        """Check that an open iterator doesn't keep a due watch back."""
+        """Check that each due watch was sent if its notifier has an open iterator."""
         notifiers = {notifier for notifier, _, _ in self.open}
         for key, watch in self.kept.items():
             last_offset = self.last_offsets.get(watch.stream_id, b"")
@@ -681,8 +680,8 @@ def test_a_run_that_leaves_a_watch_misses_no_record() -> None:
                         await runs.append(rng.choice("xy"))
                     case "read":
                         reader = rng.choice(list(runs.readers.values()))
-                        # Another Worker can have the same run and read while the watch
-                        # of the first one is still there.
+                        # Another Worker may resume the run while its previous
+                        # watch is still registered.
                         if not reader.parked or rng.random() < 0.3:
                             await runs.read(reader)
                     case "open" if len(runs.open) < 3:
@@ -696,7 +695,8 @@ def test_a_run_that_leaves_a_watch_misses_no_record() -> None:
                         # The clock is virtual, so this only gives the iterators their turn.
                         await asyncio.sleep(rng.randrange(1, 6))
                         runs.check_sent()
-            # No Worker crashes any more, and each notifier has one.
+            # Close the open iterators. Then the notifiers take turns, and each one
+            # handles its due watches, so every run must reach the end of its Stream.
             while runs.open:
                 runs.crash()
             for _ in range(3):
@@ -721,7 +721,7 @@ def test_a_run_that_leaves_a_watch_misses_no_record() -> None:
             )
         repeated += seed_repeated
         lost += seed_lost
-    # The rules are easy to keep if no Worker crashes with a watch.
+    # The seeds must include redeliveries and crashes with unprocessed watches.
     assert repeated and lost
 
 

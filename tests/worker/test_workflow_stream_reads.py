@@ -1,4 +1,4 @@
-"""Tests of the Stream reads of Workflow code, with a Worker on the test server."""
+"""Tests of Stream reads in Workflow code, with a Worker on the test server."""
 
 import asyncio
 import contextlib
@@ -80,8 +80,8 @@ async def test_a_workflow_reads_records_from_before_and_after_it_parks(
     await _stream(client, "b")
 
     async def during(_handle: WorkflowHandle[Any, Any], _worker: Worker) -> None:
-        # The run reads both Streams to their ends and then has no Workflow Task. Only
-        # the notifier can wake it.
+        # Wait for the watches on both Streams. Once the Workflow Task ends, only the
+        # notifier can wake the run.
         await store.watched.get()
         await store.watched.get()
         await _append(client, "b", 10)
@@ -94,8 +94,8 @@ async def test_a_workflow_reads_records_from_before_and_after_it_parks(
 
 
 class _LosesConnection(FaultStore):
-    """Sends watches of runs that don't exist, more than the bridge holds, and then loses
-    its connection."""
+    """Store that sends more watches than the bridge can buffer, for runs that don't
+    exist, and then loses its connection."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -128,7 +128,7 @@ async def test_core_gets_each_watch_that_the_store_sent_before_an_error(
     await _stream(client, "a")
 
     async def during(_handle: WorkflowHandle[Any, Any], _worker: Worker) -> None:
-        # Core removes a watch after it handled it, also if its run doesn't exist.
+        # Core must remove a handled watch even if the run does not exist.
         await store.removed_all.wait()
         await store.watched.get()
         await _append(client, "a", 1)
@@ -310,7 +310,7 @@ class _CloseWorkflow:
         stream = temporalio.streams.workflow.get_stream(StreamRef[int](id="a"))
         async with contextlib.aclosing(stream.read(max_records=2)) as records:
             first = await anext(records)
-        # The page had one more Record.
+        # The closed iterator must not return the unread Record of its page.
         after_close = [record.body async for record in records]
         assert not after_close
         second = await anext(stream.read(after_offset=first.offset))

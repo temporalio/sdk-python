@@ -92,53 +92,58 @@ if end and end != last_offset:
 
 ### Read in Workflow code
 
-Get the Stream with `get_stream` of `temporalio.streams.workflow`. Its `read` has no
-`rpc_metadata` and no `rpc_timeout`.
+Get the Stream with `get_stream` of `temporalio.streams.workflow`. Its `read` doesn't
+take `rpc_metadata` or `rpc_timeout`. You can't read in a Query handler or an Update
+validator.
 
-- The first `anext` opens a subscription in Core. While a run waits for a Record, it has no
-  Workflow Task after a short time. The Store then tells the SDK about the next Record,
-  and the SDK wakes the run.
-- During an outage of the storage service, `anext` raises nothing. The SDK starts a Timer
-  and reads again after it.
-- By default, a body that doesn't convert fails the Workflow Task.
-- A `break` out of `async for` leaves the subscription open, which costs nothing. It ends
-  with the run. `await records.aclose()` ends it earlier.
-- If the Stream expires while the run waits for a Record, nothing wakes the run. It gets
-  the refusal only in its next Workflow Task. If the Stream can expire, use a timeout on
-  `anext`.
-- An activation of Workflow code that takes 2 seconds fails the Workflow Task. A page has
-  up to 256 Records. If the code does much work for each Record without an `await` on a
-  Timer or a call, pass a lower `max_records`.
-
-Workflow code can't read in a query handler or in an Update validator.
+- The first `anext` opens a subscription in Core. If no Record arrives for a short time,
+  the Workflow Task completes while the run is still waiting. When the next Record
+  arrives, the Store tells the SDK, and the SDK wakes the run.
+- During a Store outage, `anext` doesn't raise an error. The SDK waits on a Timer and
+  then reads again.
+- If a body doesn't convert, the error of the converter fails the Workflow Task by
+  default.
+- A `break` out of `async for` leaves the subscription open until the run ends. If no
+  `anext` awaits it when the Workflow Task completes, Core drops the Records that it
+  read ahead and keeps only the position in the Stream. A later `anext` reads again from
+  there. To end the subscription earlier, call `await records.aclose()` or use
+  `contextlib.aclosing`.
+- If the Stream expires while the run waits for a Record, the run doesn't wake up.
+  `anext` raises the refusal only in the next Workflow Task. If the Stream can expire,
+  use a timeout on `anext`.
+- A page has up to 256 Records. If Workflow code runs for 2 seconds without awaiting a
+  Timer or a call, the SDK fails the Workflow Task as a potential deadlock. If your code
+  does much work for each Record, pass a lower `max_records`.
 
 A read in Workflow code has these requirements:
 
-- The Store has `due_watches` and `remove_watches` (see `StreamStore`). Without them, the
-  read fails the Workflow Task.
-- The server has standalone Activities, because the SDK runs the notifier that wakes the
-  runs in one. A Worker with Workflows runs one more Activity poller for each Store with
-  watches, also if its Workflows only append.
-- The retention of the Stream outlives each run that reads it. A replay reads the same
-  Records from the Store again. If they are gone, the Workflow Task fails.
+- The Store implements `due_watches` and `remove_watches` (see `StreamStore`). Without
+  them, the read fails the Workflow Task.
+- The server supports standalone Activities. Core uses one to run the notifier, which
+  wakes the waiting runs. A Worker with Workflows runs one more Activity poller for each
+  Store with watches, even if its Workflows only append.
+- The Store keeps the Records for as long as you replay the runs that read them. A
+  replay reads the same Records from the Store again. If they are missing, the Workflow
+  Task fails.
 
 Some advice for Workflows that read:
 
-- Pass the Stream id in the Workflow input. A replay must read the same Stream.
-- A replay reads all the Records of the run again. So continue as new when
-  `workflow.info().is_continue_as_new_suggested()` is true, and pass the last offset to
-  the new run. Many read Records also make the SDK suggest it.
-- If the Workflow waits for a reply to Records that it appended, flush them first. The
-  flush raises a refusal, and without it the Workflow could wait for a reply that can't
-  come.
+- Pass the Stream id in the Workflow input, because a replay must read the same Stream.
+- When `workflow.info().is_continue_as_new_suggested()` returns true, continue as new
+  and pass the last offset to the new run. A replay reads all the Records of the run
+  again, so the SDK also suggests it after a run has read many Records.
+- If the Workflow waits for a reply to Records that it appended, flush them first. If
+  the Store refuses the append, the flush raises an error. Without the flush, the
+  Workflow could wait for a reply that can't arrive.
 
 ## Intercept Stream calls
 
 Stream calls go to a Store, not to the server, so a client `OutboundInterceptor` gets
 them in their own hooks. These are `start_create_stream`, `start_append_records`,
 `start_flush_stream`, `start_read_records` and `start_describe_stream`. Each one takes
-the typed request of its call and returns the typed response. A
-`WorkflowOutboundInterceptor` has the same hooks for Workflow code.
+the typed request of its call. All of them except `start_append_records` and
+`start_read_records` return the typed response. A `WorkflowOutboundInterceptor` has the
+same hooks for Workflow code.
 
 - `start_append_records` returns nothing, because an append doesn't wait for the Store.
 - `start_read_records` runs once per `read`, not once per page. It returns an iterator
