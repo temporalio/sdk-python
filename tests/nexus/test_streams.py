@@ -1070,6 +1070,29 @@ def test_a_client_append_dropped_before_or_during_its_codec_skips_the_store() ->
     run_with_virtual_clock(script())
 
 
+@pytest.mark.skipif(not hasattr(asyncio, "eager_task_factory"), reason="Python 3.12+")
+async def test_eager_start_keeps_the_pending_store_call() -> None:
+    store, held = FaultStore(), Hold()
+    store.faults["append_records"].append(held)
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([store]),
+    )
+    stream = await client.create_stream(id="s", body_type=int)
+    loop = asyncio.get_running_loop()
+    factory = loop.get_task_factory()
+    try:
+        loop.set_task_factory(getattr(asyncio, "eager_task_factory"))
+        stream.append(1)
+        await held.started.wait()
+        held.release()
+        await stream.flush()
+        await _append_and_flush(stream, 2)
+    finally:
+        loop.set_task_factory(factory)
+    assert [r.body for r in (await stream.read_page()).records] == [1, 2]
+
+
 async def test_a_client_keeps_a_bounded_number_of_idle_append_lines(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

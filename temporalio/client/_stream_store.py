@@ -807,8 +807,11 @@ class _Line:
                 )
             self._lose()
         elif self._starter is not None and self._starter.done():
-            # A starter cancelled before its first step doesn't run its handler.
-            self._lose()
+            # An eager task can finish starting the writes before create_task returns.
+            if self._starter.cancelled() or self._starter.exception() is not None:
+                self._lose()
+            else:
+                self._starter = None
         self._loop = loop
         return loop
 
