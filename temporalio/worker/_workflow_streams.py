@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import concurrent.futures
+import dataclasses
 import threading
 import weakref
 from collections.abc import Awaitable, Callable, Sequence
@@ -346,7 +347,11 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
     ) -> None:
         self._streams = streams
         self._instance = streams._instance
-        self._request = request
+        # A retry must use the Stream that issued the last offset.
+        self._request = dataclasses.replace(
+            request, stream_ref=dataclasses.replace(request.stream_ref)
+        )
+        self._store_name: str | None = None
         self._item_type = item_type
         self._after_offset = request.after_offset or b""
         """The offset of the last Record that Workflow code got."""
@@ -449,7 +454,8 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
     def _subscribe(self) -> None:
         instance, request = self._instance, self._request
         ref = request.stream_ref
-        store = self._streams._store(ref)
+        if self._store_name is None:
+            self._store_name = self._streams._store(ref).name()
         # Core fails the Workflow Task for a bad argument, so check them here.
         read = proto.ReadRecordsRequest(
             stream_id=ref.id,
@@ -461,7 +467,7 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
         self._seq = instance._next_seq(_SUBSCRIPTION_SEQ)
         subscribe = instance._add_command().subscribe_stream
         subscribe.seq = self._seq
-        subscribe.stream.id, subscribe.stream.store = ref.id, store.name()
+        subscribe.stream.id, subscribe.stream.store = ref.id, self._store_name
         subscribe.after_offset = read.after_offset
         subscribe.max_records, subscribe.max_bytes = read.max_records, read.max_bytes
         self._streams._reads[self._seq] = self

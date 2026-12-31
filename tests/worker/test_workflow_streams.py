@@ -642,6 +642,60 @@ async def test_a_read_with_no_valid_anext_reaches_only_the_interceptors() -> Non
 
 
 @workflow.defn
+class _RetryReadWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        ref = ModelRef[int](id="orders")
+        records = temporalio.streams.workflow.get_stream(ref).read()
+        await anext(records)
+        with pytest.raises(StreamError):
+            await anext(records)
+        ref.id = "returns"
+        await anext(records)
+
+
+@pytest.mark.parametrize("replaying", [False, True])
+async def test_read_retry_keeps_its_stream_and_store(replaying: bool) -> None:
+    a, b = MemoryStreamStore(name="a"), MemoryStreamStore(name="b")
+    selected: list[str] = []
+
+    def select(context: temporalio.streams.StreamSelectContext) -> MemoryStreamStore:
+        selected.append(context.id)
+        return a if context.id == "orders" else b
+
+    instance = _new_instance(
+        _RetryReadWorkflow,
+        temporalio.streams.StreamConfig([a, b], store_selector=select),
+    )
+    start = WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
+    [first] = (
+        await _activate(instance, start, replaying=replaying)
+    ).successful.commands
+    subscription = first.subscribe_stream
+    assert (subscription.stream.id, subscription.stream.store) == ("orders", "a")
+    page = WorkflowActivationJob()
+    page.resolve_stream_read.seq = subscription.seq
+    page.resolve_stream_read.records.records.add(
+        body=temporalio.converter.PayloadConverter.default.to_payload(1),
+        offset=b"1",
+    )
+    await _activate(instance, page, replaying=replaying)
+    refused = WorkflowActivationJob()
+    refused.resolve_stream_read.seq = subscription.seq
+    refused.resolve_stream_read.failed.reason = _REFUSAL
+    result = await _activate(instance, refused, replaying=replaying)
+    [retry] = result.successful.commands
+    second = retry.subscribe_stream
+    assert second.stream == subscription.stream
+    assert second.after_offset == b"1"
+    assert selected == ["orders"]
+    page.resolve_stream_read.seq = second.seq
+    page.resolve_stream_read.records.records[0].offset = b"2"
+    done = await _activate(instance, page, replaying=replaying)
+    assert done.successful.commands[0].HasField("complete_workflow_execution")
+
+
+@workflow.defn
 class _ReadOnlyWorkflow:
     def __init__(self) -> None:
         stream = temporalio.streams.workflow.get_stream(ModelRef[int](id="s"))
