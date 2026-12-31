@@ -1,2 +1,1 @@
-Add an experimental Stream `flush`. An `append` in client and Activity code now calls the Store immediately and returns nothing, and a flush reports the first failure of its Producer that no flush reported.
-Add experimental Stream appends and `flush` in Workflow code. The Store writes the appends of a run to a Stream in order. A flush raises a refusal, and the refused append stays pending until the Store writes it. A replay skips the appends that have a result. `WorkflowStreamStoreConfig` sets the outage deadline and the pending bytes of each Store.
+Add experimental Stream `append` and `flush` in Workflow code, and `flush` in client and Activity code. An `append` doesn't wait for the Store, and a `flush` returns the last offset or raises the failure of an append.
