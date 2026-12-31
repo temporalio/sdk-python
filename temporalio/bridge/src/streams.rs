@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyBytes, PyType};
 use std::{
+    collections::HashMap,
     future::Future,
     iter,
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
@@ -337,31 +338,39 @@ impl StreamStore for PythonStore {
     }
 }
 
-fn store_limits(
-    (max_record_bytes, max_batch_bytes, max_batch_records): (usize, usize, usize),
-) -> PyResult<StoreLimits> {
-    StoreLimits::default()
-        .with_max_record_bytes(max_record_bytes)
-        .and_then(|limits| limits.with_max_batch_bytes(max_batch_bytes))
-        .and_then(|limits| limits.with_max_batch_records(max_batch_records))
-        .map_err(|err| PyValueError::new_err(err.message))
+#[derive(FromPyObject)]
+struct StreamLimits {
+    max_record_bytes: usize,
+    max_batch_bytes: usize,
+    max_batch_records: usize,
 }
 
-/// The `outage_deadline` in milliseconds and the `max_pending_append_bytes`.
-type StoreConfigMillis = (u64, usize);
+#[derive(FromPyObject)]
+struct WorkflowStoreConfig {
+    outage_deadline_millis: u64,
+    max_pending_append_bytes: usize,
+}
 
 #[derive(FromPyObject)]
 pub(crate) struct WorkerStreams {
-    limits: Option<(usize, usize, usize)>,
-    default_workflow_store_config: Option<StoreConfigMillis>,
-    workflow_store_configs: Vec<(String, StoreConfigMillis)>,
-    stores: Vec<(String, Py<PyAny>)>,
+    limits: Option<StreamLimits>,
+    default_workflow_store_config: Option<WorkflowStoreConfig>,
+    workflow_store_configs: HashMap<String, WorkflowStoreConfig>,
+    stores: HashMap<String, Py<PyAny>>,
 }
 
-fn stream_settings((deadline, pending_bytes): StoreConfigMillis) -> StreamSettings {
+fn store_limits(config: StreamLimits) -> PyResult<StoreLimits> {
+    StoreLimits::default()
+        .with_max_record_bytes(config.max_record_bytes)
+        .and_then(|limits| limits.with_max_batch_bytes(config.max_batch_bytes))
+        .and_then(|limits| limits.with_max_batch_records(config.max_batch_records))
+        .map_err(|err| PyValueError::new_err(err.message))
+}
+
+fn stream_settings(config: WorkflowStoreConfig) -> StreamSettings {
     StreamSettings::builder()
-        .outage_deadline(Duration::from_millis(deadline))
-        .max_pending_append_bytes(pending_bytes)
+        .outage_deadline(Duration::from_millis(config.outage_deadline_millis))
+        .max_pending_append_bytes(config.max_pending_append_bytes)
         .build()
 }
 

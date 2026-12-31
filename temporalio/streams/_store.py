@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, NamedTuple, TypeAlias
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import temporalio.api.enums.v1
 import temporalio.api.streamservice.v1
@@ -15,19 +15,6 @@ from ._errors import StreamError
 
 if TYPE_CHECKING:
     from temporalio.nexus.system.stream_service import StreamRef
-
-_StoreConfigMillis: TypeAlias = tuple[int, int]
-"""The ``outage_deadline`` of :py:class:`WorkflowStreamStoreConfig` in milliseconds,
-and its ``max_pending_append_bytes``.
-"""
-
-_StoreConfigsForCore: TypeAlias = tuple[
-    _StoreConfigMillis, tuple[tuple[str, _StoreConfigMillis], ...]
-]
-"""The :py:attr:`StreamConfig.default_workflow_store_config`, and the
-:py:attr:`StreamConfig.workflow_store_configs` by Store name, in the form that Core
-takes.
-"""
 
 
 class StreamStore(ABC):
@@ -406,12 +393,6 @@ class WorkflowStreamStoreConfig:
                 "one."
             )
 
-    def _millis(self) -> _StoreConfigMillis:
-        return (
-            self.outage_deadline // timedelta(milliseconds=1),
-            self.max_pending_append_bytes,
-        )
-
 
 @dataclass(frozen=True)
 class StreamConfig:
@@ -550,12 +531,6 @@ class StreamConfig:
     def _limits(self) -> _StreamLimits:
         return _StreamLimits(
             self.max_record_bytes, self.max_batch_bytes, self.max_batch_records
-        )
-
-    def _workflow_store_configs_for_core(self) -> _StoreConfigsForCore:
-        return self.default_workflow_store_config._millis(), tuple(
-            (name, config._millis())
-            for name, config in self.workflow_store_configs.items()
         )
 
 
