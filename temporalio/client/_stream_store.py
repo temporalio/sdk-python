@@ -4,7 +4,7 @@ The server doesn't run Stream calls. A create, read, describe, append or flush r
 the end of the client's interceptor chain, which sends it to a Store of the client's
 ``StreamConfig`` rather than to the server. An append calls the Store immediately,
 and a flush waits for the appends before it. This module checks each request, and the
-response to a create and to a describe, the way the Stream runtime in Core's
+response to a create, an append and a describe, the way the Stream runtime in Core's
 ``temporalio-streams`` crate does.
 """
 
@@ -199,7 +199,9 @@ def _check_create_answer(
         )
 
 
-def _check_describe_answer(response: DescribeStreamResponse) -> None:
+def _check_last_offset(
+    response: DescribeStreamResponse | AppendRecordsResponse,
+) -> None:
     size = len(response.last_offset)
     if size > _MAX_OFFSET_BYTES:
         raise _corrupt(
@@ -435,7 +437,7 @@ async def _describe_stream(
         DescribeStreamResponse,
         timeout,
     )
-    _check_describe_answer(response)
+    _check_last_offset(response)
     return response
 
 
@@ -622,8 +624,8 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
             _check_append(append, limits)
             return append
 
-        def write(append: AppendRecordsRequest) -> Awaitable[AppendRecordsResponse]:
-            return _call_method(
+        async def write(append: AppendRecordsRequest) -> AppendRecordsResponse:
+            response = await _call_method(
                 store,
                 "AppendRecords",
                 lambda: store.append_records(
@@ -632,6 +634,8 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
                 AppendRecordsResponse,
                 None,
             )
+            _check_last_offset(response)
+            return response
 
         self._line(store, stream_id, message.producer).append(
             encode,

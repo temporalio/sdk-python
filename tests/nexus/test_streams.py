@@ -1417,6 +1417,13 @@ async def test_a_store_answer_that_breaks_the_contract_is_corrupt() -> None:
     assert raised.value.message == (
         "The last offset from the Store has 1025 bytes, more than 1024"
     )
+    store.faults["append_records"].append(
+        answers(proto.AppendRecordsResponse(last_offset=longest + b"0"))
+    )
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await _append_and_flush(stream, 1)
+    assert raised.value.reason == _CORRUPT
+    assert (await stream.flush()).last_offset is None
     assert not any(store.faults.values())
 
 
