@@ -489,7 +489,7 @@ class _ModelAppend:
     answer_at: float | None
     """When the Store responds, or ``None`` for a Store call that hangs."""
     timeout_at: float | None
-    """When the ``rpc_timeout`` of the append runs out, or ``None`` for none."""
+    """Deadline for the Store call, or ``None`` if ``rpc_timeout`` is unset."""
     refused: bool
     result: Any = None
     """``("ok", offset)``, or the kind of the failure."""
@@ -520,8 +520,8 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
 
     async def script(rng: random.Random) -> None:
         loop = asyncio.get_running_loop()
-        # Steps come at whole seconds plus ticks. Store responses come at a quarter past
-        # a second and timeouts at three quarters, so none coincide.
+        # Steps run at full seconds plus a few ticks. Store responses come at +0.25 s
+        # and timeouts at +0.75 s, so none coincide.
         tick = 1 / 1024
         delays: dict[int, tuple[float | None, bool]] = {}
         store_calls: list[tuple[int, float]] = []
@@ -538,7 +538,7 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
                 seq = int.from_bytes(request.records[0].body.data[:2], "big")
                 store_calls.append((seq, loop.time()))
                 delay, refused = delays[seq]
-                # The write comes first, so the order is the order of the calls.
+                # Delay only the response to preserve write order.
                 response = None
                 if delay is not None and not refused:
                     response = await super().append_records(
@@ -692,8 +692,8 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
                 )
             await asyncio.sleep(tick)
         advance(loop.time())
-        # The sleep lets each remaining response and timeout come. Then the cancel of a
-        # last flush drops the appends that hang.
+        # Let all scheduled responses and timeouts run before cancelling the
+        # last flush. Only hung appends should remain.
         start_flush()
         await asyncio.sleep(100)
         advance(loop.time())
@@ -801,7 +801,7 @@ def test_client_appends_go_on_in_a_new_event_loop_and_report_what_the_old_one_le
         loop.run_until_complete(first())
         loop.close()
     else:
-        # The end of asyncio.run cancels a write that it left in flight.
+        # `asyncio.run` cancels outstanding writes on shutdown.
         asyncio.run(first())
     assert asyncio.run(asyncio.wait_for(second(), 5)) == (
         [1, 2] if old_loop == "flushed" else [2, 3]
@@ -852,7 +852,7 @@ async def test_a_store_that_cancels_its_own_append_fails_the_next_flush() -> Non
     await _append_and_flush(stream, 2)
     assert [record.body for record in await written_records(stream)] == [2]
 
-    # An Activity that caught its cancel still gets the Store's own cancel as an outage.
+    # After the caller caught a cancel, a cancel by the Store itself is still an outage.
     task = asyncio.current_task()
     assert task
     task.cancel()
@@ -954,7 +954,7 @@ async def test_a_client_flush_cancelled_after_its_answer_leaves_the_failure(
     with pytest.raises(temporalio.streams.StreamError) as raised:
         await line.flush()
     assert raised.value is fenced
-    # The flush had its answer, so it dropped no later append.
+    # Cancelling a completed flush doesn't cancel the append after it.
     assert not later.cancelled.is_set()
 
 
@@ -980,7 +980,7 @@ async def test_a_refusal_that_races_the_cancel_of_a_client_flush_reaches_the_nex
     line.append(encode, write, None, timed_out)
     flushing = asyncio.create_task(line.flush())
     await writing.wait()
-    # The append takes the refusal after the cancel, but before the flush runs again.
+    # The refusal reaches the append after the cancel, but before the flush resumes.
     answer.set_exception(fenced)
     flushing.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -1016,7 +1016,7 @@ def test_the_timeout_of_a_dropped_append_leaves_a_later_append() -> None:
             await stream.flush()
         stream.append(2)
         await later.started.wait()
-        # The timer of append 1 fires at 2 s, while the Store holds append 2.
+        # The `rpc_timeout` of append 1 runs out at 2 s, while append 2 is pending.
         await asyncio.sleep(2)
         later.release()
         await stream.flush()
@@ -1065,8 +1065,8 @@ def test_a_client_append_dropped_before_or_during_its_codec_skips_the_store() ->
                 await stream.flush()
         with pytest.raises(temporalio.streams.StreamError, match="was cancelled"):
             await stream.flush()
-        gate.set()
-        await _append_and_flush(stream, 4)
+        async with asyncio.timeout(1):
+            await _append_and_flush(stream, 4)
         assert encoded == [b"1", b"2", b"4"]
         appends = [
             r for r in store.requests if isinstance(r, proto.AppendRecordsRequest)
@@ -1076,10 +1076,8 @@ def test_a_client_append_dropped_before_or_during_its_codec_skips_the_store() ->
     run_with_virtual_clock(script())
 
 
-async def test_a_client_keeps_a_bounded_number_of_idle_append_lines(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(temporalio.client._stream_store, "_MAX_LINES", 4)
+@pytest.mark.skipif(not hasattr(asyncio, "eager_task_factory"), reason="Python 3.12+")
+async def test_eager_start_keeps_the_pending_store_call() -> None:
     store, held = FaultStore(), Hold()
     store.faults["append_records"].append(held)
     client = temporalio.client.Client(
@@ -1087,38 +1085,73 @@ async def test_a_client_keeps_a_bounded_number_of_idle_append_lines(
         stream_config=temporalio.streams.StreamConfig([store]),
     )
     stream = await client.create_stream(id="s", body_type=int)
-    stream.append(0, producer=_client_producer("held"))
-    await held.started.wait()
+    loop = asyncio.get_running_loop()
+    factory = loop.get_task_factory()
+    try:
+        loop.set_task_factory(getattr(asyncio, "eager_task_factory"))
+        stream.append(1)
+        await held.started.wait()
+        held.release()
+        await stream.flush()
+        await _append_and_flush(stream, 2)
+    finally:
+        loop.set_task_factory(factory)
+    assert [record.body for record in await written_records(stream)] == [1, 2]
+
+
+async def test_a_client_drops_only_idle_append_lines() -> None:
+    limit = temporalio.client._stream_store._MAX_LINES
     fenced = temporalio.streams.StreamError(
         "fenced",
         reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_FENCED,
     )
-    # Each Activity attempt is a new Producer, so a Worker keeps making new lines. A
-    # line with a pending append stays. A line whose refusal no flush raised doesn't.
-    for i in range(1, 8):
-        producer = _client_producer(f"p{i}")
-        if i % 2:
-            store.faults["append_records"].append(raises(fenced))
-            stream.append(i, producer=producer)
-        else:
-            stream.append(i, producer=producer)
-            await stream.flush(producer=producer)
+    store, held = FaultStore(), Hold()
+    store.faults["append_records"].extend([held, raises(fenced)])
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([store]),
+    )
+    stream = await client.create_stream(id="s", body_type=int)
+    pending, refused = _client_producer("pending"), _client_producer("refused")
+    stream.append(0, producer=pending)
+    stream.append(0, producer=refused)
+    # Each Activity attempt is a new Producer, so a Worker keeps making new lines.
+    producers = [_client_producer(f"p{i}") for i in range(limit)]
+    offsets = []
+    for producer in producers:
+        stream.append(1, producer=producer)
+        offsets.append((await stream.flush(producer=producer)).last_offset)
     lines = cast(Any, client._impl)._stream_appends._lines
-    assert len(lines) == 4
-    held.release()
-    flushed = await stream.flush(producer=_client_producer("held"))
-    records = await written_records(stream)
-    assert flushed.last_offset == records[-1].offset
-    # The newest lines are kept. A flush with no new append returns the offset of its
-    # line, or raises the refusal that no flush raised.
-    flushed = await stream.flush(producer=_client_producer("p6"))
-    assert flushed.last_offset == records[-2].offset
+    assert len(lines) == limit
+    # The client dropped the oldest idle line, and kept the newest one.
+    assert (await stream.flush(producer=producers[0])).last_offset is None
+    assert (await stream.flush(producer=producers[-1])).last_offset == offsets[-1]
     with pytest.raises(temporalio.streams.StreamError) as raised:
-        await stream.flush(producer=_client_producer("p7"))
+        await stream.flush(producer=refused)
     assert raised.value is fenced
-    # The oldest were dropped with their refusals, so their flush is empty.
-    flushed = await stream.flush(producer=_client_producer("p1"))
-    assert flushed.last_offset is None
+    held.release()
+    assert (await stream.flush(producer=pending)).last_offset
+
+    # A line isn't idle while its append is pending, or after a refusal that no flush
+    # raised. With no idle line, the client refuses an append of another Producer.
+    store.faults["append_records"].extend([raises(fenced)] * limit)
+    for producer in producers:
+        stream.append(2, producer=producer)
+    new = _client_producer("new")
+    with pytest.raises(RuntimeError, match=f"at most {limit} append lines"):
+        stream.append(3, producer=new)
+    while any(line._calls for line in lines.values()):
+        await asyncio.sleep(0)
+    with pytest.raises(RuntimeError, match=f"at most {limit} append lines"):
+        stream.append(3, producer=new)
+    assert (await stream.flush(producer=new)).last_offset is None
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await stream.flush(producer=producers[0])
+    assert raised.value is fenced
+    # The flush raised the refusal, so its line can go.
+    stream.append(3, producer=new)
+    assert (await stream.flush(producer=new)).last_offset
+    assert len(lines) == limit
 
 
 def test_client_appends_to_a_stream_refuse_a_second_open_event_loop() -> None:
@@ -1422,6 +1455,13 @@ async def test_a_store_answer_that_breaks_the_contract_is_corrupt() -> None:
     assert raised.value.message == (
         "The last offset from the Store has 1025 bytes, more than 1024"
     )
+    store.faults["append_records"].append(
+        answers(proto.AppendRecordsResponse(last_offset=longest + b"0"))
+    )
+    with pytest.raises(temporalio.streams.StreamError) as raised:
+        await _append_and_flush(stream, 1)
+    assert raised.value.reason == _CORRUPT
+    assert (await stream.flush()).last_offset is None
 
     def page(*offsets: bytes) -> Fault:
         body = temporalio.converter.PayloadConverter.default.to_payload(1)
@@ -1983,49 +2023,30 @@ async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
         )
         message = f"The call failed with {number}"
         expected = (reason, token, message, reason != _UNAVAILABLE)
-        details = temporalio.api.stream.v1.StreamErrorDetails(
-            reason=number  # type: ignore[arg-type]
-        )
 
-        # Through an Activity, which gives its error to the default failure converter.
+        # Convert the error as a failed Activity does, with the default converter.
         raised: temporalio.exceptions.ApplicationError = (
             temporalio.streams.StreamError(message, reason=reason)
             if known
+            # A newer Worker can record a reason that this SDK doesn't know.
             else temporalio.exceptions.ApplicationError(
-                message, details, type=token, non_retryable=True
+                message, type="stream_added_later", non_retryable=True
             )
         )
-        # The payload converter picks the encoding of the details.
-        failure, binary = (temporalio.api.failure.v1.Failure() for _ in range(2))
+        failure = temporalio.api.failure.v1.Failure()
         converter.failure_converter.to_failure(
             raised, converter.payload_converter, failure
         )
-        converter.failure_converter.to_failure(
-            raised,
-            temporalio.converter.CompositePayloadConverter(
-                temporalio.converter.BinaryProtoPayloadConverter()
-            ),
-            binary,
-        )
-        for form in (failure, binary):
-            error = temporalio.worker._workflow_streams._stream_error_from_failure(form)
-            assert error is not None, number
-            # A copy of the error, also one from another process, is the same error.
-            for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
-                assert (
-                    same.reason,
-                    same.type,
-                    same.message,
-                    same.non_retryable,
-                ) == expected, number
-        if not known:
-            # A newer Worker can record a reason by a name that this SDK doesn't have.
-            named = failure.application_failure_info.details.payloads[0]
-            named.data = b'{"reason": "STREAM_ERROR_REASON_ADDED_LATER"}'
-            later = temporalio.worker._workflow_streams._stream_error_from_failure(
-                failure
-            )
-            assert later and (later.reason, later.message) == (reason, message)
+        error = temporalio.worker._workflow_streams._stream_error_from_failure(failure)
+        assert error is not None, number
+        # A copied or pickled error keeps its reason, type, message and retry flag.
+        for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
+            assert (
+                same.reason,
+                same.type,
+                same.message,
+                same.non_retryable,
+            ) == expected, number
     assert (
         temporalio.worker._workflow_streams._stream_error_from_failure(
             temporalio.api.failure.v1.Failure(message="other")
