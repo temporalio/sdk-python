@@ -242,7 +242,7 @@ class FaultStore(temporalio.streams.StreamStore):
 
 
 async def written_records(stream: Stream[_T]) -> list[StreamRecord[_T]]:
-    """Read each Record that the Stream has now, since a read has no end."""
+    """Read the Records that the Stream has now, without waiting for new ones."""
     last_offset = (await stream.describe()).last_offset
     records: list[StreamRecord[_T]] = []
     if last_offset:

@@ -1235,7 +1235,7 @@ async def test_a_client_read_keeps_the_store_of_its_first_page() -> None:
     choices: list[str] = []
 
     def selector(_: temporalio.streams.StreamSelectContext) -> FaultStore:
-        # An empty list raises, as a selector that has no Store for the Stream does.
+        # An empty list raises, like a selector that can't find a Store for the Stream.
         return stores[choices.pop(0)]
 
     stores = {"a": FaultStore("a"), "b": FaultStore("b")}
@@ -1511,7 +1511,7 @@ async def test_a_store_answer_that_breaks_the_contract_is_corrupt() -> None:
         with pytest.raises(temporalio.streams.StreamError) as raised:
             await anext(records)
         assert raised.value.reason == _CORRUPT
-    # The iterator keeps nothing of a refused page.
+    # A refused page leaves no Records in the iterator and doesn't move its offset.
     store.faults["read_records"].append(page(b"2", b"3"))
     assert [(await anext(records)).offset for _ in range(2)] == [b"2", b"3"]
     assert not any(store.faults.values())
@@ -2162,8 +2162,8 @@ def test_a_client_reader_that_retries_gets_each_record_once_in_order(
         records = read(offset)
         while len(got) < total:
             if rng.random() < 0.1:
-                # The page can still have Records, which the closed iterator doesn't
-                # return. A new read goes on after the offset of the last Record.
+                # Closing can leave unread Records in the page. Resume after the
+                # last Record returned to the caller, even in the middle of a page.
                 await close()
                 records = read(offset)
             store.faults["read_records"].clear()
@@ -2191,8 +2191,8 @@ def test_a_client_reader_that_retries_gets_each_record_once_in_order(
             else:
                 got.append(record.body)
                 seen["records"] += 1
-            # Each page starts after the last Record that the reader got before, and has
-            # the options of the read.
+            # Every page reuses the read options and starts after the last
+            # Record returned to the caller.
             for request, context in zip(store.requests[calls:], store.contexts[calls:]):
                 if isinstance(request, proto.ReadRecordsRequest):
                     assert request.after_offset == offset
@@ -2453,8 +2453,8 @@ def test_a_client_iterator_on_an_idle_stream_waits_between_reads() -> None:
         stream = await client.create_stream(id="s", body_type=int)
         minute = temporalio.client._stream_store._READ_WAIT
         ten, nine = timedelta(seconds=10), timedelta(seconds=9)
-        # The first page returns immediately. The client caps the wait of each later page
-        # below the rpc_timeout, so the Store answers in time.
+        # The first page doesn't wait for Records. On the pages after it, the client
+        # keeps the wait below the `rpc_timeout`, so the Store has time to respond.
         cases: list[tuple[timedelta | None, timedelta]] = [
             (None, minute),
             (ten, nine),

@@ -69,8 +69,9 @@ _ResponseT = TypeVar("_ResponseT", bound=google.protobuf.message.Message)
 logger = logging.getLogger(__name__)
 
 _READ_WAIT = timedelta(minutes=1)
-"""How long each page of a client read after the first one waits for new Records.
-Without it, a reader at the end of a Stream would call the Store in a busy loop."""
+"""Maximum time that a client read waits for new Records on each page after the first.
+Without this wait, a reader at the end of a Stream would call the Store in a busy
+loop."""
 
 _READ_ANSWER_MARGIN = timedelta(seconds=1)
 """The longest time that a Store gets to answer a client read after the read's wait
@@ -216,7 +217,8 @@ def _check_read_answer(
             )
         if not record.HasField("body") or not record.HasField("producer"):
             raise _corrupt(f"Record {at} is missing its body or Producer")
-        # A page that goes back would give the reader a Record twice, or without end.
+        # Repeated or decreasing offsets can make the reader return duplicates
+        # indefinitely.
         if record.offset <= newest:
             before = "the one before it" if at else "the after_offset of the read"
             raise _corrupt(
@@ -569,11 +571,10 @@ async def _client_create_stream(  # pyright: ignore[reportUnusedFunction]
 class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
     ItemIterator[models.StreamRecord[Any]]
 ):
-    """The Records of a Stream after an offset, for client and Activity code.
+    """Async iterator over the Records of a Stream, for client and Activity code.
 
-    This isn't an async generator, because an error ends a generator. After an error
-    or a cancel, the next ``anext`` of this iterator reads again after the last Record
-    that the caller got.
+    After an error or a cancel, the next ``anext`` resumes after the last Record that
+    the iterator returned. An async generator can't do that, because an error ends it.
     """
 
     def __init__(
@@ -594,7 +595,8 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         self._rpc_metadata = rpc_metadata
         self._rpc_timeout = rpc_timeout
         self._after_offset = request.after_offset
-        """The offset of the last Record that the caller got."""
+        """Offset of the last Record that the iterator returned. Before the first one,
+        the ``after_offset`` of the request."""
         self._call: (
             tuple[
                 temporalio.streams.StreamStore,
@@ -620,8 +622,7 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
                 await self._read_page()
         finally:
             self._running = False
-        # A Record whose body doesn't convert stays in the page, so that the next call
-        # doesn't skip it.
+        # Convert before removing the Record so a failed conversion can be retried.
         record = self._page[0]
         converted = _client_model(self._client, record, self._item_type)
         self._page.popleft()
@@ -629,7 +630,7 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         return converted
 
     async def aclose(self) -> None:
-        """End the iterator. It then has no more Records."""
+        """Close the iterator. Any unread Records of the page are dropped."""
         self._assert_not_running("aclose")
         self._closed = True
 
