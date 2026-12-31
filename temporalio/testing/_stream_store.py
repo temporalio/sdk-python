@@ -78,10 +78,10 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
     :py:class:`temporalio.streams.StreamConfig`. A read with no ``max_records`` or
     no ``max_bytes`` has no limit of that kind.
 
-    An append writes before its first ``await``, so concurrent appends keep the
-    order of their calls, and a call cancelled before it starts writes nothing. The
-    Store has no outage and doesn't batch. It never sends a request again, so it
-    keeps no request id of an append.
+    An append writes its Records before its first ``await``, so concurrent appends keep
+    their call order. A call that is cancelled before it starts writes nothing. The
+    Store doesn't batch calls and has no outages. It doesn't retry a request either, so
+    it doesn't keep the request id of an append.
 
     The Store has watches, so Workflow code can read its Streams. If several watches are
     due, the Streams don't take turns.

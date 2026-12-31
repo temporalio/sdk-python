@@ -196,7 +196,7 @@ class WorkflowInstanceDetails:
     ) = None
     """Serialization context of the Nexus operation handler that started the workflow, if any."""
     stream_config: temporalio.streams.StreamConfig | None = None
-    """Stream Stores for the Stream calls of the workflow, if any."""
+    """Stream config for the Stream calls of the Workflow, if any."""
     submit_stream_commands: (
         Callable[
             [Sequence[temporalio.bridge.proto.workflow_commands.WorkflowCommand]],
@@ -204,8 +204,8 @@ class WorkflowInstanceDetails:
         ]
         | None
     ) = None
-    """Hands the Stream commands of a running activation to Core before its
-    completion, if any. Workflow code calls it on its own thread."""
+    """Optional callback for submitting Stream commands to Core from the
+    Workflow thread before the activation completes."""
 
 
 class WorkflowInstance(ABC):
@@ -3535,8 +3535,8 @@ class _WorkflowInboundImpl(WorkflowInboundInterceptor):
 
 
 class _WorkflowOutboundImpl(
-    # The terminal classes come first, so that their hooks win over the ones of
-    # `WorkflowOutboundInterceptor`, which call a next interceptor.
+    # The terminal classes come first, so that their hooks override the default ones of
+    # `WorkflowOutboundInterceptor`, which call a next interceptor. This class has none.
     _SystemNexusWorkflowOutboundInterceptorTerminal,
     _StreamOutboundInterceptorTerminal,
     WorkflowOutboundInterceptor,

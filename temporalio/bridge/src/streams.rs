@@ -89,7 +89,7 @@ impl Drop for CallGuard {
     fn drop(&mut self) {
         let state = std::mem::replace(&mut *lock(&self.state), CallState::Dropped);
         if let CallState::Running(task) = state {
-            // `asyncio` needs a cancel from another thread to run on its event loop.
+            // Schedule cancellation on the event loop because this thread may not own the task.
             let _ = Python::try_attach(|py| {
                 let cancel = task.getattr(py, "cancel")?;
                 let event_loop = self.task_locals.event_loop(py);
@@ -137,7 +137,7 @@ impl PythonStore {
         Ok(StartedCall { guard, answer })
     }
 
-    // The Store contract fixes the order at the call, not at the first poll, so schedule it now.
+    // Schedule before the first poll to preserve the call order required by the Store.
     fn call<Request, Response, R>(
         &self,
         method: &'static str,

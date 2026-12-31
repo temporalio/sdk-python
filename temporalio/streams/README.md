@@ -48,12 +48,13 @@ async for record in stream.read(after_offset=last_offset):
 A ref without a body type raises `TypeError` when read. A Stream from `create_stream`
 without a body type accepts any body.
 
-`read` returns an async iterator of the Records after an offset, which also has an
-`aclose` method. It waits for the next Record as long as it takes, because a Stream has
-no end.
+`read` returns an async iterator of the Records after `after_offset`. At the end of the
+Stream, it waits for the next Record with no time limit. To close the iterator, call its
+`aclose` method.
 
-To read only the Records that a Stream has now, stop at the last offset that `describe`
-returns. Skip the read if there is no Record after your offset, because it would wait:
+To read only the Records that a Stream has now, call `describe` and stop at its
+`last_offset`. If the Stream is empty or you already read up to that offset, skip the
+read, because it would wait for a new Record:
 
 ```python
 end = (await stream.describe()).last_offset
@@ -65,24 +66,28 @@ if end and end != last_offset:
             break
 ```
 
-- `read` itself makes no call. The first `anext` does.
-- `max_records` and `max_bytes` limit one page, not the whole read.
-- For a timeout, use `asyncio.wait_for(anext(records), 30)`. The next `anext` continues
-  with the next Record, so a timeout loses no Record and repeats none.
-- If the Store refuses the read, such as with `NOT_FOUND`, `anext` raises a `StreamError`.
-  The next `anext` reads again after the last Record that the iterator returned.
-- If a body doesn't convert to the body type, `anext` raises the error of the converter,
-  and raises it again on each later call. To get past the Record, start a `read` with
-  another body type.
-- While an `anext` of an iterator waits, a second `anext` and an `aclose` of it raise
-  `RuntimeError`. To close it then, cancel the `anext` and await it first.
+- The read starts with the first `anext`. `read` itself doesn't call the Store.
+- `max_records` and `max_bytes` limit each page. They don't limit how many Records the
+  iterator returns.
+- To limit the wait for a Record, use `await asyncio.wait_for(anext(records), 30)`. A
+  timeout doesn't lose or repeat a Record. The next `anext` continues after the last
+  Record that the iterator returned.
+- If the Store refuses the read, `anext` raises a `StreamError` with a reason such as
+  `NOT_FOUND`. To read again from the same offset, call `anext` again.
+- If a body doesn't convert to the body type, `anext` raises the error of the converter.
+  The next `anext` tries the same Record again. To get past it, start a new `read` with
+  another body type, after the offset of the last Record that you received.
+- Calling `anext` or `aclose` while another `anext` of the same iterator is running
+  raises `RuntimeError`. To close the iterator then, cancel the pending `anext` and
+  await it first.
 
 ### Read in client and Activity code
 
 - The iterator reads one page at a time from the Store. `rpc_metadata` and `rpc_timeout`
-  apply to the call of each page, so `rpc_timeout` doesn't limit how long `anext` waits.
-- During an outage of the storage service, `anext` raises a `StreamError` with
-  `STORE_UNAVAILABLE`. Wait before the next `anext`.
+  apply to the request of each page. One `anext` can make several requests, so
+  `rpc_timeout` doesn't limit how long it waits.
+- During a Store outage, `anext` raises a `StreamError` with the reason
+  `STORE_UNAVAILABLE`. Wait before you call `anext` again.
 - A `break` out of `async for` leaves nothing open in the Store.
 
 ### Read in Workflow code
@@ -135,37 +140,45 @@ them in their own hooks. These are `start_create_stream`, `start_append_records`
 the typed request of its call and returns the typed response. A
 `WorkflowOutboundInterceptor` has the same hooks for Workflow code.
 
-- `start_append_records` returns nothing, because an append doesn't wait for its result.
-- `start_read_records` runs one time per `read`, not for each page. It returns the
-  iterator of the read, which an interceptor can wrap. The SDK sets the wait of each page
-  and ignores a `wait` in the request.
+- `start_append_records` returns nothing, because an append doesn't wait for the Store.
+- `start_read_records` runs once per `read`, not once per page. It returns an iterator
+  that an interceptor can wrap. The SDK chooses how long to wait for each page and
+  ignores the `wait` of the request.
 - `start_flush_stream` gets no `rpc_metadata` or `rpc_timeout`, because a flush makes no
   Store call.
 - Stream calls don't reach `start_nexus_operation` or the other generic Nexus hooks.
-- In a client, each call of the next interceptor for a create is a new create. Suppose the
-  first call made the Stream and only its response got lost. Then a second call raises
-  `ALREADY_EXISTS`, or returns the Stream with `created=False` if the policy is
-  `StreamIdConflictPolicyUseExisting`.
+- In a client, each call of the next interceptor for a create has a new request id. If
+  the first call creates the Stream but its response is lost, a second call raises
+  `ALREADY_EXISTS`. With `StreamIdConflictPolicyUseExisting`, the second call returns
+  the existing Stream with `created=False`.
 - Don't call the next interceptor twice for an append. Each call gets a new request id,
   so the Store writes the Records twice.
 
 ## Client and Activity appends
 
-- An append calls the Store immediately, and stays pending until the Store responds.
+- An append calls the Store immediately, and stays pending until the Store responds. The
+  SDK doesn't retry a failed append, and a refusal doesn't stop the appends after it.
 - A flush waits for the appends before it. It raises the first failure among them that
-  no flush raised, or returns the last offset.
+  no flush raised, or returns the last offset. `last_offset` is `None` if the Store
+  returned no offset.
+- A flush waits only for the appends of its Producer. If you pass `producer=` to
+  `append`, pass the same Producer to `flush`.
 - A flush has no timeout. To stop the wait, cancel the flush, such as with
   `asyncio.timeout()`. The SDK then drops the pending appends of the Producer to the
   Stream, the newest first. The next flush raises an error for the drop.
 - If the Store call of an append takes longer than its `rpc_timeout`, the SDK drops that
   append, and each pending append that the Producer made to the Stream after it. It drops
   the newest first. The next flush raises an error for the drop.
+- The Store can still write a dropped append, if it already sent the request for it.
 - A client or an Activity can't append with the Producer of a Workflow Task. Only Core
   sets the `sequence` that such an append needs, so the next flush raises
   `INVALID_ARGUMENT`.
 - Outside an Activity, one client is one Producer. If you cancel a flush there, the SDK
   drops the pending appends of every asyncio task that appends to the Stream through
   that client.
+- Flush before an Activity ends, because a client raises a `RuntimeError` for an append of
+  a new Producer or to a new Stream while 1,024 others have a pending append or a failure
+  that no flush raised.
 - The SDK doesn't limit the bytes of pending appends. During a Store outage they stay
   in memory, so flush often or pass an `rpc_timeout`.
 
@@ -197,12 +210,13 @@ Suppose the Store refuses `a`, such as with `NOT_FOUND` for a Stream that doesn'
 Don't append `a` or `b` again after the failed flush. Both are still pending, so the Store
 would write them twice.
 
-Without a new flush, Core sends the refused append again after a backoff. The backoff is
-1 second at first, and doubles up to 1 minute. Core also logs a warning for the refusal.
+Even if Workflow code doesn't flush again, Core retries the refused append. The first
+retry comes after 1 second, and the delay doubles after each refusal, up to 1 minute.
+Core also logs a warning for the refusal.
 
-If the Store has no response for the oldest pending append within the `outage_deadline`
-of `WorkflowStreamStoreConfig`, a flush raises `STORE_UNAVAILABLE`. The appends stay
-pending then too, so flush again after a Timer.
+If the Store doesn't respond to the oldest pending append within
+`WorkflowStreamStoreConfig.outage_deadline`, a flush raises `STORE_UNAVAILABLE`. The
+appends stay pending then too, so flush again after a Timer.
 
 This loop creates a missing Stream, and waits for the end of an outage:
 
@@ -235,16 +249,16 @@ while True:
     delay = min(delay * 2, timedelta(minutes=10))
 ```
 
-### A refusal that stays
+### If the Store keeps refusing an append
 
-If the cause of a refusal stays, the Store writes no more appends of the run to the
-Stream. Workflow code has two ways out:
+Core sends no other append of the run to the Stream until the Store accepts the refused
+one. To drop the pending appends, Workflow code can do one of these:
 
 - Continue-As-New. Core drops the pending appends, and the new run starts with none.
-- Fail the Workflow Task. Core drops the pending appends of the failed attempt, and the
-  retry makes its appends again as a new attempt. This works only while the Workflow
-  Task that made the refused append is open. If that Workflow Task completed, the
-  refused append stays pending through each retry.
+- Fail the Workflow Task that made the refused append, while it is still open. Core
+  drops the pending appends of the failed attempt, and the retry makes its appends again
+  as a new attempt. If that Workflow Task already completed, the refused append stays
+  pending, even if a later Workflow Task fails.
 
 An uncaught `StreamError` fails the Workflow. To fail only the Workflow Task, raise
 another error, such as `raise RuntimeError("retry the Workflow Task") from err`.
@@ -254,21 +268,20 @@ another error, such as `raise RuntimeError("retry the Workflow Task") from err`.
 - Flush before the Workflow completes. When Workflow code ends the Workflow, Core doesn't
   wait for the pending appends. It drops them, so their Records can be missing from the
   Stream.
-- If an append has no value or is over a limit of `StreamConfig`, Core fails the
+- An append with no value, or one that is over a limit of `StreamConfig`, fails the
   Workflow Task with the cause `WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE`. Workflow
-  code gets no error. The Workflow Task fails on each retry until a Worker with fixed
-  code or higher limits runs it.
+  code can't catch this failure. Each retry fails too, until a Worker with fixed code or
+  higher limits runs the Workflow Task.
 - If other appends to a Store are pending and new ones would pass its
-  `max_pending_append_bytes`, Core holds the new ones and keeps the Workflow Task
-  open. If they don't fit by the Workflow Task heartbeat, Core fails the Workflow
-  Task with the same cause, and Workflow code gets no error. A flush can still raise the
-  failure of an append that Core sent before it held the new ones.
+  `max_pending_append_bytes`, Core waits to send the new ones and keeps the Workflow
+  Task open. If they still don't fit at the Workflow Task heartbeat, Core fails the
+  Workflow Task with the same cause. A flush can still raise the failure of an append
+  that Core already sent.
 - Appends are at-least-once. A Workflow Task retry can write its appends again, as a
   later attempt of the same Producer.
-- If the Store has an outage during a create or a describe, the call raises a
-  `RuntimeError`. A call with no Store to go to raises a `ValueError`. Like any other
-  error of Workflow code, they fail the Workflow Task unless Workflow code catches them
-  or the Workflow's failure exception types include them.
-- If the Store selector raises an error, Workflow code gets that error as it is.
-- Core has no command for create and describe, so they run as Local Activities and
-  pass through Worker interceptors.
+- Core has no command for create and describe, so they run as Local Activities and pass
+  through Worker interceptors. During a Store outage, they raise a `RuntimeError`.
+- A Stream call raises a `ValueError` if the Worker has no Store for it. Like the
+  `RuntimeError` of an outage, this error fails the Workflow Task, unless Workflow code
+  catches it or the Workflow's failure exception types include it.
+- Exceptions from the Store selector propagate to Workflow code.

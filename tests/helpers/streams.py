@@ -282,7 +282,7 @@ class FaultStore(temporalio.streams.StreamStore):
 
 
 async def written_records(stream: Stream[_T]) -> list[StreamRecord[_T]]:
-    """Read each Record that the Stream has now, since a read has no end."""
+    """Read the Records that the Stream has now, without waiting for new ones."""
     last_offset = (await stream.describe()).last_offset
     records: list[StreamRecord[_T]] = []
     if last_offset:
@@ -314,7 +314,7 @@ def stream_client(
 
 @dataclass
 class RunOptions:
-    """What :py:func:`run` runs, and on which Worker."""
+    """Workflow and Worker settings for :py:func:`run`."""
 
     workflow: Any
     args: Sequence[Any] = ()
@@ -339,7 +339,7 @@ class RunOptions:
 
 @dataclass
 class Run:
-    """What a Workflow of :py:func:`run` did."""
+    """Workflow result and History returned by :py:func:`run`."""
 
     result: Any
     """The result of the Workflow, or the error that it failed with."""

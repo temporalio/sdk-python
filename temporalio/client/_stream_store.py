@@ -1,11 +1,11 @@
 """Send the Stream calls of client and Activity code to a Store.
 
-The server doesn't run Stream calls. A create, read, describe, append or flush reaches
-the end of the client's interceptor chain, which sends it to a Store of the client's
-``StreamConfig`` rather than to the server. An append calls the Store immediately,
-and a flush waits for the appends before it. This module checks each request, and the
-response to a create and to a describe, the way the Stream runtime in Core's
-``temporalio-streams`` crate does.
+The server doesn't run Stream calls, so they end here, at the end of the client's
+interceptor chain. A create, read, describe or append calls a Store of the client's
+``StreamConfig``. A flush makes no Store call, and waits for the appends before it. This
+module checks each request, and the response to a create, a read, an append and a
+describe, with the same rules as the Stream runtime in Core's ``temporalio-streams``
+crate.
 """
 
 from __future__ import annotations
@@ -74,8 +74,9 @@ _ResponseT = TypeVar("_ResponseT", bound=google.protobuf.message.Message)
 logger = logging.getLogger(__name__)
 
 _READ_WAIT = timedelta(minutes=1)
-"""How long each page of a client read after the first one waits for new Records.
-Without it, a reader at the end of a Stream would call the Store in a busy loop."""
+"""Maximum time that a client read waits for new Records on each page after the first.
+Without this wait, a reader at the end of a Stream would call the Store in a busy
+loop."""
 
 _READ_ANSWER_MARGIN = timedelta(seconds=1)
 """The longest time that a Store gets to answer a client read after the read's wait
@@ -138,8 +139,8 @@ def _check_append(
 ) -> None:
     _check_stream_id(request.stream_id)
     _check_producer(request)
-    # Only Core knows the sequence of an append of Workflow code. Without it, a Store
-    # can take the second append for a repeat of the first one, and drop its Records.
+    # Only Core sets the `sequence` of a Workflow Producer's append. Without it, a Store
+    # could mistake a new append for a repeat and not write its Records.
     of_workflow = request.producer.HasField("workflow")
     if of_workflow and request.sequence < 1:
         raise _invalid(
@@ -213,9 +214,16 @@ def _check_create_answer(
 def _check_read_answer(
     request: ReadRecordsRequest, response: ReadRecordsResponse
 ) -> None:
-    # A page that goes back would give the reader a Record twice, or without end.
     newest = request.after_offset
     for at, record in enumerate(response.records):
+        if len(record.offset) > _MAX_OFFSET_BYTES:
+            raise _corrupt(
+                f"The offset of Record {at} exceeds {_MAX_OFFSET_BYTES} bytes"
+            )
+        if not record.HasField("body") or not record.HasField("producer"):
+            raise _corrupt(f"Record {at} is missing its body or Producer")
+        # Repeated or decreasing offsets can make the reader return duplicates
+        # indefinitely.
         if record.offset <= newest:
             before = "the one before it" if at else "the after_offset of the read"
             raise _corrupt(
@@ -225,7 +233,9 @@ def _check_read_answer(
         newest = record.offset
 
 
-def _check_describe_answer(response: DescribeStreamResponse) -> None:
+def _check_last_offset(
+    response: DescribeStreamResponse | AppendRecordsResponse,
+) -> None:
     size = len(response.last_offset)
     if size > _MAX_OFFSET_BYTES:
         raise _corrupt(
@@ -471,7 +481,7 @@ async def _describe_stream(
         DescribeStreamResponse,
         timeout,
     )
-    _check_describe_answer(response)
+    _check_last_offset(response)
     return response
 
 
@@ -575,11 +585,10 @@ async def _client_create_stream(  # pyright: ignore[reportUnusedFunction]
 class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
     ItemIterator[models.StreamRecord[Any]]
 ):
-    """The Records of a Stream after an offset, for client and Activity code.
+    """Async iterator over the Records of a Stream, for client and Activity code.
 
-    This isn't an async generator, because an error ends a generator. After an error
-    or a cancel, the next ``anext`` of this iterator reads again after the last Record
-    that the caller got.
+    After an error or a cancel, the next ``anext`` resumes after the last Record that
+    the iterator returned. An async generator can't do that, because an error ends it.
     """
 
     def __init__(
@@ -591,12 +600,17 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         rpc_timeout: timedelta | None,
     ) -> None:
         self._client = client
-        self._request = request
+        # The caller can change its ref while the iterator is open, and the offset of the
+        # last Record is valid only for this Stream.
+        self._request = dataclasses.replace(
+            request, stream_ref=dataclasses.replace(request.stream_ref)
+        )
         self._item_type = item_type
         self._rpc_metadata = rpc_metadata
         self._rpc_timeout = rpc_timeout
         self._after_offset = request.after_offset
-        """The offset of the last Record that the caller got."""
+        """Offset of the last Record that the iterator returned. Before the first one,
+        the ``after_offset`` of the request."""
         self._call: (
             tuple[
                 temporalio.streams.StreamStore,
@@ -622,8 +636,7 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
                 await self._read_page()
         finally:
             self._running = False
-        # A Record whose body doesn't convert stays in the page, so that the next call
-        # doesn't skip it.
+        # Convert before removing the Record so a failed conversion can be retried.
         record = self._page[0]
         converted = _client_model(self._client, record, self._item_type)
         self._page.popleft()
@@ -631,7 +644,7 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         return converted
 
     async def aclose(self) -> None:
-        """End the iterator. It then has no more Records."""
+        """Close the iterator. Any unread Records of the page are dropped."""
         self._assert_not_running("aclose")
         self._closed = True
 
@@ -673,16 +686,19 @@ async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]
 
 
 _MAX_LINES = 1024
-"""Most append lines that one client keeps. A line holds the appends of one Producer
-to one Stream, and each Activity attempt is its own Producer. Once the client has
-more, it drops the least recently used lines that have nothing pending. A dropped
-line loses a failure that no flush raised, and a later flush of it with no new append
-returns an empty offset."""
+"""Maximum number of append lines that one client keeps. A line has the appends of one
+Producer to one Stream, and each Activity attempt is a separate Producer.
+
+A client with this many lines drops the least recently used idle line to make room for a
+new one. An idle line has no pending append, and no failure that no flush raised. If no
+line is idle, the client refuses an append that needs a new line. A dropped line loses
+its last offset, so the next flush of that Producer returns no offset if no new append
+comes before it."""
 
 
 class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
-    """The appends of one client or its Activities, with one line for each Store,
-    Stream and Producer.
+    """The appends of one client and its Activities, with a separate line for each
+    Store, Stream and Producer.
     """
 
     def __init__(self, client: temporalio.client.Client) -> None:
@@ -700,15 +716,15 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         """Call the Store for the append immediately. The next flush of its
         Producer reports the result.
 
-        ``rpc_timeout`` bounds the Store call of the append. When it runs out, the
-        SDK drops this append, and each pending append that its Producer made to the
-        Stream after this one. It drops the newest first, as for a cancelled flush. The
-        next flush reports the drop.
+        ``rpc_timeout`` limits the Store call of the append, and doesn't include the
+        time of the codec. When it runs out, the SDK drops this append and the pending
+        appends after it in the same line. It drops the newest first, as for a cancelled
+        flush. The next flush reports the drop.
         """
         stream_config = _stream_config(self._client)
         store = stream_config._store_for(request.stream_ref, self._client.namespace)
         converter = self._client.data_converter
-        # This runs at the call, so a later change to a body doesn't reach the Store.
+        # Snapshot the values before the caller can mutate them.
         message = _model_to_proto(
             request, converter.payload_converter, converter.failure_converter
         )
@@ -733,8 +749,8 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
             _check_append(append, limits)
             return append
 
-        def write(append: AppendRecordsRequest) -> Awaitable[AppendRecordsResponse]:
-            return _call_method(
+        async def write(append: AppendRecordsRequest) -> AppendRecordsResponse:
+            response = await _call_method(
                 store,
                 "AppendRecords",
                 lambda: store.append_records(
@@ -743,6 +759,8 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
                 AppendRecordsResponse,
                 None,
             )
+            _check_last_offset(response)
+            return response
 
         self._line(store, stream_id, message.producer).append(
             encode,
@@ -766,9 +784,14 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
             request, converter.payload_converter, converter.failure_converter
         )
         assert isinstance(message, sdk.FlushStreamRequest)
-        line = self._line(store, request.stream_ref.id, message.producer)
+        key = _line_key(store, request.stream_ref.id, message.producer)
+        response = sdk.FlushStreamResponse()
+        # Without a line, no append is pending and no failure is left to raise.
+        if key in self._lines:
+            self._lines.move_to_end(key)
+            response = await self._lines[key].flush()
         return _model_from_proto(
-            await line.flush(),
+            response,
             models.FlushStreamResponse,
             converter.payload_converter,
             converter.failure_converter,
@@ -780,28 +803,27 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         stream_id: str,
         producer: Producer,
     ) -> _Line:
-        key = (store.name(), stream_id, _producer_key(producer))
-        line = self._lines.get(key)
-        if line is None:
-            line = self._lines[key] = _Line()
-            self._evict_idle(key)
-        else:
+        key = _line_key(store, stream_id, producer)
+        if key in self._lines:
             self._lines.move_to_end(key)
+            return self._lines[key]
+        if len(self._lines) >= _MAX_LINES:
+            idle = next((k for k, line in self._lines.items() if line._is_idle()), None)
+            if idle is None:
+                raise RuntimeError(
+                    f"The client keeps at most {_MAX_LINES} append lines, one for each "
+                    "Producer and Stream, and each of them has a pending append or a "
+                    "failure that no flush raised. A flush of those Producers makes "
+                    "room for a new line"
+                )
+            del self._lines[idle]
+        line = self._lines[key] = _Line()
         return line
-
-    def _evict_idle(self, keep: tuple[str, str, bytes]) -> None:
-        # Drop the least recently used lines that have nothing pending, so a client
-        # that appends from many Producers or to many Streams stays bounded.
-        for key in list(self._lines):
-            if len(self._lines) <= _MAX_LINES:
-                break
-            if key != keep and self._lines[key]._is_idle():
-                del self._lines[key]
 
 
 @dataclasses.dataclass(eq=False)
 class _Call:
-    """One append of a line, from its call until the line takes its result."""
+    """One append of a line. The line keeps it until it has processed the result."""
 
     seq: int
     encode: Callable[[], Coroutine[Any, Any, AppendRecordsRequest]]
@@ -813,7 +835,7 @@ class _Call:
     caller: contextvars.Context
     """The context of the caller. The codec and the Store call run in it, as for a
     create."""
-    task: asyncio.Task[None] | None = None
+    task: asyncio.Task[Any] | None = None
     result: AppendRecordsResponse | BaseException | None = None
 
 
@@ -821,32 +843,32 @@ class _Call:
 class _Flush:
     answer: asyncio.Future[sdk.FlushStreamResponse]
     through: int
-    """The seq of the last append before the flush."""
+    """The ``seq`` of the last append before the flush."""
     failure: BaseException | None
     """The first failure among the appends that the flush reports."""
 
 
 class _Line:
-    """The appends of one Producer to one Stream of a Store, from a client or its
-    Activities.
+    """The appends of one Producer, with its attempt, to one Stream of a Store.
 
-    The Store gets each append immediately, in call order, and no append waits for
-    the ones before it. A flush waits until each append before it has a result. It
-    reports the first failure among them that no flush reported, or else the last
-    offset of the line. A refusal doesn't stop the appends after it.
+    The line encodes the appends one at a time, and starts each Store call without
+    waiting for the results of the calls before it. A refusal doesn't stop the appends
+    after it. A flush waits until each append before it has a result. It reports the
+    first failure among them that no flush reported, or else the last offset of the
+    line.
 
-    An append stays pending until the Store responds. If a flush is cancelled, the line
-    drops all its pending appends. If the ``rpc_timeout`` of an append runs out, the
-    line drops that append and the pending ones after it. It drops the newest first, so
-    the Store doesn't write an append without the ones before it. The next flush reports
-    the drop.
+    An append stays pending until the Store responds. If a waiting flush is cancelled,
+    the line drops all its pending appends. If the ``rpc_timeout`` of an append runs
+    out, the line drops that append and the pending ones after it. It drops the newest
+    first, so the Store doesn't write an append without the ones before it. The next
+    flush reports the drop.
     """
 
     def __init__(self) -> None:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._next_seq = 1
-        # The appends whose result the line hasn't taken yet, in call order. The line
-        # takes results only from the front, so the flushes get them in call order.
+        # The appends whose result isn't processed yet, in call order. The Store can
+        # respond out of order, so the line processes results only from the front.
         self._calls: collections.deque[_Call] = collections.deque()
         # The appends that wait for the codec before their Store call.
         self._unstarted: collections.deque[_Call] = collections.deque()
@@ -857,7 +879,7 @@ class _Line:
         self._last_offset = b""
 
     def _is_idle(self) -> bool:
-        return not self._calls and not self._flushes
+        return not self._calls and not self._flushes and self._failure is None
 
     def append(
         self,
@@ -892,7 +914,7 @@ class _Line:
             # refusal that arrives right then would be lost.
             return await asyncio.shield(flush.answer)
         except asyncio.CancelledError:
-            # A flush that has its answer waits for no append, so it drops none.
+            # Cancelling a flush that already has its answer must not drop any append.
             waits = flush in self._flushes
             self._abandon(flush)
             if waits:
@@ -918,14 +940,18 @@ class _Line:
                 )
             self._lose()
         elif self._starter is not None and self._starter.done():
-            # A starter cancelled before its first step doesn't run its handler.
-            self._lose()
+            # An eager task can finish starting the writes before create_task returns.
+            if self._starter.cancelled() or self._starter.exception() is not None:
+                self._lose()
+            else:
+                self._starter = None
         self._loop = loop
         return loop
 
     def _lose(self) -> None:
-        """Fail the pending appends of tasks that stopped, such as with their event
-        loop. The Store may not have written them.
+        """Fail the pending appends after their tasks or event loop stopped.
+
+        The Store may have written some of them.
         """
         lost = RuntimeError(
             "The task that writes a client's appends to a Stream stopped before the "
@@ -947,20 +973,27 @@ class _Line:
                 await self._start(self._unstarted[0])
                 self._unstarted.popleft()
         except BaseException:
-            # The coroutine of a starter whose loop closed can end much later, after
-            # a new starter took over.
+            # A starter of a closed loop can end after a new one took over the line.
             if self._starter is starter:
                 self._lose()
             raise
         self._starter = None
 
     async def _start(self, call: _Call) -> None:
-        # A drop can come before the codec or while it runs.
+        # The append can be dropped before the codec runs or while it runs.
         if call.result is not None:
             return
         loop = asyncio.get_running_loop()
         try:
-            append = await loop.create_task(call.encode(), context=call.caller)
+            encoding = loop.create_task(call.encode(), context=call.caller)
+            call.task = encoding
+            append = await encoding
+        except asyncio.CancelledError:
+            # Dropping an append cancels its codec. Keep starting the remaining calls.
+            starter = asyncio.current_task()
+            if call.result is not None and starter and not starter.cancelling():
+                return
+            raise
         except Exception as err:
             self._resolve(call, err)
             return
@@ -977,8 +1010,8 @@ class _Line:
         try:
             self._resolve(call, await call.write(append))
         except asyncio.CancelledError:
-            # For example, the end of asyncio.run cancels the call. A dropped call
-            # already has its result.
+            # `asyncio.run` cancels an outstanding write when it ends. If `_drop`
+            # cancelled the write, the call already has a result.
             self._resolve(
                 call,
                 RuntimeError(
@@ -1018,8 +1051,8 @@ class _Line:
         self._fold()
 
     def _fold(self) -> None:
-        """Take the results at the front of the line in call order, and answer each
-        flush whose appends all have a result.
+        """Process completed calls in order and resolve each flush once all
+        its appends finish.
         """
         while self._calls and self._calls[0].result is not None:
             call = self._calls.popleft()
@@ -1046,8 +1079,8 @@ class _Line:
                 )
 
     def _abandon(self, flush: _Flush) -> None:
-        """Give the failure of a flush whose caller didn't get it to the next flush.
-        That flush reports only this failure, even if an append after it failed too.
+        """Pass the failure of ``flush`` to the next flush, if its caller didn't receive
+        it. It replaces a failure that the next flush already has.
         """
         if flush in self._flushes:
             at = self._flushes.index(flush)
@@ -1072,13 +1105,15 @@ def _unavailable(message: str) -> StreamError:
     )
 
 
-def _producer_key(producer: Producer) -> bytes:
-    return producer.SerializeToString(deterministic=True)
+def _line_key(
+    store: temporalio.streams.StreamStore, stream_id: str, producer: Producer
+) -> tuple[str, str, bytes]:
+    return store.name(), stream_id, producer.SerializeToString(deterministic=True)
 
 
 class _StoreCaller:  # pyright: ignore[reportUnusedClass]
-    """Run Core's calls of a Python Store on the Worker's event loop, where Core can
-    cancel them.
+    """Adapter that runs Core's calls to a Python Store on the Worker's event loop,
+    where Core can cancel them.
     """
 
     def __init__(self, store: temporalio.streams.StreamStore) -> None:

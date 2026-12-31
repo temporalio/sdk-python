@@ -70,7 +70,7 @@ from tests.helpers.streams import (
 async def _answers(
     api: Any, calls: Sequence[Sequence[Any]], store: str | None = None
 ) -> list[Any]:
-    """Make each generated Stream call in turn and return what each one gave.
+    """Call the generated Stream methods in order and return their results.
 
     ``api`` is a client or the ``temporalio.streams.workflow`` module, which both have
     ``create_stream`` and ``get_stream``. ``store`` is the Store name of each ref.
@@ -204,8 +204,8 @@ class _OutageThenLimitWorkflow:
             await stream.flush()
         except StreamError as err:
             outage = [err.reason, err.message]
-        # The timer completes the Workflow Task, so append 2 comes in the next one,
-        # while append 1 is still pending.
+        # The Timer puts append 2 in a new Workflow Task while append 1
+        # is still pending.
         await workflow.sleep(timedelta(milliseconds=1))
         stream.append(2)
         # Core holds append 2 and keeps the Workflow Task open. A flush here would raise
@@ -234,8 +234,8 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     options = RunOptions(
         _OutageThenLimitWorkflow, ["configs"], task_timeout=timedelta(seconds=2)
     )
-    # Under the default outage deadline of 1 minute, the Store would write append 1
-    # first, and the flush would return. So the quick config must reach Core.
+    # With the default deadline of 1 minute, the flush would return after the Store
+    # writes append 1 at 20 seconds. It fails only if Core has the `quick` config.
     release = asyncio.get_running_loop().call_later(20, writing.release)
     ran = await run(client, options)
     release.cancel()
@@ -248,15 +248,15 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     assert failed.workflow_task_failed_event_attributes.cause == (
         WorkflowTaskFailedCause.WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE
     )
-    # The eviction dropped the held call. The retry wrote append 1 again, with the
-    # sequence of its first call, and then append 2.
+    # The failed Workflow Task evicted the run, which cancelled the pending call. The
+    # retry sent append 1 again with its original `sequence`, and then append 2.
     assert writing.cancelled.is_set()
     records = await written_records(client.get_stream(StreamRef[int](id="configs")))
     assert [record.body for record in records] == [1, 2]
 
 
 def _hand_offs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Return a list that gets the command count of each hand-off to Core."""
+    """Return a list that records the number of commands in each hand-off to Core."""
     handed: list[int] = []
     submit = temporalio.bridge.worker.Worker.submit_stream_commands
 
@@ -298,8 +298,8 @@ async def test_a_long_series_of_appends_goes_to_core_in_hand_offs_and_replays(
 
 
 class _FirstHandOffSlowCodec(PayloadCodec):
-    """Yields to the event loop many times for the body ``0``, as a remote codec
-    would, so the first hand-off takes longer to encode than the next one."""
+    """Codec that yields to the event loop many times for the body ``0``, so that the
+    first hand-off takes longer to encode than the second."""
 
     async def encode(
         self, payloads: Sequence[temporalio.api.common.v1.Payload]
@@ -340,8 +340,8 @@ class _LateHandOffWorkflow:
         if _unblock.is_set():
             return
         try:
-            # The thread takes the deadlock interrupt only after the wait, so this
-            # finally runs after the Workflow Task failed.
+            # The thread receives the deadlock interrupt only after the wait, so
+            # `finally` runs after the Workflow Task failed.
             _unblock.wait(30)
         finally:
             stream = temporalio.streams.workflow.get_stream(
@@ -359,7 +359,7 @@ async def test_a_hand_off_after_a_deadlock_never_reaches_core(
 
     async def unblocking(self: Any, completion: Any) -> None:
         await complete(self, completion)
-        # Core has the failed Workflow Task, so a later hand-off is late.
+        # Core has the failed Workflow Task, so a hand-off after this must not reach it.
         if "deadlock" in completion.failed.failure.message:
             _unblock.set()
 
@@ -654,7 +654,7 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
 
 @workflow.defn
 class _CreateMissingWorkflow:
-    """Has the retry loop of the README, with no outage."""
+    """Workflow that creates a missing Stream and flushes again, as in the README."""
 
     @workflow.run
     async def run(self, stream_id: str, bodies: list[int]) -> list[int]:
@@ -812,13 +812,13 @@ class _SwapWorkflow:
         created = await temporalio.streams.workflow.create_stream(id=own, body_type=int)
         await workflow.wait_condition(lambda: self._swapped)
         created.append(1)
-        # The flush orders the append before the describe in the calls of the Store.
+        # Wait for the append, so that the Store receives it before the describe.
         await created.flush()
         await created.describe()
         stream = temporalio.streams.workflow.get_stream(StreamRef[int](id=shared))
         stream.append(2)
-        # Without the flush, a later Workflow Task of the uncached run could send the
-        # append again, with the same sequence.
+        # Without the flush, the next Workflow Task of the uncached run could replay and
+        # send the append again, with the same `sequence`.
         await stream.flush()
         await workflow.execute_activity(
             _append_to, shared, start_to_close_timeout=timedelta(seconds=10)
@@ -961,14 +961,14 @@ async def test_a_create_in_a_later_run_of_the_chain_is_the_same_create(
     client: Client,
 ) -> None:
     store = FaultStore()
-    # The Store loses the response to the first create of each run, so the Workflow Task
-    # fails after its create ran, and its next attempt makes the create again.
+    # Losing the first create response in each run forces a Workflow Task
+    # retry after the Store has already created the Stream.
     faults = [loses_answer(), lambda call: call(), loses_answer()]
     store.faults["create_stream"].extend(faults)
     ran = await run(
         stream_client(client, store), RunOptions(_ChainWorkflow, ["chain", 2])
     )
-    # Each run makes its create twice, and the Store takes all four for one create.
+    # The Store should recognize all four calls across both runs as one create.
     assert ran.result is True
     creates = [i for r, i in store.calls if isinstance(r, CreateStreamRequest)]
     assert len(creates) == 4 and len(set(creates)) == 1

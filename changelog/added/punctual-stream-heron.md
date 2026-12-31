@@ -1,1 +1,1 @@
-Add experimental Stream `append` and `flush` in Workflow code, and `flush` in client and Activity code. An `append` doesn't wait for the Store, and a `flush` returns the last offset or raises the failure of an append.
+Add experimental `Stream.append` and `Stream.flush` in Workflow code, and `Stream.flush` in client and Activity code. `append` returns without waiting for the Store, and an awaited `flush` returns the last offset or raises the error of a failed append.

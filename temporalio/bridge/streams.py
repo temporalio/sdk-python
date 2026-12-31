@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 OnTask = Callable[[asyncio.Task[Any]], None]
-"""Takes the asyncio task of a Store call, so that SDK Core can cancel the call. It
-raises :py:class:`asyncio.CancelledError` if Core already dropped the call."""
+"""Callback that gives Core the ``asyncio`` task of a Store call, so Core can cancel it.
+Raises :py:class:`asyncio.CancelledError` if Core already dropped the call."""
 
 SendWatch = Callable[[bytes], Awaitable[None]]
 """Gives one encoded ``DueWatch`` to SDK Core, and waits while Core has no room for it.
@@ -20,11 +20,11 @@ It raises :py:class:`asyncio.CancelledError` if Core dropped the call."""
 
 
 class StoreCaller(Protocol):
-    """Protocol of the object that SDK Core calls for a Python Stream Store.
+    """Interface Core uses to call a Python Stream Store.
 
-    Each method takes the encoded request of the Store method with its name, and
-    returns the encoded response. It gives ``on_task`` its task before any Store work
-    starts.
+    Each method accepts an encoded request and returns the corresponding
+    encoded response. Pass the current task to ``on_task`` before starting
+    any Store work so Core can cancel it.
     """
 
     async def create_stream(
@@ -72,9 +72,7 @@ class StreamLimits:
 
 @dataclass
 class WorkflowStoreConfig:
-    """Python representation of the Rust struct for how Core calls a Stream Store for
-    Workflow code.
-    """
+    """Python representation of the Rust struct for the Store calls of Workflow code."""
 
     outage_deadline_millis: int
     max_pending_append_bytes: int
@@ -82,7 +80,7 @@ class WorkflowStoreConfig:
 
 @dataclass
 class WorkerStreams:
-    """Python representation of the Rust struct for the Stream Stores of a worker."""
+    """Python representation of the Rust struct for a Worker's Stream Stores."""
 
     limits: StreamLimits | None
     """The limits of the Stream config, or ``None`` with no Stream config."""

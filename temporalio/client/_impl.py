@@ -149,8 +149,8 @@ if TYPE_CHECKING:
 
 
 class _ClientImpl(  # pyright: ignore[reportUnusedClass]
-    # The terminal class comes first, so that its Stream hooks win over the ones of
-    # `OutboundInterceptor`, which call a next interceptor.
+    # The terminal class comes first, so that its Stream hooks override the default ones
+    # of `OutboundInterceptor`, which call a next interceptor. This class has none.
     _SystemNexusClientOutboundInterceptorTerminal,
     OutboundInterceptor,
 ):

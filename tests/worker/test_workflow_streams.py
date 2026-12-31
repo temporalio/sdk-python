@@ -32,7 +32,7 @@ from temporalio.api.failure.v1 import (
 )
 from temporalio.api.sdk.v1 import CreateStreamResponse, StreamRef
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
-from temporalio.api.stream.v1 import StreamRecord
+from temporalio.api.stream.v1 import StreamErrorDetails, StreamRecord
 from temporalio.api.streamservice.v1 import DescribeStreamResponse
 from temporalio.bridge.proto.activity_result import (
     ActivityResolution,
@@ -102,14 +102,13 @@ def _new_instance(
     ] = (),
     failure_exception_types: Sequence[type[BaseException]] = (),
     submit_stream_commands: Callable[[Sequence[WorkflowCommand]], None] | None = None,
+    data_converter: temporalio.converter.DataConverter = temporalio.converter.DataConverter.default,
 ) -> _WorkflowInstanceImpl:
     defn = workflow._Definition.must_from_class(workflow_class)
     start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
     instance = temporalio.worker.UnsandboxedWorkflowRunner().create_instance(
         temporalio.worker.WorkflowInstanceDetails(
-            payload_converter_factory=(
-                temporalio.converter.DataConverter.default._new_payload_converter
-            ),
+            payload_converter_factory=data_converter._new_payload_converter,
             failure_converter_class=temporalio.converter.DefaultFailureConverter,
             interceptor_classes=interceptor_classes,
             defn=defn,
@@ -158,8 +157,8 @@ async def _activate(
     *jobs: WorkflowActivationJob,
     replaying: bool = False,
 ) -> WorkflowActivationCompletion:
-    # A Worker runs an activation in another thread too, so that the tasks of the
-    # Workflow don't run inside the task of the caller.
+    # As on a Worker, run the activation on a separate thread to keep
+    # Workflow tasks outside the caller's task.
     activation = WorkflowActivation(run_id="run", jobs=jobs, is_replaying=replaying)
     return await asyncio.to_thread(instance.activate, activation)
 
@@ -984,8 +983,8 @@ async def test_an_activation_hands_its_stream_commands_to_core_at_each_threshold
     for seed in range(20):
         with failure_note(f"seed {seed}"):
             rng = random.Random(seed)
-            # Small bodies reach the threshold of appends first, and large ones the
-            # threshold of bytes.
+            # Small bodies reach the append threshold first, and large bodies reach the
+            # byte threshold first.
             largest = rng.choice([64, _HAND_OFF_BYTES // 16])
             _HandOff.phases = [
                 [
@@ -1068,8 +1067,8 @@ async def test_a_cancel_ends_a_running_create_before_its_local_activity_resolves
     completion = await _activate(
         instance, WorkflowActivationJob(fire_timer=FireTimer(seq=1))
     )
-    # The caller gets the cancel in the activation that cancels it. If it waited for
-    # the Local Activity, it would get an error for a call that no Store served.
+    # Cancellation must reach the caller in this activation. Waiting for the
+    # Local Activity would turn cancellation into a Store error.
     assert [
         command.WhichOneof("variant") for command in completion.successful.commands
     ] == ["request_cancel_local_activity", "start_timer"]
@@ -1080,8 +1079,8 @@ async def test_a_cancel_ends_a_running_create_before_its_local_activity_resolves
     )
     [command] = completion.successful.commands
     assert command.HasField("complete_workflow_execution")
-    # Nothing awaits the cancelled Local Activity. The instance is the event loop of
-    # its futures, so its handler gets an error that the SDK didn't read.
+    # Nothing awaits the cancelled Local Activity. Its futures use the Workflow instance
+    # as their event loop, so an error that the SDK didn't read would reach its handler.
     del instance
     gc.collect()
     assert not unread
@@ -1093,6 +1092,58 @@ class _OneCallWorkflow:
     async def run(self) -> None:
         [[call]] = _Script.phases
         await _ScriptWorkflow()._call({}, call)
+
+
+@pytest.mark.parametrize("operation", ["create", "describe"])
+async def test_local_activity_refusal_uses_converted_details(operation: str) -> None:
+    class DetailsConverter(temporalio.converter.DefaultPayloadConverter):
+        def to_payloads(
+            self, values: Sequence[Any]
+        ) -> list[temporalio.api.common.v1.Payload]:
+            if len(values) == 1 and isinstance(values[0], StreamErrorDetails):
+                return [
+                    temporalio.api.common.v1.Payload(
+                        metadata={"encoding": b"custom/stream"},
+                        data=values[0].SerializeToString(),
+                    )
+                ]
+            return super().to_payloads(values)
+
+        def from_payloads(
+            self,
+            payloads: Sequence[temporalio.api.common.v1.Payload],
+            type_hints: list[type] | None = None,
+        ) -> list[Any]:
+            if (
+                len(payloads) == 1
+                and payloads[0].metadata.get("encoding") == b"custom/stream"
+            ):
+                return [StreamErrorDetails.FromString(payloads[0].data)]
+            return super().from_payloads(payloads, type_hints)
+
+    converter = temporalio.converter.DataConverter(
+        payload_converter_class=DetailsConverter
+    )
+    call = _Call(operation, "s")
+    _Script.phases = [[call]]
+    instance = _new_instance(
+        _OneCallWorkflow,
+        temporalio.streams.StreamConfig([MemoryStreamStore()]),
+        data_converter=converter,
+    )
+    start = WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
+    [scheduled] = (await _activate(instance, start)).successful.commands
+    job = WorkflowActivationJob()
+    job.resolve_activity.seq = scheduled.schedule_local_activity.seq
+    job.resolve_activity.is_local = True
+    converter.failure_converter.to_failure(
+        StreamError("The Stream does not exist", reason=_REFUSAL),
+        converter.payload_converter,
+        job.resolve_activity.result.failed.failure,
+    )
+    completion = await _activate(instance, job)
+    assert call.outcome == _REFUSAL, completion
+    assert completion.successful.commands[0].HasField("complete_workflow_execution")
 
 
 @pytest.mark.parametrize("workflow_errors", [False, True])

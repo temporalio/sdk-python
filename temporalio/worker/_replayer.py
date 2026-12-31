@@ -74,9 +74,9 @@ class Replayer:
         will be shared across all replay calls and never explicitly shut down.
         Users are encouraged to provide their own if needing more control.
 
-        ``stream_config`` needs Stores with the names of the Worker's Stores, and a
-        selector that picks the same Stores, because a replay picks the Store of
-        each call again. A replay takes the results of most Stream calls from History,
+        In ``stream_config``, use the same Store names as on the Worker. The selector
+        must pick a Store with the same name for each call, because a replay calls it
+        again. A replay takes the results of most Stream calls from History,
         so for a Workflow that reads no Stream, a
         :py:class:`temporalio.testing.MemoryStreamStore` with the same name is
         enough. A replay of a read gets the Records from the Store again, and it fails

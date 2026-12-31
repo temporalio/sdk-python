@@ -22,8 +22,8 @@ class StreamStore(ABC):
 
     Clients and Workers on different event loops can share a Store, and Workflow
     threads call :py:meth:`name`, so make each method concurrent-safe/thread-safe.
-    A Store can get a create or an append again, and must carry it out only once. See
-    :py:meth:`create_stream` and :py:meth:`append_records`.
+    A Store can receive the same create or append more than once. Handle a repeat as
+    described in :py:meth:`create_stream` and :py:meth:`append_records`.
 
     A Workflow that replays reads its Records again and must get the same ones.
     So keep Records for as long as a Workflow History can replay them,
@@ -80,9 +80,9 @@ class StreamStore(ABC):
     def name(self) -> str:
         """Return the Store name registered in :py:class:`StreamConfig`.
 
-        A :py:class:`temporalio.streams.StreamRef` keeps this name, and later calls
-        find the Store by it, so never change it. Two instances of one Store class
-        can have different names.
+        Keep this name stable. The SDK uses the name saved in a
+        :py:class:`temporalio.streams.StreamRef` to look up the Store. Instances
+        of the same Store class can use different names.
         """
         raise NotImplementedError
 
@@ -125,46 +125,41 @@ class StreamStore(ABC):
 
         Check an append in this order:
 
-        1. A missing Stream raises ``NOT_FOUND``, and an expired one ``EXPIRED``.
-        2. If the Store remembers a batch with the same nonempty ``request_id``, return
-           the response of that batch. Don't compare the Records or restart the
-           retention.
-        3. A Store that fences raises ``FENCED`` for an attempt older than the latest
-           attempt that the Producer wrote with in this Stream.
+        1. Raise ``NOT_FOUND`` for a missing Stream, or ``EXPIRED`` for an expired one.
+        2. For a nonempty ``request_id`` that the Store remembers, return the saved
+           response. Don't compare the Records or restart the retention.
+        3. A Store that fences raises ``FENCED`` for an attempt older than the newest
+           attempt of the same Producer that wrote to this Stream.
         4. For a Workflow Producer, follow the ``sequence`` rule below.
         5. Otherwise write the batch and restart the retention.
 
         Return the offset of the last Record in the batch, or leave it empty.
 
-        A Store gets the same Records a second time in three cases:
+        The Store can receive the same Records again in three cases:
 
-        * The Store sends its own request again, such as through an outage. The
-          ``request_id`` identifies the batch. Remember the request ids of the batches
-          that the Store can still send again, with their responses. A Store that never
-          sends a request again needs none.
-        * After a replay, such as on a new Worker, Core again sends the Records that have
-          no result in History. They have the same Producer, attempt and positions
-          as in the first run, but a replay can group them in other batches.
-          This can be long after the first try, so the positions identify the Records,
-          not the ``request_id``.
-        * If this method raises an error for a batch of Workflow code, Core sends the
-          Records of the oldest append in the batch again. If the batch had more
-          appends, the new batch has another ``request_id``.
-
-        No other caller sends an append again. An empty request id matches no batch. A
-        nonempty one identifies one batch, so a Store can match it without the Producer
-        or the attempt.
+        * The Store retries its own request, such as during an outage. For each batch
+          that it can still retry, keep the response under the ``request_id``. A
+          nonempty id identifies one batch, so the Store can match it without the
+          Producer or the attempt. An empty id matches no batch. A Store that doesn't
+          retry a request doesn't need to keep any id.
+        * Core replays a Workflow, such as on a new Worker, and again sends the Records
+          that have no result in History. They have the same Producer, attempt and
+          positions as in the first run, but the batches and the request ids can differ.
+          So the positions identify these Records, not the ``request_id``.
+        * This method raises an error for a batch of Workflow code. Core then sends the
+          oldest append of the batch again. If the batch had more appends, the new batch
+          has another ``request_id``.
 
         The Records that one Workflow Task attempt appends to a Stream have the positions
         1, 2, 3 and so on. The ``sequence`` of a request is the position of its first
         Record. For any other Producer it's 0. The SDK checks this before it calls the
         Store.
 
-        For each attempt on a Stream, keep the positions of the first and the last Record
-        that the Store wrote, and the offset of the last one. So the Store writes each
-        Record one time, also when it gets the Record again in another batch. For
-        example, a Store wrote Records 1 to 3 of an attempt. Then it gets one of these
-        batches:
+        For each attempt on a Stream, keep the positions of the first and the last
+        Record that the Store wrote, and the offset of the last one. Use them to skip
+        the Records that the Store already wrote, even if a replay groups them in other
+        batches. For example, a Store wrote Records 1 to 3 of an attempt. Then it
+        receives one of these batches:
 
         * For Records 4 to 5, write both.
         * For Records 2 to 5, write only 4 and 5.
@@ -183,41 +178,39 @@ class StreamStore(ABC):
         Keep the values until the Store drops the idle Producer. A Store that fences
         can keep them for the newest attempt only, because it refuses the older ones.
 
-        In Workflow code, Core makes one call at a time for the appends of a run to a
-        Stream. It makes the next call after the Store wrote the Records of the call. A
-        call can have the Records of several appends of one Workflow Task attempt, within
-        the limits of the :py:class:`StreamConfig`.
+        For Workflow code, Core makes one call at a time for the appends of a run to a
+        Stream. It makes the next call after the Store wrote the Records of the current
+        one. A call can have several appends of one Workflow Task attempt, within the
+        limits of the :py:class:`StreamConfig`.
 
-        If a call with one append raises an error, Core makes the same call again, after
-        a backoff or at the next flush of the Stream. If a call with several appends
-        raises an error, Core immediately makes a call with only the oldest append. If
-        that error is ``TOO_LARGE``, Core then makes a separate call for each append of
-        the run to the Stream.
+        If this method raises an error, Core retries:
 
-        In client or Activity code, the SDK calls this method for each append
-        immediately, without waiting for the results of the calls before it. It doesn't
-        make a call again after an error.
+        * After a call with one append, Core makes the same call again, after a backoff
+          or at the next flush of the Stream.
+        * After a call with several appends, Core immediately makes a call with only the
+          oldest one. Once the Store wrote it, a call can have several appends again.
 
-        A Store handles these cases:
+        For client and Activity code, the SDK calls this method for each append
+        immediately and in call order, without waiting for the results of the calls
+        before it. It doesn't retry a failed call.
 
-        * Order: write the calls for one Stream in the order of the calls. The SDK
-          starts the calls in that order, so the order is fixed before the first
-          ``await`` of this method.
-        * Batching: a Store can send several waiting calls in one request. It still
-          recognizes a repeat of each call by its own request id or positions.
-        * Refusal: raise the refusal for one call, and continue with the calls after it.
-          Write none of its Records. Keep nothing about the refused call, not its
-          ``request_id`` and not its positions, because Core sends the same Records
-          again.
-        * Outage: keep the waiting calls and retry them, so that they stay pending
-          until the Store responds. If the Store gave up instead, the calls after them
-          could reach the Stream first. So Workflow code gets ``STORE_CORRUPT``
-          for an append that raises ``STORE_UNAVAILABLE`` or an exception that
-          isn't a :py:class:`temporalio.streams.StreamError`.
-        * Drop: if the SDK cancels a call, don't write it, unless the Store already
-          sent the request for it. When the SDK drops several calls, it cancels the
-          newest call first, so the Store doesn't write a call without the ones before
-          it.
+        Follow these rules for the calls:
+
+        * Write the calls for one Stream in call order. The SDK starts the calls in that
+          order, so the order is fixed before the first ``await`` of this method.
+        * A Store can send several waiting calls in one request. It still checks each
+          call for a repeat, by the request id or the positions of that call.
+        * To refuse a call, raise the error for that call and continue with the calls
+          after it. Write none of its Records. Don't keep its ``request_id`` or its
+          positions, because Core sends the same Records again.
+        * During an outage, keep the waiting calls and retry them, so that they stay
+          pending until the Store responds. If the Store gave up, a call after them
+          could reach the Stream first. So for an append of Workflow code, Core turns
+          ``STORE_UNAVAILABLE``, and any exception that isn't a
+          :py:class:`temporalio.streams.StreamError`, into ``STORE_CORRUPT``.
+        * If the SDK cancels a call, don't write it, unless the Store already sent the
+          request for it. When the SDK cancels several calls, it cancels the newest one
+          first, so the Store doesn't write a call without the ones before it.
 
         A Store that doesn't batch can queue each call for its Stream before its first
         ``await``, and keep the call in that queue while it retries.
@@ -350,25 +343,30 @@ class WorkflowStreamStoreConfig:
     """
 
     outage_deadline: timedelta = timedelta(minutes=1)
-    """How long the oldest pending append of a Stream can have no response before a
-    flush of the Stream raises ``STORE_UNAVAILABLE``. The appends stay pending.
+    """Maximum time for the Store to respond to the oldest pending append of a Stream.
+
+    When this time runs out, a flush of the Stream raises ``STORE_UNAVAILABLE``. The
+    appends stay pending.
 
     The time restarts when the Store writes the oldest pending append, so a slow Store
     that keeps writing doesn't reach the deadline. It also restarts when Core sends a
-    refused append again. Core takes whole milliseconds and drops the rest. Must be at
-    least 1 millisecond.
+    refused append again.
+
+    Must be at least 1 millisecond. The SDK drops fractions of a millisecond.
     """
 
     max_pending_append_bytes: int = 64 * 1024 * 1024
-    """Most bytes of Records that a Workflow run can have in pending appends to the
-    Store. If other appends to the Store are pending and new ones would pass the limit,
-    Core holds the new ones and keeps the Workflow Task open until they fit. If they
-    don't fit by the Workflow Task heartbeat, Core fails the Workflow Task with the cause
-    ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``, and Workflow code gets no error.
+    """Maximum size in bytes of the pending appends of one Workflow run to the Store.
 
-    A flush can still raise the failure of an append that Core sent before it held the
-    new ones. A run with no other pending append to the Store can append past the limit.
-    Must be at least one.
+    If other appends to the Store are pending and new ones would pass the limit, Core
+    waits to send the new ones and keeps the Workflow Task open until they fit. If they
+    still don't fit at the Workflow Task heartbeat, Core fails the Workflow Task with
+    the cause ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``. Workflow code can't catch
+    this failure. A flush can still raise the failure of an append that Core already
+    sent.
+
+    A run with no other pending append to the Store can append past the limit. Must be
+    at least one.
     """
 
     def __post_init__(self) -> None:
@@ -400,14 +398,14 @@ class StreamConfig:
 
     The SDK checks each append against :py:attr:`max_record_bytes`,
     :py:attr:`max_batch_bytes` and :py:attr:`max_batch_records` before the Store
-    gets it. In client or Activity code, an append over one of them fails the next flush
+    gets it. In client or Activity code, an append over a limit fails the next flush
     with ``STREAM_ERROR_REASON_TOO_LARGE``. In Workflow code, it fails the Workflow Task
-    with the cause ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``, and Workflow code gets
-    no error.
+    with the cause ``WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE``, and Workflow code
+    can't catch this failure.
 
-    For the Stream calls of Workflow code, a Worker keeps the Stream config of the
-    client that it was created with. If you replace the Worker's client, only the Stream
-    calls of Activity code change, so give the new client the same Stream config.
+    Workflow code uses the Stream config of the client that its Worker was created with.
+    If you replace the Worker's client, only the Stream calls of Activity code change,
+    so give the new client the same Stream config.
 
     .. warning::
         This API is experimental and subject to change.
@@ -417,10 +415,10 @@ class StreamConfig:
     """The Stores that Stream calls can use. Give at least one, each with its own
     nonempty :py:meth:`StreamStore.name`.
 
-    Don't give two Stores that write to the same place. The SDK counts the Records that
-    a Workflow Task appends to a Stream per Store name. An append through one name could
-    then look like a repeat of an append through the other, and the Store wouldn't write
-    it.
+    Don't register the same storage under two Store names. Core numbers the Records that
+    a Workflow Task attempt appends to a Stream, and it counts separately for each Store
+    name. Two Records of one Stream could then have the same number, and the Store would
+    skip the second one as a duplicate.
     """
 
     store_selector: Callable[[StreamSelectContext], StreamStore] | None = None
@@ -456,16 +454,16 @@ class StreamConfig:
     default_workflow_store_config: WorkflowStreamStoreConfig = (
         WorkflowStreamStoreConfig()
     )
-    """How a Worker makes the Store calls of Workflow code, for each Store with no
-    entry in :py:attr:`workflow_store_configs`.
+    """Default config for the Store calls of Workflow code. It applies to each Store
+    without an entry in :py:attr:`workflow_store_configs`.
     """
 
     workflow_store_configs: Mapping[str, WorkflowStreamStoreConfig] = field(
         default_factory=dict
     )
-    """How a Worker makes the Store calls of Workflow code, by Store name. An entry
-    replaces :py:attr:`default_workflow_store_config` as a whole for its Store, and its
-    name must be the name of a Store in :py:attr:`stores`.
+    """Configs for the Store calls of Workflow code, by Store name. Each key must be the
+    name of a Store in :py:attr:`stores`. An entry replaces every value of
+    :py:attr:`default_workflow_store_config` for its Store.
     """
 
     def __post_init__(self) -> None:
