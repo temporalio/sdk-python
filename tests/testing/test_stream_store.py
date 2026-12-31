@@ -256,8 +256,8 @@ async def _store_script(rng: random.Random) -> None:
     appends: list[
         tuple[temporalio.api.streamservice.v1.AppendRecordsRequest, _Writer]
     ] = []
-    # Core counts the Records of each Workflow Task attempt to each Stream, also the
-    # ones that never reach the Store.
+    # Core counts the Records of each Workflow Task attempt per Stream, including the
+    # ones that don't reach the Store.
     issued: collections.Counter[tuple[str, tuple[str | int, ...], int]] = (
         collections.Counter()
     )
@@ -303,9 +303,9 @@ async def _store_script(rng: random.Random) -> None:
                     stream_id=stream_id, producer=writer.producer
                 )
                 if op == "again" and appends:
-                    # A late or a repeated try has the Producer, the attempt and the
-                    # sequence of an earlier append. A replay can group the Records in
-                    # another way, so the number of Records can differ.
+                    # A repeated append has the Producer, the attempt and the `sequence`
+                    # of the original one. A replay can group the Records differently,
+                    # so the number of Records can differ.
                     earlier, writer = rng.choice(appends)
                     request.CopyFrom(earlier)
                     del request.records[:]
@@ -348,8 +348,7 @@ async def _store_script(rng: random.Random) -> None:
                 answer = await _answer(store.read_records(request, context=_CALL))
         assert answer == expected, f"step {step}: {request}"
     await settle()
-    # A Stream has each Record of a Workflow Task attempt once, with none missing
-    # between two of them.
+    # Each Workflow Task attempt wrote consecutive positions, with no duplicates.
     for stream_id in model.streams:
         everything = temporalio.api.streamservice.v1.ReadRecordsRequest(
             stream_id=stream_id
@@ -429,8 +428,8 @@ def test_a_stream_expires_after_its_retention_from_its_create_or_last_write() ->
             context=_CALL,
         )
         expires_at = loop.time() + retention
-        # Each append is the next one of a Workflow Task attempt, or its last one again.
-        # The Store wrote the last one before, so the retention doesn't restart.
+        # Repeat the last append or issue a new one. Only a new write
+        # should restart retention.
         appended = 0
         for step in range(12):
             await asyncio.sleep(rng.randrange(40))

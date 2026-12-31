@@ -208,8 +208,8 @@ def resume_read_request(
 
 
 # The Stream support functions implement the Stream calls at the end of the outbound
-# chain. The generated terminal class passes itself, so that they reach the client or the
-# Workflow run of the call.
+# chain. The generated hooks pass their terminal interceptor, so that a function can
+# reach the client or the Workflow instance of the call.
 
 
 def _client_impl(terminal: "_ClientTerminal") -> "_ClientImpl":

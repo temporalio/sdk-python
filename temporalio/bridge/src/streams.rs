@@ -58,8 +58,8 @@ impl OnTask {
     }
 }
 
-// Core drops the future of a call when it stops waiting for it. The guard then cancels the
-// Python Store task too, so the Store doesn't go on with a call that nobody waits for.
+// Cancels the Python Store task when Core drops the future of the call. Otherwise the Store could
+// keep working after Core stopped waiting.
 struct CallGuard<'a> {
     state: Arc<Mutex<CallState>>,
     task_locals: &'a pyo3_async_runtimes::TaskLocals,
@@ -69,7 +69,7 @@ impl Drop for CallGuard<'_> {
     fn drop(&mut self) {
         let state = std::mem::replace(&mut *lock(&self.state), CallState::Dropped);
         if let CallState::Running(task) = state {
-            // `asyncio` needs a cancel from another thread to run on its event loop.
+            // Schedule cancellation on the event loop because this thread may not own the task.
             let _ = Python::try_attach(|py| {
                 let cancel = task.getattr(py, "cancel")?;
                 let event_loop = self.task_locals.event_loop(py);
@@ -81,7 +81,7 @@ impl Drop for CallGuard<'_> {
 }
 
 impl PythonStore {
-    // The Store contract fixes the order at the call, not at the first poll, so schedule it now.
+    // Schedule before the first poll to preserve the call order required by the Store.
     fn call<'a, Request, Response, R>(
         &'a self,
         method: &'static str,

@@ -483,7 +483,7 @@ class _ModelAppend:
     answer_at: float | None
     """When the Store responds, or ``None`` for a Store call that hangs."""
     timeout_at: float | None
-    """When the ``rpc_timeout`` of the append runs out, or ``None`` for none."""
+    """Deadline for the Store call, or ``None`` if ``rpc_timeout`` is unset."""
     refused: bool
     result: Any = None
     """``("ok", offset)``, or the kind of the failure."""
@@ -514,8 +514,8 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
 
     async def script(rng: random.Random) -> None:
         loop = asyncio.get_running_loop()
-        # Steps come at whole seconds plus ticks. Store responses come at a quarter past
-        # a second and timeouts at three quarters, so none coincide.
+        # Steps run at full seconds plus a few ticks. Store responses come at +0.25 s
+        # and timeouts at +0.75 s, so none coincide.
         tick = 1 / 1024
         delays: dict[int, tuple[float | None, bool]] = {}
         store_calls: list[tuple[int, float]] = []
@@ -532,7 +532,7 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
                 seq = int.from_bytes(request.records[0].body.data[:2], "big")
                 store_calls.append((seq, loop.time()))
                 delay, refused = delays[seq]
-                # The write comes first, so the order is the order of the calls.
+                # Delay only the response to preserve write order.
                 response = None
                 if delay is not None and not refused:
                     response = await super().append_records(
@@ -686,8 +686,8 @@ def test_client_flushes_report_the_first_failure_and_drop_the_newest_append_firs
                 )
             await asyncio.sleep(tick)
         advance(loop.time())
-        # The sleep lets each remaining response and timeout come. Then the cancel of a
-        # last flush drops the appends that hang.
+        # Let all scheduled responses and timeouts run before cancelling the
+        # last flush. Only hung appends should remain.
         start_flush()
         await asyncio.sleep(100)
         advance(loop.time())
@@ -795,7 +795,7 @@ def test_client_appends_go_on_in_a_new_event_loop_and_report_what_the_old_one_le
         loop.run_until_complete(first())
         loop.close()
     else:
-        # The end of asyncio.run cancels a write that it left in flight.
+        # `asyncio.run` cancels outstanding writes on shutdown.
         asyncio.run(first())
     assert asyncio.run(asyncio.wait_for(second(), 5)) == (
         [1, 2] if old_loop == "flushed" else [2, 3]
@@ -846,7 +846,7 @@ async def test_a_store_that_cancels_its_own_append_fails_the_next_flush() -> Non
     await _append_and_flush(stream, 2)
     assert [record.body for record in (await stream.read_page()).records] == [2]
 
-    # An Activity that caught its cancel still gets the Store's own cancel as an outage.
+    # After the caller caught a cancel, a cancel by the Store itself is still an outage.
     task = asyncio.current_task()
     assert task
     task.cancel()
@@ -948,7 +948,7 @@ async def test_a_client_flush_cancelled_after_its_answer_leaves_the_failure(
     with pytest.raises(temporalio.streams.StreamError) as raised:
         await line.flush()
     assert raised.value is fenced
-    # The flush had its answer, so it dropped no later append.
+    # Cancelling a completed flush doesn't cancel the append after it.
     assert not later.cancelled.is_set()
 
 
@@ -974,7 +974,7 @@ async def test_a_refusal_that_races_the_cancel_of_a_client_flush_reaches_the_nex
     line.append(encode, write, None, timed_out)
     flushing = asyncio.create_task(line.flush())
     await writing.wait()
-    # The append takes the refusal after the cancel, but before the flush runs again.
+    # The refusal reaches the append after the cancel, but before the flush resumes.
     answer.set_exception(fenced)
     flushing.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -1010,7 +1010,7 @@ def test_the_timeout_of_a_dropped_append_leaves_a_later_append() -> None:
             await stream.flush()
         stream.append(2)
         await later.started.wait()
-        # The timer of append 1 fires at 2 s, while the Store holds append 2.
+        # The `rpc_timeout` of append 1 runs out at 2 s, while append 2 is pending.
         await asyncio.sleep(2)
         later.release()
         await stream.flush()
@@ -1968,7 +1968,7 @@ async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
         message = f"The call failed with {number}"
         expected = (reason, token, message, reason != _UNAVAILABLE)
 
-        # Through an Activity, which gives its error to the default failure converter.
+        # Convert the error as a failed Activity does, with the default converter.
         raised: temporalio.exceptions.ApplicationError = (
             temporalio.streams.StreamError(message, reason=reason)
             if known
@@ -1983,7 +1983,7 @@ async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
         )
         error = temporalio.worker._workflow_streams._stream_error_from_failure(failure)
         assert error is not None, number
-        # A copy of the error, also one from another process, is the same error.
+        # A copied or pickled error keeps its reason, type, message and retry flag.
         for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
             assert (
                 same.reason,

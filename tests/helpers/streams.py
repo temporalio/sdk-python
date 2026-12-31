@@ -260,7 +260,7 @@ def stream_client(
 
 @dataclass
 class RunOptions:
-    """What :py:func:`run` runs, and on which Worker."""
+    """Workflow and Worker settings for :py:func:`run`."""
 
     workflow: Any
     args: Sequence[Any] = ()
@@ -285,7 +285,7 @@ class RunOptions:
 
 @dataclass
 class Run:
-    """What a Workflow of :py:func:`run` did."""
+    """Workflow result and History returned by :py:func:`run`."""
 
     result: Any
     """The result of the Workflow, or the error that it failed with."""

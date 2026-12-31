@@ -153,8 +153,8 @@ async def _activate(
     *jobs: WorkflowActivationJob,
     replaying: bool = False,
 ) -> WorkflowActivationCompletion:
-    # A Worker runs an activation in another thread too, so that the tasks of the
-    # Workflow don't run inside the task of the caller.
+    # As on a Worker, run the activation on a separate thread to keep
+    # Workflow tasks outside the caller's task.
     activation = WorkflowActivation(run_id="run", jobs=jobs, is_replaying=replaying)
     return await asyncio.to_thread(instance.activate, activation)
 
@@ -661,8 +661,8 @@ async def test_an_activation_hands_its_stream_commands_to_core_at_each_threshold
     for seed in range(20):
         with failure_note(f"seed {seed}"):
             rng = random.Random(seed)
-            # Small bodies reach the threshold of appends first, and large ones the
-            # threshold of bytes.
+            # Small bodies reach the append threshold first, and large bodies reach the
+            # byte threshold first.
             largest = rng.choice([64, _HAND_OFF_BYTES // 16])
             _HandOff.phases = [
                 [
@@ -745,8 +745,8 @@ async def test_a_cancel_ends_a_running_create_before_its_local_activity_resolves
     completion = await _activate(
         instance, WorkflowActivationJob(fire_timer=FireTimer(seq=1))
     )
-    # The caller gets the cancel in the activation that cancels it. If it waited for
-    # the Local Activity, it would get an error for a call that no Store served.
+    # Cancellation must reach the caller in this activation. Waiting for the
+    # Local Activity would turn cancellation into a Store error.
     assert [
         command.WhichOneof("variant") for command in completion.successful.commands
     ] == ["request_cancel_local_activity", "start_timer"]
@@ -757,8 +757,8 @@ async def test_a_cancel_ends_a_running_create_before_its_local_activity_resolves
     )
     [command] = completion.successful.commands
     assert command.HasField("complete_workflow_execution")
-    # Nothing awaits the cancelled Local Activity. The instance is the event loop of
-    # its futures, so its handler gets an error that the SDK didn't read.
+    # Nothing awaits the cancelled Local Activity. Its futures use the Workflow instance
+    # as their event loop, so an error that the SDK didn't read would reach its handler.
     del instance
     gc.collect()
     assert not unread

@@ -25,8 +25,8 @@ wit_deps_dir = wit_input_dir / "deps"
 workflow_output_dir = base_dir / "temporalio" / "nexus" / "system" / "workflow_service"
 notification_output_dir = base_dir / "temporalio" / "nexus" / "notifications"
 stream_output_dir = base_dir / "temporalio" / "nexus" / "system" / "stream_service"
-# Each public module with the generated packages that it re-exports, and the
-# names it takes from each. None takes the whole __all__ of the package.
+# Maps each public module to the generated packages and the names that it re-exports.
+# `None` selects every name in the `__all__` of the package.
 reexports: dict[Path, dict[str, list[str] | None]] = {
     base_dir / "temporalio" / "workflow" / "__init__.py": {
         "temporalio.nexus.system.workflow_service": None,
