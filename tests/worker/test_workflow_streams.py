@@ -30,6 +30,7 @@ from temporalio.api.failure.v1 import (
 )
 from temporalio.api.sdk.v1 import CreateStreamResponse, StreamRef
 from temporalio.api.sdk.v1.external_storage_pb2 import ExternalStorageReference
+from temporalio.api.stream.v1 import StreamErrorDetails
 from temporalio.api.streamservice.v1 import DescribeStreamResponse
 from temporalio.bridge.proto.activity_result import (
     ActivityResolution,
@@ -97,14 +98,13 @@ def _new_instance(
     ] = (),
     failure_exception_types: Sequence[type[BaseException]] = (),
     submit_stream_commands: Callable[[Sequence[WorkflowCommand]], None] | None = None,
+    data_converter: temporalio.converter.DataConverter = temporalio.converter.DataConverter.default,
 ) -> _WorkflowInstanceImpl:
     defn = workflow._Definition.must_from_class(workflow_class)
     start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
     instance = temporalio.worker.UnsandboxedWorkflowRunner().create_instance(
         temporalio.worker.WorkflowInstanceDetails(
-            payload_converter_factory=(
-                temporalio.converter.DataConverter.default._new_payload_converter
-            ),
+            payload_converter_factory=data_converter._new_payload_converter,
             failure_converter_class=temporalio.converter.DefaultFailureConverter,
             interceptor_classes=interceptor_classes,
             defn=defn,
@@ -770,6 +770,58 @@ class _OneCallWorkflow:
     async def run(self) -> None:
         [[call]] = _Script.phases
         await _ScriptWorkflow()._call({}, call)
+
+
+@pytest.mark.parametrize("operation", ["create", "describe"])
+async def test_local_activity_refusal_uses_converted_details(operation: str) -> None:
+    class DetailsConverter(temporalio.converter.DefaultPayloadConverter):
+        def to_payloads(
+            self, values: Sequence[Any]
+        ) -> list[temporalio.api.common.v1.Payload]:
+            if len(values) == 1 and isinstance(values[0], StreamErrorDetails):
+                return [
+                    temporalio.api.common.v1.Payload(
+                        metadata={"encoding": b"custom/stream"},
+                        data=values[0].SerializeToString(),
+                    )
+                ]
+            return super().to_payloads(values)
+
+        def from_payloads(
+            self,
+            payloads: Sequence[temporalio.api.common.v1.Payload],
+            type_hints: list[type] | None = None,
+        ) -> list[Any]:
+            if (
+                len(payloads) == 1
+                and payloads[0].metadata.get("encoding") == b"custom/stream"
+            ):
+                return [StreamErrorDetails.FromString(payloads[0].data)]
+            return super().from_payloads(payloads, type_hints)
+
+    converter = temporalio.converter.DataConverter(
+        payload_converter_class=DetailsConverter
+    )
+    call = _Call(operation, "s")
+    _Script.phases = [[call]]
+    instance = _new_instance(
+        _OneCallWorkflow,
+        temporalio.streams.StreamConfig([MemoryStreamStore()]),
+        data_converter=converter,
+    )
+    start = WorkflowActivationJob(initialize_workflow=InitializeWorkflow())
+    [scheduled] = (await _activate(instance, start)).successful.commands
+    job = WorkflowActivationJob()
+    job.resolve_activity.seq = scheduled.schedule_local_activity.seq
+    job.resolve_activity.is_local = True
+    converter.failure_converter.to_failure(
+        StreamError("The Stream does not exist", reason=_REFUSAL),
+        converter.payload_converter,
+        job.resolve_activity.result.failed.failure,
+    )
+    completion = await _activate(instance, job)
+    assert call.outcome == _REFUSAL, completion
+    assert completion.successful.commands[0].HasField("complete_workflow_execution")
 
 
 @pytest.mark.parametrize("workflow_errors", [False, True])

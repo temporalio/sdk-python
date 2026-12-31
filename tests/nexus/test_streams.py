@@ -1957,49 +1957,30 @@ async def test_a_stream_error_keeps_its_reason_on_every_path() -> None:
         )
         message = f"The call failed with {number}"
         expected = (reason, token, message, reason != _UNAVAILABLE)
-        details = temporalio.api.stream.v1.StreamErrorDetails(
-            reason=number  # type: ignore[arg-type]
-        )
 
         # Through an Activity, which gives its error to the default failure converter.
         raised: temporalio.exceptions.ApplicationError = (
             temporalio.streams.StreamError(message, reason=reason)
             if known
+            # A newer Worker can record a reason that this SDK doesn't know.
             else temporalio.exceptions.ApplicationError(
-                message, details, type=token, non_retryable=True
+                message, type="stream_added_later", non_retryable=True
             )
         )
-        # The payload converter picks the encoding of the details.
-        failure, binary = (temporalio.api.failure.v1.Failure() for _ in range(2))
+        failure = temporalio.api.failure.v1.Failure()
         converter.failure_converter.to_failure(
             raised, converter.payload_converter, failure
         )
-        converter.failure_converter.to_failure(
-            raised,
-            temporalio.converter.CompositePayloadConverter(
-                temporalio.converter.BinaryProtoPayloadConverter()
-            ),
-            binary,
-        )
-        for form in (failure, binary):
-            error = temporalio.worker._workflow_streams._stream_error_from_failure(form)
-            assert error is not None, number
-            # A copy of the error, also one from another process, is the same error.
-            for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
-                assert (
-                    same.reason,
-                    same.type,
-                    same.message,
-                    same.non_retryable,
-                ) == expected, number
-        if not known:
-            # A newer Worker can record a reason by a name that this SDK doesn't have.
-            named = failure.application_failure_info.details.payloads[0]
-            named.data = b'{"reason": "STREAM_ERROR_REASON_ADDED_LATER"}'
-            later = temporalio.worker._workflow_streams._stream_error_from_failure(
-                failure
-            )
-            assert later and (later.reason, later.message) == (reason, message)
+        error = temporalio.worker._workflow_streams._stream_error_from_failure(failure)
+        assert error is not None, number
+        # A copy of the error, also one from another process, is the same error.
+        for same in (error, copy.copy(error), pickle.loads(pickle.dumps(error))):
+            assert (
+                same.reason,
+                same.type,
+                same.message,
+                same.non_retryable,
+            ) == expected, number
     assert (
         temporalio.worker._workflow_streams._stream_error_from_failure(
             temporalio.api.failure.v1.Failure(message="other")

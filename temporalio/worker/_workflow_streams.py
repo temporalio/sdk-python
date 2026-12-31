@@ -35,12 +35,9 @@ from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 
-import google.protobuf.json_format
-
 import temporalio.activity
 import temporalio.api.failure.v1
 import temporalio.api.sdk.v1 as sdk
-import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1 as proto
 import temporalio.bridge.proto.workflow_activation
 import temporalio.bridge.proto.workflow_commands
@@ -282,7 +279,7 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             return await _wait(activity)
         except temporalio.exceptions.FailureError as err:
             # A Store refusal comes as the failure of the attempt. A timeout comes
-            # inside an Activity failure, which has no Stream details.
+            # inside an Activity failure, which has no failure type.
             error = _stream_error_from_failure(err.failure) if err.failure else None
             if (
                 error is None
@@ -423,31 +420,22 @@ def _stream_error_from_failure(
     failure: temporalio.api.failure.v1.Failure,
 ) -> StreamError | None:
     """Return the ``StreamError`` of a failed create or describe, or ``None`` if the
-    failure has no Stream details.
+    failure isn't a refusal.
 
-    The failure comes from the Local Activity of the call, so the user's payload
-    converter picks the encoding of the details. The default converter writes JSON,
-    and another one can write binary.
+    The reason comes from the type of the failure. The details have it too, but the
+    user's payload converter picks their encoding.
     """
-    details = temporalio.api.stream.v1.StreamErrorDetails()
-    for payload in failure.application_failure_info.details.payloads:
-        if payload.metadata.get("messageType") != details.DESCRIPTOR.full_name.encode():
-            continue
-        if payload.metadata.get("encoding") == b"json/protobuf":
-            try:
-                google.protobuf.json_format.Parse(payload.data, details)
-            except google.protobuf.json_format.ParseError:
-                # The JSON has a reason by a name that this SDK doesn't know.
-                pass
-        else:
-            details.ParseFromString(payload.data)
-        reason = details.reason
-        if reason not in StreamErrorReason.values():
-            reason = StreamErrorReason.STREAM_ERROR_REASON_UNSPECIFIED
-        error = StreamError(failure.message, reason=reason)
-        error._failure = failure
-        return error
-    return None
+    failure_type = failure.application_failure_info.type
+    if not failure_type.startswith("stream_"):
+        return None
+    name = "STREAM_ERROR_REASON_" + failure_type.removeprefix("stream_").upper()
+    # A newer Worker can write a reason that this SDK doesn't know.
+    reason = StreamErrorReason.STREAM_ERROR_REASON_UNSPECIFIED
+    if name in StreamErrorReason.keys():
+        reason = StreamErrorReason.Value(name)
+    error = StreamError(failure.message, reason=reason)
+    error._failure = failure
+    return error
 
 
 def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
