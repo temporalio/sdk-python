@@ -32,6 +32,7 @@ import asyncio
 import concurrent.futures
 import threading
 from collections.abc import Awaitable, Callable, Sequence
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import google.protobuf.json_format
@@ -459,13 +460,30 @@ def _bridge_streams(  # pyright: ignore[reportUnusedFunction]
         return temporalio.bridge.streams.WorkerStreams(
             limits=None,
             default_workflow_store_config=None,
-            workflow_store_configs=[],
-            stores=[],
+            workflow_store_configs={},
+            stores={},
         )
-    default_config, store_configs = stream_config._workflow_store_configs_for_core()
     return temporalio.bridge.streams.WorkerStreams(
-        limits=stream_config._limits(),
-        default_workflow_store_config=default_config,
-        workflow_store_configs=list(store_configs),
-        stores=[(store.name(), _StoreCaller(store)) for store in stream_config.stores],
+        limits=temporalio.bridge.streams.StreamLimits(
+            max_record_bytes=stream_config.max_record_bytes,
+            max_batch_bytes=stream_config.max_batch_bytes,
+            max_batch_records=stream_config.max_batch_records,
+        ),
+        default_workflow_store_config=_bridge_store_config(
+            stream_config.default_workflow_store_config
+        ),
+        workflow_store_configs={
+            name: _bridge_store_config(config)
+            for name, config in stream_config.workflow_store_configs.items()
+        },
+        stores={store.name(): _StoreCaller(store) for store in stream_config.stores},
+    )
+
+
+def _bridge_store_config(
+    config: temporalio.streams.WorkflowStreamStoreConfig,
+) -> temporalio.bridge.streams.WorkflowStoreConfig:
+    return temporalio.bridge.streams.WorkflowStoreConfig(
+        outage_deadline_millis=config.outage_deadline // timedelta(milliseconds=1),
+        max_pending_append_bytes=config.max_pending_append_bytes,
     )
