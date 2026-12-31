@@ -6,7 +6,7 @@ Nothing in this module should be considered stable. The API may change.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -45,18 +45,34 @@ class StoreCaller(Protocol):
 
 
 @dataclass
+class StreamLimits:
+    """Python representation of the Rust struct for the limits of the Stream config."""
+
+    max_record_bytes: int
+    max_batch_bytes: int
+    max_batch_records: int
+
+
+@dataclass
+class WorkflowStoreConfig:
+    """Python representation of the Rust struct for how Core calls a Stream Store for
+    Workflow code.
+    """
+
+    outage_deadline_millis: int
+    max_pending_append_bytes: int
+
+
+@dataclass
 class WorkerStreams:
     """Python representation of the Rust struct for the Stream Stores of a worker."""
 
-    limits: tuple[int, int, int] | None
-    """The ``max_record_bytes``, the ``max_batch_bytes`` and the ``max_batch_records``
-    of the Stream config, or ``None`` with no Stream config."""
-    default_workflow_store_config: tuple[int, int] | None
-    """The ``outage_deadline`` in milliseconds and the ``max_pending_append_bytes`` of
-    each Store that isn't in :py:attr:`workflow_store_configs`, or ``None`` for Core's
-    defaults."""
-    workflow_store_configs: Sequence[tuple[str, tuple[int, int]]]
-    """The Workflow Store configs of single Stores, by Store name, in the form of
-    :py:attr:`default_workflow_store_config`."""
-    stores: Sequence[tuple[str, StoreCaller]]
+    limits: StreamLimits | None
+    """The limits of the Stream config, or ``None`` with no Stream config."""
+    default_workflow_store_config: WorkflowStoreConfig | None
+    """The config of each Store that isn't in :py:attr:`workflow_store_configs`, or
+    ``None`` for Core's defaults."""
+    workflow_store_configs: Mapping[str, WorkflowStoreConfig]
+    """The configs of single Stores, by Store name."""
+    stores: Mapping[str, StoreCaller]
     """The caller of each Stream Store that Workflow code can use, by Store name."""

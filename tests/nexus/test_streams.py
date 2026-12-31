@@ -26,6 +26,7 @@ import temporalio.api.sdk.v1 as sdk
 import temporalio.api.stream.v1
 import temporalio.api.stream.v1 as stream_api
 import temporalio.api.streamservice.v1 as proto
+import temporalio.bridge.streams
 import temporalio.client
 import temporalio.client._stream_store
 import temporalio.converter
@@ -2383,7 +2384,16 @@ def test_workflow_store_configs_reach_core_in_whole_milliseconds() -> None:
         outage_deadline=timedelta(seconds=1, microseconds=500),
         max_pending_append_bytes=1,
     )
-    assert store_config._millis() == (1000, 1)
+    streams = temporalio.worker._workflow_streams._bridge_streams(
+        temporalio.streams.StreamConfig(
+            [FaultStore()], default_workflow_store_config=store_config
+        )
+    )
+    assert streams.default_workflow_store_config == (
+        temporalio.bridge.streams.WorkflowStoreConfig(
+            outage_deadline_millis=1000, max_pending_append_bytes=1
+        )
+    )
 
 
 def test_workflow_store_configs_must_name_a_store() -> None:
