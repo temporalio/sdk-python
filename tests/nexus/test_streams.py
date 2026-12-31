@@ -1251,7 +1251,9 @@ async def test_a_client_read_keeps_the_store_of_its_first_page() -> None:
     with pytest.raises(IndexError):
         await anext(records)
     choices.extend("ab")
-    assert [(await anext(records)).body for _ in range(2)] == [1, 2]
+    assert (await anext(records)).body == 1
+    ref.id = "other"
+    assert (await anext(records)).body == 2
 
 
 async def test_a_stream_hook_can_return_without_calling_the_store() -> None:

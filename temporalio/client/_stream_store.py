@@ -578,7 +578,11 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         rpc_timeout: timedelta | None,
     ) -> None:
         self._client = client
-        self._request = request
+        # The caller can change its ref while the iterator is open, and the offset of the
+        # last Record is valid only for this Stream.
+        self._request = dataclasses.replace(
+            request, stream_ref=dataclasses.replace(request.stream_ref)
+        )
         self._item_type = item_type
         self._rpc_metadata = rpc_metadata
         self._rpc_timeout = rpc_timeout
