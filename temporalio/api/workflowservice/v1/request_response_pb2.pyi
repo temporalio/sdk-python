@@ -1892,8 +1892,8 @@ class RespondWorkflowTaskCompletedRequest(google.protobuf.message.Message):
     def sdk_metadata(
         self,
     ) -> temporalio.api.sdk.v1.task_complete_metadata_pb2.WorkflowTaskCompletedMetadata:
-        """Data recorded for the SDK in history. The server interprets local_execution_activations to
-        associate the events it writes with the activation that observed them.
+        """Data the SDK wishes to record for itself, but server need not interpret, and does not
+        directly impact workflow state.
         """
 
     @property
@@ -2043,30 +2043,21 @@ class RespondWorkflowTaskCompletedResponse(google.protobuf.message.Message):
         DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
         ACTIVITY_ID_FIELD_NUMBER: builtins.int
-        ATTEMPT_FIELD_NUMBER: builtins.int
         TASK_TOKEN_FIELD_NUMBER: builtins.int
         activity_id: builtins.str
         """ID of the Activity from the LocalExecutionActivityScheduled command."""
-        attempt: builtins.int
-        """Attempt number from the running Activity handoff."""
         task_token: builtins.bytes
         """Token for the normal Activity heartbeat and completion RPCs for this attempt."""
         def __init__(
             self,
             *,
             activity_id: builtins.str = ...,
-            attempt: builtins.int = ...,
             task_token: builtins.bytes = ...,
         ) -> None: ...
         def ClearField(
             self,
             field_name: typing.Literal[
-                "activity_id",
-                b"activity_id",
-                "attempt",
-                b"attempt",
-                "task_token",
-                b"task_token",
+                "activity_id", b"activity_id", "task_token", b"task_token"
             ],
         ) -> None: ...
 

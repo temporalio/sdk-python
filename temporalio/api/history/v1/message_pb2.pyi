@@ -4597,6 +4597,7 @@ class HistoryEvent(google.protobuf.message.Message):
     LINKS_FIELD_NUMBER: builtins.int
     PRINCIPAL_FIELD_NUMBER: builtins.int
     EVENT_GROUP_MARKERS_FIELD_NUMBER: builtins.int
+    ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
     WORKFLOW_EXECUTION_STARTED_EVENT_ATTRIBUTES_FIELD_NUMBER: builtins.int
     WORKFLOW_EXECUTION_COMPLETED_EVENT_ATTRIBUTES_FIELD_NUMBER: builtins.int
     WORKFLOW_EXECUTION_FAILED_EVENT_ATTRIBUTES_FIELD_NUMBER: builtins.int
@@ -4683,6 +4684,13 @@ class HistoryEvent(google.protobuf.message.Message):
     information in any way that the SDK need be concerned with. If an SDK encounters an event
     type which it does not understand, it must error unless this is true. If it is true, it's
     acceptable for the event type and/or attributes to be uninterpretable.
+    """
+    activation_index: builtins.int
+    """Copied from the command that reported this locally executed Activity or timer outcome.
+    It is not set on other events produced by that command.
+    Replay delivers outcomes with the same index together, in history order, using the timestamp
+    recorded at this zero-based index in the preceding WorkflowTaskCompleted event.
+    Unset if the outcome was not delivered during that Workflow Task.
     """
     @property
     def event_time(self) -> google.protobuf.timestamp_pb2.Timestamp: ...
@@ -4976,6 +4984,7 @@ class HistoryEvent(google.protobuf.message.Message):
             temporalio.api.sdk.v1.event_group_marker_pb2.EventGroupMarker
         ]
         | None = ...,
+        activation_index: builtins.int | None = ...,
         workflow_execution_started_event_attributes: global___WorkflowExecutionStartedEventAttributes
         | None = ...,
         workflow_execution_completed_event_attributes: global___WorkflowExecutionCompletedEventAttributes
@@ -5099,6 +5108,10 @@ class HistoryEvent(google.protobuf.message.Message):
     def HasField(
         self,
         field_name: typing.Literal[
+            "_activation_index",
+            b"_activation_index",
+            "activation_index",
+            b"activation_index",
             "activity_properties_modified_externally_event_attributes",
             b"activity_properties_modified_externally_event_attributes",
             "activity_task_cancel_requested_event_attributes",
@@ -5232,6 +5245,10 @@ class HistoryEvent(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "_activation_index",
+            b"_activation_index",
+            "activation_index",
+            b"activation_index",
             "activity_properties_modified_externally_event_attributes",
             b"activity_properties_modified_externally_event_attributes",
             "activity_task_cancel_requested_event_attributes",
@@ -5376,6 +5393,11 @@ class HistoryEvent(google.protobuf.message.Message):
             b"workflow_task_timed_out_event_attributes",
         ],
     ) -> None: ...
+    @typing.overload
+    def WhichOneof(
+        self, oneof_group: typing.Literal["_activation_index", b"_activation_index"]
+    ) -> typing.Literal["activation_index"] | None: ...
+    @typing.overload
     def WhichOneof(
         self, oneof_group: typing.Literal["attributes", b"attributes"]
     ) -> (

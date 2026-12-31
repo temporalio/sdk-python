@@ -321,7 +321,10 @@ def start_activity(
         allow_local_execution: Let this Activity run on the Worker before the
             server records its schedule, when Local Execution is available.
             An unrecorded attempt can run again if the Workflow Task does not
-            commit. Do not opt in Activities that complete asynchronously.
+            complete successfully. Do not opt in Activities that complete
+            asynchronously. An opted-in Activity with explicit priority,
+            fairness, versioning intent, or a Task Queue different from the
+            Workflow's Task Queue fails the Workflow Task.
 
     Returns:
         An activity handle to the activity which is an async task.

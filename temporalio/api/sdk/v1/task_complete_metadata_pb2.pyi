@@ -23,35 +23,20 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
         DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
         WORKFLOW_TIME_FIELD_NUMBER: builtins.int
-        EVENT_IDS_FIELD_NUMBER: builtins.int
         @property
         def workflow_time(self) -> google.protobuf.timestamp_pb2.Timestamp:
             """Workflow time observed by workflow code during this activation, supplied by the SDK."""
-
-        @property
-        def event_ids(
-            self,
-        ) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[
-            builtins.int
-        ]:
-            """Outcome events delivered together, in delivery order. Populated by the server in history;
-            the SDK leaves this unset in the completion request.
-            """
 
         def __init__(
             self,
             *,
             workflow_time: google.protobuf.timestamp_pb2.Timestamp | None = ...,
-            event_ids: collections.abc.Iterable[builtins.int] | None = ...,
         ) -> None: ...
         def HasField(
             self, field_name: typing.Literal["workflow_time", b"workflow_time"]
         ) -> builtins.bool: ...
         def ClearField(
-            self,
-            field_name: typing.Literal[
-                "event_ids", b"event_ids", "workflow_time", b"workflow_time"
-            ],
+            self, field_name: typing.Literal["workflow_time", b"workflow_time"]
         ) -> None: ...
 
     CORE_USED_FLAGS_FIELD_NUMBER: builtins.int
@@ -115,9 +100,9 @@ class WorkflowTaskCompletedMetadata(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         global___WorkflowTaskCompletedMetadata.LocalExecutionActivation
     ]:
-        """In delivery order, the activations that resumed workflow code with outcomes from locally
-        executed Activities or timers inside this Workflow Task. The server writes the event IDs for
-        each activation by resolving the local_execution_activation_index on the outcome commands.
+        """In delivery order, the activations that delivered locally executed Activity or timer
+        outcomes inside this Workflow Task. Outcome commands are reported in delivery order and
+        carry a zero-based index into this list. Their outcome events carry the same index.
         """
 
     def __init__(

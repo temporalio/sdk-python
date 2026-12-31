@@ -85,13 +85,10 @@ async def test_local_execution_with_activity_completion_with_start(
             assert await handle.result() == 3
 
     history = await handle.fetch_history()
-    by_id = {event.event_id: event for event in history.events}
     local_results = [
-        by_id[event_id].event_type
+        event.event_type
         for event in history.events
-        if event.HasField("workflow_task_completed_event_attributes")
-        for activation in event.workflow_task_completed_event_attributes.sdk_metadata.local_execution_activations
-        for event_id in activation.event_ids
+        if event.HasField("activation_index")
     ]
     assert local_results == [
         EventType.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,

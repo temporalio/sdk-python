@@ -1624,7 +1624,7 @@ class Command(google.protobuf.message.Message):
     COMMAND_TYPE_FIELD_NUMBER: builtins.int
     USER_METADATA_FIELD_NUMBER: builtins.int
     EVENT_GROUP_MARKERS_FIELD_NUMBER: builtins.int
-    LOCAL_EXECUTION_ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
     SCHEDULE_ACTIVITY_TASK_COMMAND_ATTRIBUTES_FIELD_NUMBER: builtins.int
     START_TIMER_COMMAND_ATTRIBUTES_FIELD_NUMBER: builtins.int
     COMPLETE_WORKFLOW_EXECUTION_COMMAND_ATTRIBUTES_FIELD_NUMBER: builtins.int
@@ -1653,13 +1653,10 @@ class Command(google.protobuf.message.Message):
     )
     LOCAL_EXECUTION_TIMER_CANCELED_COMMAND_ATTRIBUTES_FIELD_NUMBER: builtins.int
     command_type: temporalio.api.enums.v1.command_type_pb2.CommandType.ValueType
-    local_execution_activation_index: builtins.int
-    """For a locally executed Activity or timer outcome delivered to workflow code within this
-    Workflow Task, the 1-based index into
-    WorkflowTaskCompletedMetadata.local_execution_activations. Outcomes delivered together
-    share an index and must be reported in delivery order. A cancellation command can use this
-    index if it directly produces a terminal outcome, rather than only requesting cancellation.
-    Zero means the command does not supply an outcome to a local execution activation.
+    activation_index: builtins.int
+    """For a Local Execution Activity resolution or timer firing delivered to workflow code
+    within this Workflow Task, the zero-based index into
+    WorkflowTaskCompletedMetadata.local_execution_activations. Unset for all other commands.
     """
     @property
     def user_metadata(self) -> temporalio.api.sdk.v1.user_metadata_pb2.UserMetadata:
@@ -1787,7 +1784,7 @@ class Command(google.protobuf.message.Message):
             temporalio.api.sdk.v1.event_group_marker_pb2.EventGroupMarker
         ]
         | None = ...,
-        local_execution_activation_index: builtins.int = ...,
+        activation_index: builtins.int | None = ...,
         schedule_activity_task_command_attributes: global___ScheduleActivityTaskCommandAttributes
         | None = ...,
         start_timer_command_attributes: global___StartTimerCommandAttributes
@@ -1838,6 +1835,10 @@ class Command(google.protobuf.message.Message):
     def HasField(
         self,
         field_name: typing.Literal[
+            "_activation_index",
+            b"_activation_index",
+            "activation_index",
+            b"activation_index",
             "attributes",
             b"attributes",
             "cancel_timer_command_attributes",
@@ -1893,6 +1894,10 @@ class Command(google.protobuf.message.Message):
     def ClearField(
         self,
         field_name: typing.Literal[
+            "_activation_index",
+            b"_activation_index",
+            "activation_index",
+            b"activation_index",
             "attributes",
             b"attributes",
             "cancel_timer_command_attributes",
@@ -1909,8 +1914,6 @@ class Command(google.protobuf.message.Message):
             b"event_group_markers",
             "fail_workflow_execution_command_attributes",
             b"fail_workflow_execution_command_attributes",
-            "local_execution_activation_index",
-            b"local_execution_activation_index",
             "local_execution_activity_resolved_command_attributes",
             b"local_execution_activity_resolved_command_attributes",
             "local_execution_activity_scheduled_command_attributes",
@@ -1951,6 +1954,11 @@ class Command(google.protobuf.message.Message):
             b"user_metadata",
         ],
     ) -> None: ...
+    @typing.overload
+    def WhichOneof(
+        self, oneof_group: typing.Literal["_activation_index", b"_activation_index"]
+    ) -> typing.Literal["activation_index"] | None: ...
+    @typing.overload
     def WhichOneof(
         self, oneof_group: typing.Literal["attributes", b"attributes"]
     ) -> (

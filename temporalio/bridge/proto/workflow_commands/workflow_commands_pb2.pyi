@@ -475,7 +475,8 @@ class ScheduleActivity(google.protobuf.message.Message):
     """Whether this activity should run on a worker with a compatible build id or not."""
     allow_local_execution: builtins.bool
     """Permission to start this regular Activity before the Workflow Task completion is recorded.
-    Does not apply when the Activity requires server-side dispatch features.
+    An explicit server-only scheduling option, such as Priority or versioning intent, fails
+    the Workflow Task without scheduling the Activity.
     """
     @property
     def headers(
