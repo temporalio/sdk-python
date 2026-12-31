@@ -11241,3 +11241,63 @@ async def test_workflow_cancel_no_shielded_future_log(
     assert not any(
         "exception in shielded future" in record.message for record in caplog.records
     )
+
+
+@activity.defn(name="mismatched_return_activity")
+async def _mismatched_return_activity() -> str:
+    return "not-an-int"
+
+
+@workflow.defn(name="mismatched_return_child")
+class _MismatchedReturnChildWorkflow:
+    @workflow.run
+    async def run(self) -> str:
+        return "not-an-int"
+
+
+@workflow.defn
+class _MismatchedReturnParentWorkflow:
+    @workflow.run
+    async def run(self, target: str) -> int:
+        if target == "activity":
+            return await workflow.execute_activity(
+                "mismatched_return_activity",
+                result_type=int,
+                start_to_close_timeout=timedelta(seconds=10),
+            )
+        return await workflow.execute_child_workflow(
+            "mismatched_return_child",
+            result_type=int,
+            id=f"{workflow.info().workflow_id}-child",
+        )
+
+
+@pytest.mark.parametrize(
+    ("target", "expected_message"),
+    [
+        (
+            "activity",
+            "Failed decoding return value for activity mismatched_return_activity",
+        ),
+        (
+            "child",
+            "Failed decoding return value for child workflow mismatched_return_child",
+        ),
+    ],
+)
+async def test_workflow_return_value_decode_failure_message(
+    client: Client, target: str, expected_message: str
+):
+    async with new_worker(
+        client,
+        _MismatchedReturnParentWorkflow,
+        _MismatchedReturnChildWorkflow,
+        activities=[_mismatched_return_activity],
+    ) as worker:
+        handle = await client.start_workflow(
+            _MismatchedReturnParentWorkflow.run,
+            target,
+            id=f"workflow-{uuid.uuid4()}",
+            task_queue=worker.task_queue,
+        )
+        await assert_task_fail_eventually(handle, message_contains=expected_message)
