@@ -273,7 +273,9 @@ async def test_a_client_call_reaches_the_selected_store(
     )
     payload = temporalio.converter.PayloadConverter.default.to_payload
     page = proto.ReadRecordsResponse(
-        records=[stream_api.StreamRecord(body=payload(1), offset=b"1")]
+        records=[
+            stream_api.StreamRecord(body=payload(1), offset=b"1", producer=producer)
+        ]
     )
     for store in stores:
         store.faults["read_records"].extend([answers(page)] * 2)
@@ -1469,7 +1471,14 @@ async def test_a_store_answer_that_breaks_the_contract_is_corrupt() -> None:
         body = temporalio.converter.PayloadConverter.default.to_payload(1)
         return answers(
             proto.ReadRecordsResponse(
-                records=[stream_api.StreamRecord(body=body, offset=o) for o in offsets]
+                records=[
+                    stream_api.StreamRecord(
+                        body=body,
+                        offset=o,
+                        producer=_producer_proto(_client_producer("writer")),
+                    )
+                    for o in offsets
+                ]
             )
         )
 
@@ -1488,6 +1497,20 @@ async def test_a_store_answer_that_breaks_the_contract_is_corrupt() -> None:
                 f"The Store returned Record {at} of a page with an offset that is not "
                 f"higher than {before}"
             )
+    body = temporalio.converter.PayloadConverter.default.to_payload(1)
+    producer = _producer_proto(_client_producer("writer"))
+    first = stream_api.StreamRecord(offset=b"2", body=body, producer=producer)
+    for bad in (
+        stream_api.StreamRecord(offset=b"3" * 1025, body=body, producer=producer),
+        stream_api.StreamRecord(offset=b"3", producer=producer),
+        stream_api.StreamRecord(offset=b"3", body=body),
+    ):
+        store.faults["read_records"].append(
+            answers(proto.ReadRecordsResponse(records=[first, bad]))
+        )
+        with pytest.raises(temporalio.streams.StreamError) as raised:
+            await anext(records)
+        assert raised.value.reason == _CORRUPT
     # The iterator keeps nothing of a refused page.
     store.faults["read_records"].append(page(b"2", b"3"))
     assert [(await anext(records)).offset for _ in range(2)] == [b"2", b"3"]

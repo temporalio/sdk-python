@@ -3,8 +3,9 @@
 The server doesn't run Stream calls, so they end here, at the end of the client's
 interceptor chain. A create, read, describe or append calls a Store of the client's
 ``StreamConfig``. A flush makes no Store call, and waits for the appends before it. This
-module checks each request, and the response to a create, an append and a describe, with
-the same rules as the Stream runtime in Core's ``temporalio-streams`` crate.
+module checks each request, and the response to a create, a read, an append and a
+describe, with the same rules as the Stream runtime in Core's ``temporalio-streams``
+crate.
 """
 
 from __future__ import annotations
@@ -207,9 +208,15 @@ def _check_create_answer(
 def _check_read_answer(
     request: ReadRecordsRequest, response: ReadRecordsResponse
 ) -> None:
-    # A page that goes back would give the reader a Record twice, or without end.
     newest = request.after_offset
     for at, record in enumerate(response.records):
+        if len(record.offset) > _MAX_OFFSET_BYTES:
+            raise _corrupt(
+                f"The offset of Record {at} exceeds {_MAX_OFFSET_BYTES} bytes"
+            )
+        if not record.HasField("body") or not record.HasField("producer"):
+            raise _corrupt(f"Record {at} is missing its body or Producer")
+        # A page that goes back would give the reader a Record twice, or without end.
         if record.offset <= newest:
             before = "the one before it" if at else "the after_offset of the read"
             raise _corrupt(
