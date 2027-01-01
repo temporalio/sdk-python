@@ -176,21 +176,22 @@ class StreamStore(ABC):
         Keep the values until the Store drops the idle Producer. A Store that fences
         can keep them for the newest attempt only, because it refuses the older ones.
 
-        For Workflow code, Core makes one call at a time for the appends of a run to a
-        Stream. It makes the next call after the Store wrote the Records of the current
-        one. A call can have several appends of one Workflow Task attempt, within the
-        limits of the :py:class:`StreamConfig`.
+        For Workflow code, Core makes one call at a time for each run and Stream.
+        A call can include several appends from the same Workflow Task attempt,
+        within the limits of :py:class:`StreamConfig`. After a successful call,
+        Core sends the next pending appends.
 
         If this method raises an error, Core retries:
 
         * After a call with one append, Core makes the same call again, after a backoff
-          or at the next flush of the Stream.
+          or as soon as a new flush waits for the append. If a flush started to wait
+          during the call, Core makes the same call again immediately.
         * After a call with several appends, Core immediately makes a call with only the
           oldest one. Once the Store wrote it, a call can have several appends again.
 
-        For client and Activity code, the SDK calls this method for each append
-        immediately and in call order, without waiting for the results of the calls
-        before it. It doesn't retry a failed call.
+        For client and Activity code, the SDK encodes the Records of each append and
+        then calls this method, in the order of the appends. It doesn't wait for the
+        results of the calls before it, and it doesn't retry a failed call.
 
         Follow these rules for the calls:
 
@@ -346,9 +347,9 @@ class WorkflowStreamStoreConfig:
     When this time runs out, a flush of the Stream raises ``STORE_UNAVAILABLE``. The
     appends stay pending.
 
-    The time restarts when the Store writes the oldest pending append, so a slow Store
-    that keeps writing doesn't reach the deadline. It also restarts when Core sends a
-    refused append again.
+    The time restarts with each call for the oldest pending append, including a retry
+    after a refusal. A flush can wait longer than this if the Store keeps responding
+    within the deadline.
 
     Must be at least 1 millisecond. The SDK drops fractions of a millisecond.
     """

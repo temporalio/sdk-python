@@ -40,7 +40,9 @@ such as `StreamRef[str](id=...)` to `get_stream`:
 from temporalio.streams import StreamRef
 
 stream = client.get_stream(StreamRef[str](id="orders"))
-async for record in stream.read(after_offset=last_offset):
+last_offset = b""  # Or use the offset of the last Record you handled.
+records = stream.read(after_offset=last_offset)
+async for record in records:
     await handle(record.body)
     last_offset = record.offset
 ```
@@ -49,14 +51,15 @@ A ref without a body type raises `TypeError` when read. A Stream from `create_st
 without a body type accepts any body.
 
 `read` returns an async iterator of the Records after `after_offset`. At the end of the
-Stream, it waits for the next Record with no time limit. To close the iterator, call its
-`aclose` method.
+Stream, it waits for the next Record with no time limit. To close the iterator, call
+`await records.aclose()`.
 
 To read only the Records that a Stream has now, call `describe` and stop at its
 `last_offset`. If the Stream is empty or you already read up to that offset, skip the
 read, because it would wait for a new Record:
 
 ```python
+last_offset = b""  # Or use the offset of the last Record you handled.
 end = (await stream.describe()).last_offset
 if end and end != last_offset:
     async for record in stream.read(after_offset=last_offset):
@@ -161,11 +164,12 @@ same hooks for Workflow code.
 
 ## Client and Activity appends
 
-- An append calls the Store immediately, and stays pending until the Store responds. The
-  SDK doesn't retry a failed append, and a refusal doesn't stop the appends after it.
+- An append doesn't wait for a flush. The SDK encodes its Records and then calls the
+  Store. The append stays pending until the Store responds. The SDK doesn't retry a
+  failed append, and a refusal doesn't stop the appends after it.
 - A flush waits for the appends before it. It raises the first failure among them that
-  no flush raised, or returns the last offset. `last_offset` is `None` if the Store
-  returned no offset.
+  no flush raised. Otherwise it returns the last offset that the Store returned for this
+  Producer and Stream. `last_offset` is `None` if the client has no such offset.
 - A flush waits only for the appends of its Producer. If you pass `producer=` to
   `append`, pass the same Producer to `flush`.
 - A flush has no timeout. To stop the wait, cancel the flush, such as with
@@ -178,27 +182,31 @@ same hooks for Workflow code.
 - A client or an Activity can't append with the Producer of a Workflow Task. Only Core
   sets the `sequence` that such an append needs, so the next flush raises
   `INVALID_ARGUMENT`.
-- Outside an Activity, one client is one Producer. If you cancel a flush there, the SDK
-  drops the pending appends of every asyncio task that appends to the Stream through
-  that client.
+- Outside an Activity, all asyncio tasks that use a client share its default Producer.
+  If one of them cancels a waiting flush, the SDK drops the pending appends of all of
+  them to the Stream. Appends with another `producer=` go on.
 - Flush before an Activity ends. If an attempt ends without a flush, the Worker logs a
-  warning for each Stream that has a failed append of the attempt. Pending appends go on,
-  but the Worker doesn't log a failure that comes after the end of the attempt. A flush
-  with the same Producer still raises it, unless the client dropped it to make room for
-  another Producer. For an append with another `producer=`, the Worker logs nothing, and
-  only a flush with that Producer raises the failure.
-- The Worker doesn't clean up after a task that outlives its Activity attempt, or after an
-  Activity in a process pool. Their failed appends stay in the client until a flush raises
-  the failure.
-- A client raises a `RuntimeError` for an append of a new Producer or to a new Stream
-  while 1,024 others have a pending append or a failure that no flush raised.
+  warning for each Stream that has a failed append of the attempt. If an append to the
+  Stream is still pending, it goes on, and the Worker logs no failure for that Stream,
+  not even one from before the end of the attempt. A flush with the same Producer still
+  raises the failure, unless the client dropped it to make room for another Producer.
+  For an append with another `producer=`, the Worker logs nothing, and only a flush with
+  that Producer raises the failure.
+- The Worker doesn't clean up after an Activity that completes asynchronously, after an
+  Activity in a process pool, or after a task that outlives its Activity attempt. Their
+  failed appends stay in the client until a flush raises the failure.
+- A client keeps at most 1,024 append lines, one for each Stream and Producer with its
+  attempt. To make room for a new line, it drops the least recently used line that has
+  no pending append and no failure that no flush raised. If there is no such line,
+  `append` raises a `RuntimeError`. A dropped line loses its last offset.
 - The SDK doesn't limit the bytes of pending appends. During a Store outage they stay
   in memory, so flush often or pass an `rpc_timeout`.
 
 ## Workflow calls
 
-- `append` doesn't wait for the Store. The append is pending until the Store wrote it,
-  and a pending append doesn't keep the Workflow Task open.
+- `append` doesn't wait for the Store. The append is pending until the Store wrote it.
+  Core completes the Workflow Task without waiting for pending appends, unless new
+  appends don't fit under `max_pending_append_bytes`.
 - `read` returns an iterator that waits for Records (see "Read in Workflow code").
 - `flush` keeps the Workflow Task open until the Store wrote each append before it. It
   returns the last offset.
@@ -224,8 +232,8 @@ Don't append `a` or `b` again after the failed flush. Both are still pending, so
 would write them twice.
 
 Even if Workflow code doesn't flush again, Core retries the refused append. The first
-retry comes after 1 second, and the delay doubles after each refusal, up to 1 minute.
-Core also logs a warning for the refusal.
+retry comes after 1 second, and the delay doubles after each refusal, up to 1 minute. A
+new flush ends the delay. Core also logs a warning for the refused append.
 
 If the Store doesn't respond to the oldest pending append within
 `WorkflowStreamStoreConfig.outage_deadline`, a flush raises `STORE_UNAVAILABLE`. The
@@ -278,9 +286,10 @@ another error, such as `raise RuntimeError("retry the Workflow Task") from err`.
 
 ### Other rules
 
-- Flush before the Workflow completes. When Workflow code ends the Workflow, Core doesn't
-  wait for the pending appends. It drops them, so their Records can be missing from the
-  Stream.
+- Flush before the Workflow completes or continues as new. When Workflow code ends the
+  run, Core doesn't wait for the pending appends. It drops them, so their Records can be
+  missing from the Stream. The Store can still write a dropped append, if it already
+  sent the request for it.
 - An append with no value, or one that is over a limit of `StreamConfig`, fails the
   Workflow Task with the cause `WORKFLOW_TASK_FAILED_CAUSE_STREAM_FAILURE`. Workflow
   code can't catch this failure. Each retry fails too, until a Worker with fixed code or
