@@ -6,13 +6,18 @@ Nothing in this module should be considered stable. The API may change.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 OnTask = Callable[[asyncio.Task[Any]], None]
 """Callback that gives Core the ``asyncio`` task of a Store call, so Core can cancel it.
 Raises :py:class:`asyncio.CancelledError` if Core already dropped the call."""
+
+SendWatch = Callable[[bytes], Awaitable[None]]
+"""Sends one encoded ``DueWatch`` to SDK Core. The returned awaitable waits until Core
+has space for it, and raises :py:class:`asyncio.CancelledError` if Core dropped the
+call."""
 
 
 class StoreCaller(Protocol):
@@ -41,6 +46,19 @@ class StoreCaller(Protocol):
 
     async def describe_stream(self, request: bytes, on_task: OnTask) -> bytes:
         """Call the Store's ``describe_stream``."""
+        ...
+
+    async def due_watches(
+        self, request: bytes, send: SendWatch, on_task: OnTask
+    ) -> None:
+        """Pass each watch of the Store's ``due_watches`` to ``send``.
+
+        Return ``None`` when the Store iterator ends.
+        """
+        ...
+
+    async def remove_watches(self, request: bytes, on_task: OnTask) -> bytes:
+        """Call the Store's ``remove_watches``."""
         ...
 
 

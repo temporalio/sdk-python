@@ -16,21 +16,30 @@ whose response can change. So Workflow code doesn't call a Store itself:
   The appends stay pending, and Core retries a refused one. Core records the result of
   the flush in a ``core_stream_flush`` marker. A replay takes the result from the marker
   and doesn't call the Store.
+* A read is a subscription, which the first ``anext`` opens with a command. After that,
+  each completion lists the subscriptions that Workflow code awaits, and Core delivers
+  pages of Records only to those. The completion of a Query has no list, and it doesn't
+  change which subscriptions Core delivers to. Core records in a ``core_stream_read``
+  marker how many Records each activation received. During a replay, Core reads the same
+  Records from the Store and delivers them in the same activations.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
-Each append and flush command has the name of its Store. The ref of the call can have
-this name. If it doesn't, the call uses the Store that the selector picks, or the only
-Store. Core fails a replay whose command has another Store. A create or describe passes
-the Store name to its Local Activity, and a create returns a ref with that name, so
-later calls on the Stream use the same Store.
+Each append, flush and read command has the name of its Store. The ref of the call can
+have this name. If it doesn't, the call uses the Store that the selector picks, or the
+only Store. Core fails a replay whose command has another Store. A create or describe
+passes the Store name to its Local Activity, and a create returns a ref with that name,
+so later calls on the Stream use the same Store.
 """
 
 from __future__ import annotations
 
 import asyncio
+import collections
 import concurrent.futures
+import dataclasses
 import threading
+import weakref
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -38,6 +47,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 import temporalio.activity
 import temporalio.api.failure.v1
 import temporalio.api.sdk.v1 as sdk
+import temporalio.api.stream.v1
 import temporalio.api.streamservice.v1 as proto
 import temporalio.bridge.proto.workflow_activation
 import temporalio.bridge.proto.workflow_commands
@@ -49,6 +59,7 @@ import temporalio.workflow
 from temporalio.api.enums.v1 import StreamErrorReason
 from temporalio.bridge.proto.workflow_activation import StreamFlushed
 from temporalio.client._stream_store import (
+    _check_read,
     _check_stream_id,
     _create_stream,
     _describe_stream,
@@ -57,6 +68,7 @@ from temporalio.client._stream_store import (
     _StoreCaller,
 )
 from temporalio.nexus.system.stream_service import models
+from temporalio.nexus.system.stream_service._item_iterator import ItemIterator
 from temporalio.streams import StreamError
 
 from ._interceptor import StartLocalActivityInput
@@ -73,6 +85,8 @@ it completes."""
 _HAND_OFF_BYTES = 1024 * 1024
 """Size in bytes of the Record bodies after which an activation hands its Stream
 commands to Core, before it completes."""
+
+_SUBSCRIPTION_SEQ = "stream_subscription"
 
 _STREAM_COMMANDS = ("append_to_stream", "flush_stream")
 
@@ -95,6 +109,10 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
         self._stream_config = stream_config
         self._submit = submit
         self._flushes: dict[int, asyncio.Future[StreamFlushed]] = {}
+        # A strong reference here would keep abandoned iterators and their pages alive.
+        self._reads: weakref.WeakValueDictionary[int, _StreamRead] = (
+            weakref.WeakValueDictionary()
+        )
         # The appends in the current completion, and the bytes of their bodies.
         self._held_appends = 0
         self._held_bytes = 0
@@ -168,6 +186,31 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
             instance._context_free_payload_converter,
             instance._context_free_failure_converter,
         )
+
+    def read(
+        self,
+        request: models.ReadRecordsRequest[Any],
+        item_type: type[models.StreamRecord[Any]] | None,
+    ) -> ItemIterator[models.StreamRecord[Any]]:
+        """Return a Stream iterator that subscribes on the first ``anext``."""
+        return _StreamRead(self, request, item_type or models.StreamRecord)
+
+    def awaited_subscriptions(self) -> list[int] | None:
+        """Return the ``seq`` of each subscription that Workflow code awaits, or ``None``
+        if the run hasn't opened a subscription yet.
+        """
+        if _SUBSCRIPTION_SEQ not in self._instance._curr_seqs:
+            return None
+        return [seq for seq, read in self._reads.items() if read.awaited]
+
+    def resolve_read(
+        self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamRead
+    ) -> None:
+        """Deliver the result unless Workflow code closed or discarded the
+        iterator in this activation.
+        """
+        if read := self._reads.get(job.seq):
+            read.resolve(job)
 
     # Each call adds its command before its first `await`, to keep the call order.
     async def create(
@@ -288,6 +331,158 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                     f"call: {err.__cause__ or err}"
                 ) from err
             raise error from err
+
+
+class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
+    """Async iterator over the Records of a Stream, for Workflow code.
+
+    Only ``aclose`` adds the command that ends the subscription. An async generator
+    would also add it when the garbage collector closes the generator, and that can
+    happen at a different point in a replay.
+    """
+
+    def __init__(
+        self,
+        streams: _WorkflowStreams,
+        request: models.ReadRecordsRequest[Any],
+        item_type: type[models.StreamRecord[Any]],
+    ) -> None:
+        self._streams = streams
+        self._instance = streams._instance
+        # A retry must use the Stream that issued the last offset.
+        self._request = dataclasses.replace(
+            request, stream_ref=dataclasses.replace(request.stream_ref)
+        )
+        self._store_name: str | None = None
+        self._item_type = item_type
+        self._after_offset = request.after_offset or b""
+        """Offset of the last Record that the iterator returned. Before the first one,
+        the ``after_offset`` of the request."""
+        self._seq: int | None = None
+        """The open subscription, if there is one."""
+        self._page: collections.deque[temporalio.api.stream.v1.StreamRecord] = (
+            collections.deque()
+        )
+        self._failure: StreamError | None = None
+        """The refusal that ended the subscription. Once the page is empty, the
+        next ``anext`` raises this error."""
+        self._backoff_ends: float | None = None
+        """The Workflow time when the backoff ends. The iterator must not await the
+        subscription before that, because Core would read again too soon."""
+        self._result: asyncio.Future[None] | None = None
+        """Future that ``resolve`` completes while ``anext`` awaits the subscription."""
+        self._running = False
+        self._closed = False
+
+    @property
+    def awaited(self) -> bool:
+        """Whether Core can give the subscription its next page."""
+        return self._result is not None
+
+    def __aiter__(self) -> _StreamRead:
+        return self
+
+    async def __anext__(self) -> models.StreamRecord[Any]:
+        instance = self._instance
+        # Reading a buffered Record skips command creation, so enforce the
+        # read-only restriction before checking the page.
+        instance._assert_not_read_only("read a Stream")
+        self._assert_not_running("anext")
+        if self._closed:
+            raise StopAsyncIteration
+        self._running = True
+        try:
+            while not self._page:
+                await self._next_result()
+        finally:
+            self._running = False
+        # Convert before removing the Record so a failed conversion can be retried.
+        record = self._page[0]
+        converted = _model_from_proto(
+            record,
+            self._item_type,
+            instance._context_free_payload_converter,
+            instance._context_free_failure_converter,
+        )
+        self._page.popleft()
+        self._after_offset = record.offset
+        return converted
+
+    async def aclose(self) -> None:
+        """Close the iterator and cancel any open subscription."""
+        self._instance._assert_not_read_only("close a read of a Stream")
+        self._assert_not_running("aclose")
+        self._closed = True
+        self._page.clear()
+        if self._seq is not None:
+            self._instance._add_command().cancel_stream_subscription.seq = self._seq
+            self._end(self._seq)
+
+    def resolve(
+        self, job: temporalio.bridge.proto.workflow_activation.ResolveStreamRead
+    ) -> None:
+        """Keep a result of the subscription, and wake the ``anext`` that waits for it."""
+        if job.HasField("records"):
+            self._page.extend(job.records.records)
+        elif job.HasField("backoff"):
+            backoff = job.backoff.backoff_duration.ToTimedelta()
+            self._backoff_ends = self._instance.time() + backoff.total_seconds()
+        else:
+            self._failure = StreamError(job.failed.message, reason=job.failed.reason)
+            self._end(job.seq)
+        # Without the single-batch flag, a Signal or an Update can cancel the wait
+        # before this job runs. The next `anext` then uses the result.
+        if self._result and not self._result.done():
+            self._result.set_result(None)
+
+    async def _next_result(self) -> None:
+        """Wait for the next page, backoff or refusal of the subscription."""
+        if self._failure:
+            failure, self._failure = self._failure, None
+            raise failure
+        if self._seq is None:
+            self._subscribe()
+        if self._backoff_ends is not None:
+            # A float can't hold the Workflow time exactly, so round as `call_at` does.
+            rest = round(self._backoff_ends - self._instance.time(), 3)
+            if rest > 0:
+                await self._instance.workflow_sleep(rest)
+            self._backoff_ends = None
+        self._result = self._instance.create_future()
+        try:
+            await self._result
+        finally:
+            self._result = None
+
+    def _subscribe(self) -> None:
+        instance, request = self._instance, self._request
+        ref = request.stream_ref
+        if self._store_name is None:
+            self._store_name = self._streams._store(ref).name()
+        # Core would fail the Workflow Task for an invalid argument. Check here first,
+        # so that Workflow code receives an error instead.
+        read = proto.ReadRecordsRequest(
+            stream_id=ref.id,
+            after_offset=self._after_offset,
+            max_records=request.max_records or 0,
+            max_bytes=request.max_bytes or 0,
+        )
+        _check_read(read)
+        self._seq = instance._next_seq(_SUBSCRIPTION_SEQ)
+        subscribe = instance._add_command().subscribe_stream
+        subscribe.seq = self._seq
+        subscribe.stream.id, subscribe.stream.store = ref.id, self._store_name
+        subscribe.after_offset = read.after_offset
+        subscribe.max_records, subscribe.max_bytes = read.max_records, read.max_bytes
+        self._streams._reads[self._seq] = self
+
+    def _end(self, seq: int) -> None:
+        self._streams._reads.pop(seq, None)
+        self._seq = self._backoff_ends = None
+
+    def _assert_not_running(self, method: str) -> None:
+        if self._running:
+            raise RuntimeError(f"{method}(): the iterator is already running")
 
 
 class _StreamCommandSender:  # pyright: ignore[reportUnusedClass]

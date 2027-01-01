@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+import temporalio.api.enums.v1
 import temporalio.api.streamservice.v1
+
+from ._errors import StreamError
 
 if TYPE_CHECKING:
     from temporalio.nexus.system.stream_service import StreamRef
@@ -32,6 +35,40 @@ class StreamStore(ABC):
 
     Each method that takes a request also gets a :py:class:`StreamStoreCallContext`
     with what the call carries besides it, such as its ``rpc_metadata``.
+
+    Only a read in Workflow code needs :py:meth:`due_watches` and
+    :py:meth:`remove_watches`. A Store without them still works for all other Stream
+    calls.
+
+    A watch says that a Workflow run is waiting for a Record after a given offset. Core
+    registers the watch with its last read before it completes the Workflow Task. The
+    watch is due when the Stream has a Record after that offset. The Store then sends it
+    to a notifier, which runs on one of the Workers and wakes the run.
+
+    A Store with watches follows these rules:
+
+    * A read sees the Records of each append that returned before the read started.
+    * If a read with a watch and an append run at the same time, either the read returns
+      the Record or the Store sends the watch. One way is that an append writes its
+      Records and marks its Stream as due in one atomic step, and a read checks for a
+      Record and registers the watch in one atomic step. Another way is to compare the
+      offsets of the watches with their Streams periodically.
+    * A new iterator of :py:meth:`due_watches` starts with the watches that are already
+      due, because a watch can become due while no iterator is open.
+    * The ``id``, the Stream and the offset together identify a watch. If the same run
+      waits at two different offsets, keep both watches.
+    * Keep a watch until :py:meth:`remove_watches` removes it, because a notifier can
+      crash after it received the watch. Wait at least ``redeliver_after`` before you
+      send the watch again, even on another iterator. The default is 10 seconds.
+    * Two Workers can each have an iterator for the same notifier for a short time. Send
+      each watch on only one of them.
+    * When the notifier falls behind, take turns between the Streams. Read at most 100
+      watches ahead of the notifier.
+    * If the connection fails, raise an error, and the notifier opens a new iterator. If
+      only some Streams are affected, keep sending the watches of the others.
+    * An expired Stream doesn't make a watch due, and the Store can drop the watches of
+      the Stream that aren't due. A run that waits between Workflow Tasks receives the
+      error when it reads again in its next Workflow Task.
 
     .. warning::
         This API is experimental and subject to change.
@@ -197,6 +234,9 @@ class StreamStore(ABC):
         * If no Records are there, wait until one arrives or ``wait`` ends. With
           no wait, return immediately. An empty page before the wait ends makes
           callers poll again and again.
+        * If the page is empty and the request has a ``watch``, register the watch, set
+          ``watched`` in the response and return immediately. Such a request has no
+          ``wait``. A Store without :py:meth:`due_watches` can ignore the ``watch``.
         * Accept any offset that a response returned. Raise ``OFFSET_TOO_HIGH``
           only if ``after_offset`` is past the newest Record's offset.
         * A missing Stream raises ``NOT_FOUND``.
@@ -215,6 +255,48 @@ class StreamStore(ABC):
         A missing Stream raises ``NOT_FOUND``.
         """
         raise NotImplementedError
+
+    def due_watches(
+        self,
+        request: temporalio.api.streamservice.v1.DueWatchesRequest,  # pyright: ignore[reportUnusedParameter]
+        *,
+        context: StreamStoreCallContext,  # pyright: ignore[reportUnusedParameter]
+    ) -> AsyncIterator[temporalio.api.streamservice.v1.DueWatch]:
+        """Return an async iterator of the due watches of one notifier.
+
+        Follow the rules in :py:class:`StreamStore`. The iterator stays open while the
+        Store is available. An async generator is the usual way to write this method.
+        When the SDK stops listening, it cancels the pending wait and closes the
+        generator.
+
+        The default implementation raises ``UNSUPPORTED``.
+        """
+        raise _no_watches()
+
+    async def remove_watches(
+        self,
+        request: temporalio.api.streamservice.v1.RemoveWatchesRequest,  # pyright: ignore[reportUnusedParameter]
+        *,
+        context: StreamStoreCallContext,  # pyright: ignore[reportUnusedParameter]
+    ) -> temporalio.api.streamservice.v1.RemoveWatchesResponse:
+        """Remove the watches that a notifier has handled. Ignore unknown watches.
+
+        If the request has no watches, check that the Store responds and that this
+        process can use :py:meth:`due_watches`. For example, it may need the permission
+        to subscribe to a channel. The SDK makes this check before a Worker's first
+        Workflow read from the Store, and before a Worker runs the notifier of the
+        Store. A replay doesn't make it.
+
+        The default implementation raises ``UNSUPPORTED``.
+        """
+        raise _no_watches()
+
+
+def _no_watches() -> StreamError:
+    return StreamError(
+        "This Store has no due_watches, which a read in Workflow code needs",
+        reason=temporalio.api.enums.v1.StreamErrorReason.STREAM_ERROR_REASON_UNSUPPORTED,
+    )
 
 
 @dataclass(frozen=True)
@@ -355,8 +437,8 @@ class StreamConfig:
     """
 
     max_record_bytes: int = 1536 * 1024
-    """Largest stored size of one Record, its Producer included, for an append or
-    a live Workflow read. Defaults to 1.5 MiB and must be at least one.
+    """Largest stored size of one Record in an append, including its Producer. Defaults
+    to 1.5 MiB and must be at least one. This limit doesn't apply to reads.
     """
 
     max_batch_bytes: int = 4 * 1024 * 1024

@@ -227,11 +227,11 @@ async def workflow_flush_stream(
 
 
 def workflow_read_records(
-    _terminal: "_WorkflowTerminal",
-    _request: "ReadRecordsRequest[typing.Any]",
-    _item_type: "type[StreamRecord[typing.Any]] | None",
+    terminal: "_WorkflowTerminal",
+    request: "ReadRecordsRequest[typing.Any]",
+    item_type: "type[StreamRecord[typing.Any]] | None",
 ) -> "ItemIterator[StreamRecord[typing.Any]]":
-    raise NotImplementedError("Workflow code can't read a Stream yet")
+    return _workflow_streams(terminal).read(request, item_type)
 
 
 async def workflow_describe_stream(

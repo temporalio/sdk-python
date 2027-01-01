@@ -76,9 +76,11 @@ class Replayer:
 
         In ``stream_config``, use the same Store names as on the Worker. The selector
         must pick a Store with the same name for each call, because a replay calls it
-        again. A replay takes the results of Stream calls from History and doesn't call
-        a Store. So a :py:class:`temporalio.testing.MemoryStreamStore` with the same
-        name is enough.
+        again. If a Workflow doesn't read a Stream, the replay takes the results of its
+        Stream calls from History, and a
+        :py:class:`temporalio.testing.MemoryStreamStore` with the same name is enough.
+        If it reads a Stream, the replay reads the same Records from the Store again.
+        The replay fails if a Record is missing, or if its offset or body changed.
         """
         self._config = ReplayerConfig(
             workflows=list(workflows),

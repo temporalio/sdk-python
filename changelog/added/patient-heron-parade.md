@@ -1,0 +1,1 @@
+Add experimental Stream `read` in Workflow code. It returns an async iterator that can wait for the next Record without keeping a Workflow Task open. Reads require a server that supports standalone Activities and a Store that implements `StreamStore.due_watches` and `StreamStore.remove_watches`, such as `MemoryStreamStore`.

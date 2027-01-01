@@ -622,6 +622,17 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
                 self._versioning_behavior.value
             )
 
+        # A Query leaves the set of waiting subscriptions unchanged.
+        awaited = self._streams.awaited_subscriptions()
+        if awaited is not None and not any(
+            job.HasField("query_workflow") for job in act.jobs
+        ):
+            # An explicit empty list clears the previous waits. Omitting the
+            # field would leave them active in Core.
+            subscriptions = self._current_completion.successful.awaited_subscriptions
+            subscriptions.SetInParent()
+            subscriptions.seqs.extend(awaited)
+
         if self._deleting:
             # An interrupt while a finished task schedules its done callbacks
             # can prevent its removal. It has no coroutine left to tear down.
@@ -719,6 +730,8 @@ class _WorkflowInstanceImpl(  # type: ignore[reportImplicitAbstractClass]
             )
         elif job.HasField("resolve_stream_flush"):
             self._streams.resolve_flush(job.resolve_stream_flush)
+        elif job.HasField("resolve_stream_read"):
+            self._streams.resolve_read(job.resolve_stream_read)
         elif job.HasField("signal_workflow"):
             self._apply_signal_workflow(job.signal_workflow)
         elif job.HasField("initialize_workflow"):

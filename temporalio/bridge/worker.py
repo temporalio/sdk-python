@@ -302,8 +302,13 @@ async def decode_activation(
     data_converter: temporalio.converter.DataConverter,
     decode_headers: bool,
     storage_concurrency_limit: int,
+    *,
+    context_free_data_converter: temporalio.converter.DataConverter,
 ) -> temporalio.converter._extstore.StorageOperationMetrics:
     """Decode all payloads in the activation.
+
+    ``context_free_data_converter`` decodes the Record bodies of Stream reads. It must
+    have no serialization context.
 
     Returns:
         Metrics from any external storage retrieval operations that occurred.
@@ -332,6 +337,16 @@ async def decode_activation(
         ).visit(
             PayloadTransformVisitor(data_converter._decode_payload_sequence), activation
         )
+
+    # Any client or Workflow can append a Record, so its body has no serialization context
+    # and no external storage. Each body gets its own codec call, as in client code.
+    if context_free_data_converter.payload_codec:
+        for job in activation.jobs:
+            for record in job.resolve_stream_read.records.records:
+                [decoded] = await context_free_data_converter._decode_payload_sequence(
+                    [record.body]
+                )
+                record.body.CopyFrom(decoded)
 
     return metrics
 
