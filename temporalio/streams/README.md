@@ -136,9 +136,10 @@ Store.
   that client.
 - Flush before an Activity ends. If an attempt ends without a flush, the Worker logs a
   warning for each Stream that has a failed append of the attempt. Pending appends go on,
-  but nothing reports a failure that comes after the end of the attempt. For an append
-  with another `producer=`, the Worker logs nothing, and only a flush with that Producer
-  raises the failure.
+  but the Worker doesn't log a failure that comes after the end of the attempt. A flush
+  with the same Producer still raises it, unless the client dropped it to make room for
+  another Producer. For an append with another `producer=`, the Worker logs nothing, and
+  only a flush with that Producer raises the failure.
 - The Worker doesn't clean up after a task that outlives its Activity attempt, or after an
   Activity in a process pool. Their failed appends stay in the client until a flush raises
   the failure.
