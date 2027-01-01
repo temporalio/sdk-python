@@ -46,6 +46,7 @@ from ._workflow_instance import (
     UnsandboxedWorkflowRunner,
     WorkflowRunner,
 )
+from ._workflow_streams import _bridge_streams, _store_call_activity
 from .workflow_sandbox import SandboxedWorkflowRunner
 
 logger = logging.getLogger(__name__)
@@ -506,7 +507,10 @@ class Worker:
             client_config["namespace"],
             config["task_queue"],  # type: ignore[reportTypedDictNotRequiredAccess]
         )
-        activities = config.get("activities")
+        activities = list(config.get("activities") or [])
+        stream_config = client_config["stream_config"]
+        if stream_config and config.get("workflows"):
+            activities.append(_store_call_activity(stream_config))
         if activities:
             _warn_if_activity_executor_max_workers_is_inconsistent(config)
             self._activity_worker = _ActivityWorker(
@@ -583,6 +587,7 @@ class Worker:
                 disable_safe_eviction=config["disable_safe_workflow_eviction"],  # type: ignore[reportTypedDictNotRequiredAccess]
                 should_enforce_versioning_behavior=should_enforce_versioning_behavior,
                 assert_local_activity_valid=check_activity,
+                stream_config=stream_config,
                 encode_headers=client_config["header_codec_behavior"]
                 != HeaderCodecBehavior.NO_CODEC,
                 max_workflow_task_external_storage_concurrency=max_workflow_task_external_storage_concurrency,
@@ -675,7 +680,7 @@ class Worker:
                     enable_workflows=self._workflow_worker is not None,
                     enable_local_activities=self._activity_worker is not None
                     and self._workflow_worker is not None,
-                    enable_remote_activities=self._activity_worker is not None
+                    enable_remote_activities=bool(config.get("activities"))
                     and not config.get("no_remote_activities"),
                     enable_nexus=self._nexus_worker is not None,
                 ),
@@ -729,6 +734,7 @@ class Worker:
                 # blocks can then run inside an activation of a different
                 # workflow and add commands to it.
                 evict_cached_workflows_on_shutdown=True,
+                streams=_bridge_streams(stream_config),
             ),
         )
 

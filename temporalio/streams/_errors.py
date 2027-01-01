@@ -18,11 +18,25 @@ class StreamError(ApplicationError):
     ``STREAM_ERROR_REASON_STORE_UNAVAILABLE`` is retryable: the Store failed or
     didn't answer, so another try can succeed. Each other reason is about
     the request (``INVALID_ARGUMENT``, ``TOO_LARGE``), the Stream (such as
-    ``NOT_FOUND``, ``FENCED`` or ``OFFSET_TOO_HIGH``) or the Store itself
-    (``STORE_CORRUPT``). ``UNSUPPORTED`` means that the Store or the caller can't
-    handle the request, and ``UNSPECIFIED`` is there for a reason that this SDK
-    doesn't support (yet). A blind retry rarely helps with those, so the caller
-    decides what to do.
+    ``NOT_FOUND``, ``FENCED``, ``OUT_OF_SEQUENCE`` or ``OFFSET_TOO_HIGH``) or the
+    Store itself (``STORE_CORRUPT``). ``UNSUPPORTED`` means that the Store or the caller
+    can't handle the request. ``UNSPECIFIED`` means that this SDK doesn't know the
+    reason. A retry rarely helps with these errors, so check the cause first.
+
+    In Workflow code, a flush raises the refusal of the oldest pending append of the
+    Stream. If the Store doesn't respond to that append within the ``outage_deadline``
+    of :py:class:`temporalio.streams.WorkflowStreamStoreConfig`, the flush raises
+    ``STREAM_ERROR_REASON_STORE_UNAVAILABLE``. The appends stay pending in both cases.
+    After a refusal, fix the cause and flush again. During an outage, flush again after
+    a Timer. If Workflow code appends the values again, the Store writes the Records
+    twice. A Store outage during a create or a describe raises :exc:`RuntimeError`
+    instead.
+
+    ``STREAM_ERROR_REASON_OUT_OF_SEQUENCE`` means that the Store refused a batch of
+    Workflow code because of its position. The batch leaves a gap after the last Record
+    that the Store wrote for the Workflow Task attempt, or it starts before the first
+    one. For example, the Store wrote Records 2 to 4. It refuses a batch that starts at
+    Record 6, because Record 5 is missing, and a batch that starts at Record 1.
 
     .. warning::
         This API is experimental and subject to change.

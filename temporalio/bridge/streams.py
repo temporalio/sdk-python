@@ -1,0 +1,76 @@
+"""Stream Store calls through SDK Core. (unstable)
+
+Nothing in this module should be considered stable. The API may change.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+OnTask = Callable[[asyncio.Task[Any]], None]
+"""Callback that gives Core the ``asyncio`` task of a Store call, so Core can cancel it.
+Raises :py:class:`asyncio.CancelledError` if Core already dropped the call."""
+
+
+class StoreCaller(Protocol):
+    """Interface Core uses to call a Python Stream Store.
+
+    Each method accepts an encoded request and returns the corresponding
+    encoded response. Pass the current task to ``on_task`` before starting
+    any Store work so Core can cancel it.
+    """
+
+    async def create_stream(
+        self, request: bytes, request_id: str, on_task: OnTask
+    ) -> bytes:
+        """Call the Store's ``create_stream``."""
+        ...
+
+    async def append_records(
+        self, request: bytes, request_id: str, on_task: OnTask
+    ) -> bytes:
+        """Call the Store's ``append_records``."""
+        ...
+
+    async def read_records(self, request: bytes, on_task: OnTask) -> bytes:
+        """Call the Store's ``read_records``."""
+        ...
+
+    async def describe_stream(self, request: bytes, on_task: OnTask) -> bytes:
+        """Call the Store's ``describe_stream``."""
+        ...
+
+
+@dataclass
+class StreamLimits:
+    """Python representation of the Rust struct for the limits of the Stream config."""
+
+    max_record_bytes: int
+    max_batch_bytes: int
+    max_batch_records: int
+
+
+@dataclass
+class WorkflowStoreConfig:
+    """Python representation of the Rust struct for the Store calls of Workflow code."""
+
+    outage_deadline_millis: int
+    max_pending_append_bytes: int
+
+
+@dataclass
+class WorkerStreams:
+    """Python representation of the Rust struct for a Worker's Stream Stores."""
+
+    limits: StreamLimits | None
+    """The limits of the Stream config, or ``None`` with no Stream config."""
+    default_workflow_store_config: WorkflowStoreConfig | None
+    """The config of each Store that isn't in :py:attr:`workflow_store_configs`, or
+    ``None`` for Core's defaults."""
+    workflow_store_configs: Mapping[str, WorkflowStoreConfig]
+    """The configs of single Stores, by Store name."""
+    stores: Mapping[str, StoreCaller]
+    """The caller of each Stream Store that Workflow code can use, by Store name."""

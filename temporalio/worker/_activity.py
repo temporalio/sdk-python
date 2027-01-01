@@ -31,6 +31,7 @@ import temporalio.api.enums.v1
 import temporalio.bridge.runtime
 import temporalio.bridge.worker
 import temporalio.client
+import temporalio.client._stream_store
 import temporalio.common
 import temporalio.converter
 import temporalio.converter._extstore
@@ -545,6 +546,16 @@ class _ActivityWorker:
                 )
                 completion.result.failed.failure.application_failure_info.SetInParent()
 
+        # An Activity that completes asynchronously can still flush its Stream appends.
+        if not completion.result.HasField("will_complete_async"):
+            try:
+                for appends in list(running_activity.stream_appends):
+                    appends.end_attempt()
+            except Exception:
+                temporalio.activity.logger.exception(
+                    "Failed cleaning up the Stream appends of the activity"
+                )
+
         # Do final completion
         try:
             # Let the currently running heartbeat task finish
@@ -765,6 +776,7 @@ class _ActivityWorker:
                 runtime_metric_meter=None if sync_non_threaded else self._metric_meter,
                 client=self._client if not running_activity.sync else None,
                 cancellation_details=running_activity.cancellation_details,
+                stream_appends=running_activity.stream_appends,
             )
         )
         temporalio.activity.logger.debug("Starting activity")
@@ -807,6 +819,9 @@ class _RunningActivity:
     cancelled_due_to_heartbeat_error: Exception | None = None
     cancellation_details: temporalio.activity._ActivityCancellationDetailsHolder = (
         field(default_factory=temporalio.activity._ActivityCancellationDetailsHolder)
+    )
+    stream_appends: set[temporalio.client._stream_store._ClientStreamAppends] = field(
+        default_factory=set
     )
 
     def cancel(
@@ -970,6 +985,10 @@ class _ActivityInboundImpl(ActivityInboundInterceptor):
                     payload_converter_class_or_instance,
                     ctx.runtime_metric_meter,
                     cancellation_details,
+                    # A client can't cross a process boundary
+                    ctx.stream_appends
+                    if isinstance(input.executor, concurrent.futures.ThreadPoolExecutor)
+                    else set(),
                     input.fn,
                     *input.args,
                 ]
@@ -1016,6 +1035,7 @@ def _execute_sync_activity(
     ),
     runtime_metric_meter: temporalio.common.MetricMeter | None,
     cancellation_details: temporalio.activity._ActivityCancellationDetailsHolder,
+    stream_appends: set[temporalio.client._stream_store._ClientStreamAppends],
     fn: Callable[..., Any],
     *args: Any,
 ) -> Any:
@@ -1042,6 +1062,7 @@ def _execute_sync_activity(
             runtime_metric_meter=runtime_metric_meter,
             client=None,
             cancellation_details=cancellation_details,
+            stream_appends=stream_appends,
         )
     )
     if not cancel_thread_raiser:

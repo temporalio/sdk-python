@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use std::marker::PhantomData;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use temporalio_common::protos::coresdk::workflow_commands::WorkflowCommand;
 use temporalio_common::protos::coresdk::workflow_completion::WorkflowActivationCompletion;
 use temporalio_common::protos::coresdk::{
     nexus::NexusTaskCompletion, ActivityHeartbeat, ActivityTaskCompletion,
@@ -27,6 +28,7 @@ use tracing::error;
 
 use crate::client;
 use crate::runtime;
+use crate::streams::WorkerStreams;
 
 pyo3::create_exception!(temporal_sdk_bridge, PollShutdownError, PyException);
 
@@ -66,6 +68,7 @@ pub struct WorkerConfig {
     storage_drivers: HashSet<String>,
     disable_payload_error_limit: bool,
     evict_cached_workflows_on_shutdown: bool,
+    streams: WorkerStreams,
 }
 
 #[derive(FromPyObject)]
@@ -676,6 +679,22 @@ impl WorkerRef {
         Ok(())
     }
 
+    fn submit_stream_commands(&self, run_id: &str, commands: Vec<Vec<u8>>) -> PyResult<()> {
+        enter_sync!(self.runtime);
+        let commands = commands
+            .iter()
+            .map(|command| WorkflowCommand::decode(command.as_slice()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| PyValueError::new_err(format!("Invalid proto: {err}")))?;
+        let Some(worker) = self.worker.as_ref() else {
+            return Err(PyRuntimeError::new_err(
+                "The Worker shut down before it handed the Stream commands to Core",
+            ));
+        };
+        worker.submit_stream_commands(run_id, commands);
+        Ok(())
+    }
+
     fn request_workflow_eviction(&self, run_id: &str) -> PyResult<()> {
         enter_sync!(self.runtime);
         self.worker
@@ -721,6 +740,7 @@ fn convert_worker_config(
     conf: WorkerConfig,
     task_locals: Arc<OnceLock<pyo3_async_runtimes::TaskLocals>>,
 ) -> PyResult<temporalio_sdk_core::WorkerConfig> {
+    let stream_runtimes = conf.streams.into_runtimes(&task_locals)?;
     let converted_tuner = convert_tuner_holder(conf.tuner, task_locals)?;
     let converted_versioning_strategy = convert_versioning_strategy(conf.versioning_strategy);
     temporalio_sdk_core::WorkerConfig::builder()
@@ -783,6 +803,7 @@ fn convert_worker_config(
         )
         .disable_payload_error_limit(conf.disable_payload_error_limit)
         .evict_cached_workflows_on_shutdown(conf.evict_cached_workflows_on_shutdown)
+        .stream_runtimes(stream_runtimes)
         .build()
         .map_err(|err| PyValueError::new_err(format!("Invalid worker config: {err}")))
 }

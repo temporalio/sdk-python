@@ -21,6 +21,8 @@ from ..types import AnyType, ParamType
 from ._exceptions import _NotInWorkflowEventLoopError
 
 if TYPE_CHECKING:
+    from temporalio.worker._interceptor import WorkflowOutboundInterceptor
+
     from ._activities import ActivityCancellationType, ActivityHandle
     from ._event_groups import EventGroup
     from ._exceptions import ContinueAsNewVersioningBehavior, VersioningIntent
@@ -352,6 +354,9 @@ class _Runtime(ABC):
 
     @abstractmethod
     def workflow_is_continue_as_new_suggested(self) -> bool: ...
+
+    @abstractmethod
+    def workflow_outbound_interceptor(self) -> WorkflowOutboundInterceptor: ...
 
     @abstractmethod
     def workflow_is_target_worker_deployment_version_changed(self) -> bool: ...

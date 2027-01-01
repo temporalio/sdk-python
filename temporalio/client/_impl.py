@@ -51,7 +51,6 @@ from temporalio.service import (
     RPCError,
     RPCStatusCode,
 )
-from temporalio.types import ReturnType
 
 from ..common import HeaderCodecBehavior
 from ._activity import (
@@ -132,7 +131,7 @@ from ._schedule import (
     ScheduleUpdate,
     ScheduleUpdateInput,
 )
-from ._stream_store import _STREAM_SERVICE, _call_stream_store
+from ._stream_store import _ClientStreamAppends
 from ._worker_versioning import WorkerBuildIdVersionSets, WorkerTaskReachability
 from ._workflow import (
     WorkflowExecutionAsyncIterator,
@@ -150,11 +149,15 @@ if TYPE_CHECKING:
 
 
 class _ClientImpl(  # pyright: ignore[reportUnusedClass]
-    _SystemNexusClientOutboundInterceptorTerminal, OutboundInterceptor
+    # The terminal class comes first, so that its Stream hooks override the default ones
+    # of `OutboundInterceptor`, which call a next interceptor. This class has none.
+    _SystemNexusClientOutboundInterceptorTerminal,
+    OutboundInterceptor,
 ):
     def __init__(self, client: Client) -> None:  # type: ignore
         # We are intentionally not calling the base class's __init__ here
         self._client = client
+        self._stream_appends = _ClientStreamAppends(client)
 
     @cached_property
     def _targetless_data_converter(self) -> temporalio.converter.DataConverter:
@@ -1618,14 +1621,6 @@ class _ClientImpl(  # pyright: ignore[reportUnusedClass]
         return WorkerTaskReachability._from_proto(resp)
 
     ### Nexus operation calls
-
-    async def _start_system_nexus_operation(
-        self,
-        input: StartNexusOperationInput[Any, ReturnType],
-    ) -> NexusOperationHandle[ReturnType]:
-        if input.service != _STREAM_SERVICE.name:
-            raise ValueError(f"unsupported System Nexus service: {input.service}")
-        return await _call_stream_store(self._client, input)
 
     async def start_nexus_operation(
         self, input: StartNexusOperationInput
