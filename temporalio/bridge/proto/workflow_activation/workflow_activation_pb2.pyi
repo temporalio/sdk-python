@@ -68,9 +68,9 @@ class WorkflowActivation(google.protobuf.message.Message):
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
     * Stream flush results go right after the local activity resolutions, for the same reason. Within
-     one activation, they are in the order Core receives them. Each result's marker records the index
-     of its activation (counted from 0 within its workflow task). Replay delivers the result in the
-     activation with that index, in the order of the markers.
+     one activation, they are in the order Core received them. The marker of each result records the
+     index of the activation that delivers it, counted from 0 within the workflow task. Replay
+     delivers the result in that activation, in the order of the markers.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -1734,11 +1734,12 @@ class StreamFlushed(google.protobuf.message.Message):
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     last_offset: builtins.bytes
     """The last offset that the Store returned for the run's appends to the Stream before the flush.
-    Empty if the Store returned none.
+    Empty if the Store returned none. A reader that starts after this offset receives every
+    Record that the run appends after the flush.
 
-    If new Workflow code adds a flush before an append that History has a result for, the offset
-    is also empty after a replay. Core then knows only the offset of an append after the flush,
-    and a reader that starts after that offset would miss Records.
+    The offset is also empty if a change of the Workflow code added the flush, and History only
+    has the offset of an append after it. A reader that starts after that offset would miss
+    Records.
     """
     def __init__(
         self,

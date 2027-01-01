@@ -179,17 +179,17 @@ global___PatchedMarkerData = PatchedMarkerData
 
 @typing.final
 class StreamFlushMarkerData(google.protobuf.message.Message):
-    """The data of a `core_stream_flush` marker. Core stores it as a JSON payload in the marker's
-    `data` detail, like `LocalActivityMarkerData`, so the Temporal UI can show it.
+    """The data of a `core_stream_flush` marker. Core stores it as a JSON payload in the marker's `data`
+    detail, like `LocalActivityMarkerData`, so the Temporal UI can show it.
 
-    Core records this marker in two cases:
+    Core records two kinds of marker:
 
-    * A `FlushStream` resolves. The marker has the `seq` and the result of the `FlushStream`, and
-      replay delivers the result from it.
-    * Core completes a Workflow Task. The marker has `seq` 0 and a `flushed` result, and lang
-      receives no job for it. It records the watermark of one Stream, which is the `seq` up to which
-      the Store wrote every append to the Stream. Core records one marker for each Stream that has an
-      append or an append result that no marker before it records.
+    * A marker for each `FlushStream`, when it resolves. It has the `seq` and the result of the
+      `FlushStream`, and replay delivers the result from it.
+    * A marker for each Stream with appends or append results that aren't in a previous marker, when
+      Core completes a Workflow Task. It has `seq` 0 and a `flushed` result, and lang receives no job
+      for it. Its `appended_through` is the watermark of the Stream, which is the `seq` up to which
+      the Store wrote every append.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -216,29 +216,28 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     have the same index, replay delivers them in the order of their markers.
     """
     appended_through: builtins.int
-    """In the marker of a `FlushStream`, the `seq` of the last `AppendToStream` to the Stream before
-    the `FlushStream`, or 0 if there is none. Replay fails as nondeterministic if the replayed
-    `FlushStream` comes after a different append.
+    """For a `FlushStream`, the `seq` of the last append to the Stream before the flush, or 0 if there
+    is none. Replay fails as nondeterministic if the replayed flush comes after a different append.
 
-    In a marker with `seq` 0, the watermark of the Stream.
+    For a marker with `seq` 0, the watermark of the Stream.
 
     If the result is `flushed`, the Store wrote every append to the Stream up to this `seq`, so
     Core doesn't send those appends again after a replay.
     """
     count: builtins.int
-    """The number of appends to the Stream that no marker before this one counts. The marker of a
-    `FlushStream` counts them up to `appended_through`, and a marker with `seq` 0 counts them up
-    to the completion.
+    """The number of appends to the Stream that no previous marker counts. For a `FlushStream`, the
+    count goes up to `appended_through`. For a marker with `seq` 0, it goes up to the completion.
 
     Replay fails as nondeterministic if Workflow code issued a different number of appends.
     """
     append_hash: builtins.bytes
-    """A 64-bit FNV-1a hash of the appends that `count` counts, in issue order. Core hashes the `seq`
-    and the number of Records of each append, each as 4 little-endian bytes. It stores the hash as
-    8 bytes with the most significant byte first.
+    """A 64-bit FNV-1a hash of the appends in `count`, in issue order. For each append, Core hashes
+    the `seq` and then the number of Records, each as 4 little-endian bytes. The hash has 8 bytes,
+    with the most significant byte first.
 
-    Replay fails as nondeterministic if Workflow code issued different appends to the Stream, or
-    an append with another number of Records.
+    Replay fails as nondeterministic if the hash differs, because Workflow code then issued other
+    appends or changed the number of Records of an append. Replay doesn't compare the Record
+    bodies.
     """
     @property
     def flushed(self) -> global___StreamFlushOffset:
