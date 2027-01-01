@@ -804,6 +804,9 @@ class _Line:
         self._unstarted: collections.deque[_Call] = collections.deque()
         self._starter: asyncio.Task[None] | None = None
         self._flushes: collections.deque[_Flush] = collections.deque()
+        # The flushes with a failure that their caller hasn't received yet. If the caller
+        # is cancelled, the line needs the failure for the next flush, so it isn't idle.
+        self._failed_flushes: set[_Flush] = set()
         # The first failure among the appends after the last flush.
         self._failure: BaseException | None = None
         self._last_offset = b""
@@ -817,6 +820,7 @@ class _Line:
         return (
             not self._calls
             and not self._flushes
+            and not self._failed_flushes
             and (self._ended or self._failure is None)
         )
 
@@ -878,6 +882,8 @@ class _Line:
                     )
                 )
             raise
+        finally:
+            self._failed_flushes.discard(flush)
 
     def _enter(self) -> asyncio.AbstractEventLoop:
         loop = asyncio.get_running_loop()
@@ -1025,6 +1031,7 @@ class _Line:
         while self._flushes and self._flushes[0].through < seq:
             flush = self._flushes.popleft()
             if flush.failure is not None:
+                self._failed_flushes.add(flush)
                 flush.answer.set_exception(flush.failure)
             else:
                 flush.answer.set_result(
