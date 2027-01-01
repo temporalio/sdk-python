@@ -131,12 +131,12 @@ class Success(google.protobuf.message.Message):
 
     @property
     def awaited_subscriptions(self) -> global___AwaitedSubscriptions:
-        """The Stream subscriptions that Workflow code awaits now. Core delivers a page only to one of
-        them.
+        """The Stream subscriptions that Workflow code is waiting for. Core delivers read results only
+        to these subscriptions.
 
-        Lang sets this field in each completion of an activation in which Workflow code ran, also if
-        the list is empty. If a completion doesn't have the field, for example the completion of a
-        query, Core keeps the last list.
+        Lang sets this field in the completion of each activation that ran Workflow code, with an
+        empty list if Workflow code isn't waiting for any subscription. If a completion doesn't have
+        the field, for example the answer to a Query, Core keeps the previous list.
         """
 
     def __init__(

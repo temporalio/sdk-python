@@ -223,8 +223,8 @@ class ReadRecordsRequest(google.protobuf.message.Message):
 
     @property
     def watch(self) -> global___StreamWatch:
-        """Optional. The watch that the Store keeps if no Record is available. The Store then returns an
-        empty page immediately. A read with a watch has no `wait`.
+        """Optional. If no Record is available, the Store keeps this watch and immediately returns an
+        empty page. A read with a `watch` can't have a `wait`.
         """
 
     def __init__(
@@ -269,8 +269,8 @@ class ReadRecordsResponse(google.protobuf.message.Message):
     RECORDS_FIELD_NUMBER: builtins.int
     WATCHED_FIELD_NUMBER: builtins.int
     watched: builtins.bool
-    """True if the Store kept the `watch` of the request. The Store keeps it only if the page is
-    empty.
+    """True if the Store kept the `watch` of the request. The Store keeps it if the page is empty.
+    If the page has a Record, the SDK ignores this field.
     """
     @property
     def records(
@@ -298,11 +298,12 @@ global___ReadRecordsResponse = ReadRecordsResponse
 @typing.final
 class StreamWatch(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    A note in the Store that a Workflow run waits for the next Record of a Stream.
+    A request to wake a Workflow run when a Stream has a new Record.
 
-    The SDK leaves a watch with the last read of a run that stops waiting in the Worker. The watch is
-    due when the Stream has a Record after the `after_offset` of that read. The Store then sends it
-    to its notifier, which is a loop that wakes the waiting runs.
+    When a run waits for a Record and none arrives, the SDK makes a last read with a watch. If that
+    read finds no Record either, the SDK completes the Workflow Task. The watch is due when the
+    Stream has a Record after the `after_offset` of that read. The Store then sends the watch to a
+    notifier, which is a loop in the SDK that wakes the waiting runs.
 
     The SDK sets the watch and passes it to the Store. User code can't set one, and the watch doesn't
     go to the Temporal server.
@@ -313,13 +314,9 @@ class StreamWatch(google.protobuf.message.Message):
     ID_FIELD_NUMBER: builtins.int
     NOTIFIER_FIELD_NUMBER: builtins.int
     id: builtins.str
-    """Required. The id of the run that waits. The Store doesn't interpret it. It has at most 1,100
-    bytes.
-    """
+    """Required. An opaque id for the waiting run, at most 1,100 bytes."""
     notifier: builtins.str
-    """Required. The id of the notifier that receives the watch when it's due. The Store doesn't
-    interpret it.
-    """
+    """Required. An opaque id for the notifier that receives the watch and wakes the run."""
     def __init__(
         self,
         *,
@@ -342,25 +339,27 @@ class DueWatchesRequest(google.protobuf.message.Message):
 
     A Store follows these rules:
 
-    - A read that leaves a watch and an append can't miss each other. Either the read returns the
-      Record, or the Store sends the watch.
-    - The Store sends a watch only when its Stream has a Record after the offset of the watch.
-    - A new response stream first gets the watches that are already due. So the notifier also gets a
-      watch that became due while no response stream was open.
-    - The Store keeps a watch until a `RemoveWatchesRequest` has it. After the Store sent a watch, it
-      waits for `redeliver_after` before it sends the watch again. For example, `redeliver_after` is
-      10 seconds. The Store sends the watch after offset 5 at 12:00:00, and the Worker of the
-      notifier crashes. The Store sends the watch again at 12:00:10, on a response stream that is
-      open then.
-    - Two Workers can each have an open response stream of one notifier for a short time. The Store
-      sends a watch to only one of them within `redeliver_after`.
-    - The `id`, the Stream and the offset together identify a watch. A newer watch with the same `id`
-      and another offset doesn't replace the older one.
-    - If more watches are due than the notifier takes, the Streams take turns.
-    - The response stream stays open while the Store works. If the Store loses its connection, the
-      response stream returns an error. If only one Stream or a part of the Store fails, the Store
-      still sends the watches of the others.
-    - The Store can remove a watch that isn't due when its Stream expires.
+    - The Store sends a watch only when its Stream has a Record after the offset of the watch. If an
+      append and the read with the watch run at the same time, either the read returns the Record or
+      the Store sends the watch.
+    - A read finds the Records of each append that returned before the read started.
+    - A new response stream starts with the watches that are already due, because a watch can become
+      due while no response stream is open.
+    - The Store keeps a watch until a `RemoveWatchesRequest` removes it, because a notifier can crash
+      after it receives the watch. The Store waits for `redeliver_after` before it sends the watch
+      again. For example, `redeliver_after` is 10 seconds. The Store sends a watch at 12:00:00, and
+      the Worker of the notifier crashes. The Store sends the watch again at 12:00:10, on the
+      response stream that is open then.
+    - Two Workers can each have an open response stream of the same notifier for a short time. The
+      Store sends a watch to only one of them within `redeliver_after`.
+    - The `id`, the Stream and the offset together identify a watch. If two watches differ only in
+      the offset, the Store keeps both.
+    - If more watches are due than the notifier takes, the Store takes turns between their Streams.
+      The Store doesn't read more than 100 watches ahead of the notifier.
+    - The response stream stays open until the SDK closes it or the Store loses its connection. A
+      lost connection ends the response stream with an error. If a failure affects only some Streams,
+      the Store still sends the watches of the others.
+    - When a Stream expires, the Store can remove its watches that aren't due.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -371,8 +370,7 @@ class DueWatchesRequest(google.protobuf.message.Message):
     """Required. The Store sends only the watches of this notifier."""
     @property
     def redeliver_after(self) -> google.protobuf.duration_pb2.Duration:
-        """How long the Store waits before it sends a watch again that no request removed. When it's
-        unset, the Store waits for 10 seconds.
+        """Minimum delay between deliveries of the same watch. Defaults to 10 seconds.
         (-- api-linter: core::0140::prepositions=disabled
             aip.dev/not-precedent: "after" marks the time until the Store sends a watch again. --)
         """
@@ -398,8 +396,8 @@ global___DueWatchesRequest = DueWatchesRequest
 @typing.final
 class DueWatch(google.protobuf.message.Message):
     """Experimental. Might change in the future.
-    A watch on a Stream that has a Record after `after_offset`. It's one item of the response stream
-    of a `DueWatchesRequest`.
+    A watch whose Stream has a Record after `after_offset`. The Store sends it to the SDK on the
+    response stream of a `DueWatchesRequest`.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -410,9 +408,9 @@ class DueWatch(google.protobuf.message.Message):
     id: builtins.str
     """The `id` of the `StreamWatch`."""
     stream_id: builtins.str
-    """The Stream of the read that left the watch."""
+    """The `stream_id` of the `ReadRecordsRequest` with the watch."""
     after_offset: builtins.bytes
-    """The `after_offset` of the read that left the watch.
+    """The `after_offset` of the `ReadRecordsRequest` with the watch.
     (-- api-linter: core::0140::prepositions=disabled
         aip.dev/not-precedent: "after" marks an exclusive read boundary. --)
     """
@@ -436,7 +434,7 @@ global___DueWatch = DueWatch
 class RemoveWatchesRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     A request to remove the watches that a notifier has handled. A request with no watch only checks
-    that the Store responds.
+    that the Store responds, and that it can send due watches to the caller.
 
     This is a call from the SDK to its Store. It isn't an RPC of the Temporal server.
     """
@@ -446,7 +444,7 @@ class RemoveWatchesRequest(google.protobuf.message.Message):
     NOTIFIER_FIELD_NUMBER: builtins.int
     WATCHES_FIELD_NUMBER: builtins.int
     notifier: builtins.str
-    """Required. The notifier of the watches."""
+    """Required. The notifier that handled these watches."""
     @property
     def watches(
         self,

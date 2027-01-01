@@ -181,17 +181,17 @@ global___PatchedMarkerData = PatchedMarkerData
 
 @typing.final
 class StreamFlushMarkerData(google.protobuf.message.Message):
-    """The data of a `core_stream_flush` marker. Core stores it as a JSON payload in the marker's
-    `data` detail, like `LocalActivityMarkerData`, so the Temporal UI can show it.
+    """The data of a `core_stream_flush` marker. Core stores it as a JSON payload in the marker's `data`
+    detail, like `LocalActivityMarkerData`, so the Temporal UI can show it.
 
-    Core records this marker in two cases:
+    Core records two kinds of marker:
 
-    * A `FlushStream` resolves. The marker has the `seq` and the result of the `FlushStream`, and
-      replay delivers the result from it.
-    * Core completes a Workflow Task. The marker has `seq` 0 and a `flushed` result, and lang
-      receives no job for it. It records the watermark of one Stream, which is the `seq` up to which
-      the Store wrote every append to the Stream. Core records one marker for each Stream that has an
-      append or an append result that no marker before it records.
+    * A marker for each `FlushStream`, when it resolves. It has the `seq` and the result of the
+      `FlushStream`, and replay delivers the result from it.
+    * A marker for each Stream with appends or append results that aren't in a previous marker, when
+      Core completes a Workflow Task. It has `seq` 0 and a `flushed` result, and lang receives no job
+      for it. Its `appended_through` is the watermark of the Stream, which is the `seq` up to which
+      the Store wrote every append.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -218,29 +218,28 @@ class StreamFlushMarkerData(google.protobuf.message.Message):
     have the same index, replay delivers them in the order of their markers.
     """
     appended_through: builtins.int
-    """In the marker of a `FlushStream`, the `seq` of the last `AppendToStream` to the Stream before
-    the `FlushStream`, or 0 if there is none. Replay fails as nondeterministic if the replayed
-    `FlushStream` comes after a different append.
+    """For a `FlushStream`, the `seq` of the last append to the Stream before the flush, or 0 if there
+    is none. Replay fails as nondeterministic if the replayed flush comes after a different append.
 
-    In a marker with `seq` 0, the watermark of the Stream.
+    For a marker with `seq` 0, the watermark of the Stream.
 
     If the result is `flushed`, the Store wrote every append to the Stream up to this `seq`, so
     Core doesn't send those appends again after a replay.
     """
     count: builtins.int
-    """The number of appends to the Stream that no marker before this one counts. The marker of a
-    `FlushStream` counts them up to `appended_through`, and a marker with `seq` 0 counts them up
-    to the completion.
+    """The number of appends to the Stream that no previous marker counts. For a `FlushStream`, the
+    count goes up to `appended_through`. For a marker with `seq` 0, it goes up to the completion.
 
     Replay fails as nondeterministic if Workflow code issued a different number of appends.
     """
     append_hash: builtins.bytes
-    """A 64-bit FNV-1a hash of the appends that `count` counts, in issue order. Core hashes the `seq`
-    and the number of Records of each append, each as 4 little-endian bytes. It stores the hash as
-    8 bytes with the most significant byte first.
+    """A 64-bit FNV-1a hash of the appends in `count`, in issue order. For each append, Core hashes
+    the `seq` and then the number of Records, each as 4 little-endian bytes. The hash has 8 bytes,
+    with the most significant byte first.
 
-    Replay fails as nondeterministic if Workflow code issued different appends to the Stream, or
-    an append with another number of Records.
+    Replay fails as nondeterministic if the hash differs, because Workflow code then issued other
+    appends or changed the number of Records of an append. Replay doesn't compare the Record
+    bodies.
     """
     @property
     def flushed(self) -> global___StreamFlushOffset:
@@ -347,13 +346,12 @@ global___StreamFailure = StreamFailure
 
 @typing.final
 class StreamReadMarkerData(google.protobuf.message.Message):
-    """The data of a `core_stream_read` marker. It says what one Workflow Task delivered to the Stream
-    subscriptions of the run. Core stores it as a JSON payload in the marker's `data` detail, like
-    `StreamFlushMarkerData`.
+    """The data of a `core_stream_read` marker, which Core records for each Workflow Task that delivered
+    Records, a backoff or a failure to a Stream subscription. Core stores it as a JSON payload in the
+    marker's `data` detail, like `StreamFlushMarkerData`.
 
-    Core records one marker for each Workflow Task that delivered something. The marker has no Record
-    data. A replay reads the Records from the Store again, checks them against `hash`, and delivers
-    them in the same activations.
+    The marker doesn't contain any Record data. During a replay, Core reads the Records from the
+    Store again, checks them against `hash` and delivers them in the same activations.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
@@ -361,9 +359,9 @@ class StreamReadMarkerData(google.protobuf.message.Message):
     SUBSCRIPTIONS_FIELD_NUMBER: builtins.int
     SUGGEST_CONTINUE_AS_NEW_FIELD_NUMBER: builtins.int
     suggest_continue_as_new: builtins.bool
-    """Core suggests Continue-As-New from the next Workflow Task on, because the run has read a lot
-    and a replay reads all of it again. The marker records the suggestion, so a replay by a Core
-    version with other limits repeats it.
+    """True if Core suggests Continue-As-New from the next Workflow Task on, because the run has read
+    so much that a replay takes a long time. The marker records this, so a replay gives the same
+    suggestion even if another Core version has other limits.
     """
     @property
     def subscriptions(
@@ -371,7 +369,7 @@ class StreamReadMarkerData(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
         global___StreamReadEntry
     ]:
-        """One entry for each subscription that received something, in the order of `seq`."""
+        """One entry per subscription with a delivery, sorted by `seq`."""
 
     def __init__(
         self,
@@ -409,16 +407,16 @@ class StreamReadEntry(google.protobuf.message.Message):
     `stream_id` against the command.
     """
     after_offset: builtins.bytes
-    """The offset of the last Record that the subscription received before this Workflow Task, or the
-    `after_offset` of its command if there is none. The first delivery starts with the Record after
-    it.
+    """The offset after which the deliveries of this Workflow Task start. It's the offset of the last
+    Record that the subscription received before this Workflow Task, or the `after_offset` of the
+    `SubscribeStream` command if it hadn't received any.
     """
     hash: builtins.bytes
-    """A hash of the Records of all deliveries, empty if there are none. The first byte is the version
-    of the hash.
+    """A hash of the offset and the body of each Record that this Workflow Task delivered to the
+    subscription. Empty if no delivery has Records. The first byte is the version of the hash.
 
-    In version 1, the 16 bytes after it are the start of a SHA-256 of these parts of each Record,
-    in Stream order:
+    In version 1, the first 16 bytes of a SHA-256 digest follow the version byte. Core hashes these
+    parts of each Record, in Stream order:
 
     * The offset.
     * The number of metadata entries of the body, and the key and the value of each one. The
@@ -427,9 +425,9 @@ class StreamReadEntry(google.protobuf.message.Message):
     * The number of `external_payloads` of the body, and the `size_bytes` of each one as 8 bytes
       with the most significant byte first.
 
-    Any other number has 4 bytes with the most significant byte first. A byte string has its length
-    before it, as such a number. The Producer isn't a part of the hash, because an SDK upgrade can
-    add a kind of Producer or a field to one.
+    Core encodes every other number as 4 bytes with the most significant byte first, and puts the
+    length of each byte string before it in the same format. The hash doesn't include the Producer,
+    because an SDK upgrade can add a kind of Producer or a field to one.
     """
     @property
     def deliveries(
