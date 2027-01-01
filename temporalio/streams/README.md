@@ -40,7 +40,9 @@ such as `StreamRef[str](id=...)` to `get_stream`:
 from temporalio.streams import StreamRef
 
 stream = client.get_stream(StreamRef[str](id="orders"))
-async for record in stream.read(after_offset=last_offset):
+last_offset = b""  # Or use the offset of the last Record you handled.
+records = stream.read(after_offset=last_offset)
+async for record in records:
     await handle(record.body)
     last_offset = record.offset
 ```
@@ -49,14 +51,15 @@ A ref without a body type raises `TypeError` when read. A Stream from `create_st
 without a body type accepts any body.
 
 `read` returns an async iterator of the Records after `after_offset`. At the end of the
-Stream, it waits for the next Record with no time limit. To close the iterator, call its
-`aclose` method.
+Stream, it waits for the next Record with no time limit. To close the iterator, call
+`await records.aclose()`.
 
 To read only the Records that a Stream has now, call `describe` and stop at its
 `last_offset`. If the Stream is empty or you already read up to that offset, skip the
 read, because it would wait for a new Record:
 
 ```python
+last_offset = b""  # Or use the offset of the last Record you handled.
 end = (await stream.describe()).last_offset
 if end and end != last_offset:
     async for record in stream.read(after_offset=last_offset):
