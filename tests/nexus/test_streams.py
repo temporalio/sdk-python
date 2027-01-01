@@ -342,7 +342,7 @@ async def test_a_client_call_reaches_the_selected_store(
         assert ids == [None, None]
     # The interceptor sees each append and each flush.
     assert intercepted == [(ref_store, ref_store)] * (4 if operation == "append" else 2)
-    # A flush finds the queue of its Store, so it selects the Store too.
+    # A flush also selects a Store because the Store is part of the append line's key.
     assert selects == (
         [temporalio.streams.StreamSelectContext(id="s", namespace="default")]
         * (4 if operation == "append" else 2)
@@ -1154,6 +1154,40 @@ async def test_a_client_drops_only_idle_append_lines() -> None:
     stream.append(3, producer=new)
     assert (await stream.flush(producer=new)).last_offset
     assert len(lines) == limit
+
+
+async def test_a_cancelled_flush_keeps_its_refusal_at_the_append_line_limit() -> None:
+    store, refused = FaultStore(), asyncio.Event()
+    client = temporalio.client.Client(
+        Mock(spec=temporalio.service.ServiceClient),
+        stream_config=temporalio.streams.StreamConfig([store]),
+    )
+    stream = client.get_stream(
+        temporalio.nexus.system.stream_service.StreamRef[int](id="missing")
+    )
+    limit = temporalio.client._stream_store._MAX_LINES
+
+    async def refuse(call: Callable[[], Awaitable[Any]]) -> Any:
+        try:
+            return await call()
+        finally:
+            refused.set()
+
+    store.faults["append_records"].append(refuse)
+    stream.append(1)
+    flushing = asyncio.create_task(stream.flush())
+    for i in range(1, limit):
+        stream.append(1, producer=_client_producer(f"p{i}"))
+
+    # The flush has its failure, but the caller is cancelled before it receives it.
+    await refused.wait()
+    flushing.cancel()
+    with pytest.raises(RuntimeError, match=f"at most {limit} append lines"):
+        stream.append(1, producer=_client_producer("new"))
+    with pytest.raises(asyncio.CancelledError):
+        await flushing
+    with pytest.raises(temporalio.streams.StreamError, match="doesn't exist"):
+        await stream.flush()
 
 
 def test_client_appends_to_a_stream_refuse_a_second_open_event_loop() -> None:
