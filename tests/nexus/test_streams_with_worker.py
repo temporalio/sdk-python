@@ -1,11 +1,12 @@
 """Tests of Streams with a Worker on the test server."""
 
 import asyncio
+import concurrent.futures
 import dataclasses
 import threading
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -36,6 +37,9 @@ from temporalio.converter import (
 )
 from temporalio.exceptions import ApplicationError
 from temporalio.nexus.system.stream_service import (
+    ClientProducer,
+    Producer,
+    ProducerKindClient,
     ProducerKindLocalActivity,
     ProducerKindWorkflow,
     StreamIdConflictPolicy,
@@ -49,7 +53,12 @@ from temporalio.worker import (
     Worker,
 )
 from temporalio.worker._workflow_streams import _HAND_OFF_APPENDS
-from tests.helpers import assert_task_fail_eventually, new_worker
+from tests.helpers import (
+    LogCapturer,
+    assert_eventually,
+    assert_task_fail_eventually,
+    new_worker,
+)
 from tests.helpers.streams import (
     CodecCall,
     ContextCodec,
@@ -160,6 +169,121 @@ async def test_two_activities_with_one_id_write_as_two_producers(
     assert [(p.activity_id, p.scheduled_event_id) for p in producers] == [
         ("one id", event.event_id) for event in scheduled
     ]
+
+
+@workflow.defn
+class _OneAttemptWorkflow:
+    @workflow.run
+    async def run(self) -> None:
+        await workflow.execute_activity(
+            "one attempt",
+            start_to_close_timeout=timedelta(seconds=10),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
+def _lines(client: Client) -> Any:
+    return cast(Any, client._impl)._stream_appends._lines
+
+
+def _unraised(logs: LogCapturer) -> list[Any]:
+    """Return each logged failure of an append that no flush raised."""
+    return logs.find_all(lambda record: "no flush raised" in record.message)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_append_lines_of_an_activity_attempt_go_after_it_ends(
+    client: Client, fails: bool
+) -> None:
+    store, held = FaultStore(), Hold()
+    store.faults["append_records"].append(held)
+    client = stream_client(client, store)
+    # The Stream doesn't exist, so the Store refuses each append.
+    stream = client.get_stream(StreamRef[int](id="missing"))
+    other = Producer(
+        kind=ProducerKindClient(ClientProducer(namespace="default", id="other"))
+    )
+
+    @activity.defn(name="one attempt")
+    async def append() -> None:
+        stream.append(1)
+        stream.append(2, producer=other)
+        if fails:
+            raise ApplicationError("The attempt fails")
+
+    with LogCapturer().logs_captured(activity.logger.base_logger) as logs:
+        await run(client, RunOptions(_OneAttemptWorkflow, activities=[append]))
+        # The attempt ended, but its append is still pending.
+        assert held.started.is_set() and not held.cancelled.is_set()
+        assert len(_lines(client)) == 2 and not _unraised(logs)
+        held.release()
+
+        async def only_the_other_line() -> None:
+            assert len(_lines(client)) == 1
+
+        await assert_eventually(only_the_other_line)
+    [warning] = _unraised(logs)
+    assert warning.message.startswith(
+        "An append of the Activity attempt to the Stream 'missing' failed with "
+        "stream_not_found"
+    )
+    assert warning.__dict__["temporal_activity"]["activity_type"] == "one attempt"
+    # The caller can still flush with the Producer that it passed.
+    with pytest.raises(StreamError):
+        await stream.flush(producer=other)
+
+
+async def test_the_append_lines_of_a_sync_activity_go_after_it_ends(
+    client: Client,
+) -> None:
+    client = stream_client(client, FaultStore())
+    stream = client.get_stream(StreamRef[int](id="missing"))
+
+    async def append() -> None:
+        stream.append(1)
+
+    @activity.defn(name="one attempt")
+    def append_in_a_new_event_loop() -> None:
+        asyncio.run(append())
+
+    with (
+        concurrent.futures.ThreadPoolExecutor(1) as executor,
+        LogCapturer().logs_captured(activity.logger.base_logger) as logs,
+    ):
+        options = RunOptions(
+            _OneAttemptWorkflow,
+            activities=[append_in_a_new_event_loop],
+            worker={"activity_executor": executor},
+        )
+        await run(client, options)
+    assert len(_unraised(logs)) == 1
+    assert not _lines(client)
+
+
+async def test_an_activity_that_completes_asynchronously_can_still_flush(
+    client: Client,
+) -> None:
+    client = stream_client(client, FaultStore())
+    stream = client.get_stream(StreamRef[int](id="missing"))
+    started: asyncio.Queue[tuple[bytes, Producer]] = asyncio.Queue()
+
+    @activity.defn(name="one attempt")
+    async def append() -> None:
+        stream.append(1)
+        started.put_nowait((activity.info().task_token, current_producer()))
+        activity.raise_complete_async()
+
+    producers: list[Producer] = []
+
+    async def complete(_handle: Any, _worker: Worker) -> None:
+        token, producer = await started.get()
+        producers.append(producer)
+        await client.get_async_activity_handle(task_token=token).complete()
+
+    options = RunOptions(_OneAttemptWorkflow, activities=[append], during=complete)
+    await run(client, options)
+    with pytest.raises(StreamError):
+        await stream.flush(producer=producers[0])
 
 
 @activity.defn
