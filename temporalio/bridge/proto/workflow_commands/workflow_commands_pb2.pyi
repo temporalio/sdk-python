@@ -1968,15 +1968,15 @@ global___RequestCancelNexusOperation = RequestCancelNexusOperation
 
 @typing.final
 class AppendToStream(google.protobuf.message.Message):
-    """Appends Records to a Stream.
+    """Appends Records to a Stream. Lang receives no job for this command, and the append has no
+    separate History event. A `FlushStream` after it tells Workflow code whether the Store wrote the
+    Records.
 
-    Core sends the appends of the run to the Stream in order, one Store call at a time. If the Store
-    refuses the append, Core keeps it and sends it again. The append has no separate History event,
-    and lang receives no job for it. A `FlushStream` after the append tells Workflow code whether the
-    Store wrote the Records.
-
-    Core completes the Workflow Task without waiting for the append. When a command ends the
-    Workflow, Core doesn't wait for a pending append either.
+    Core sends the appends of a run to a Stream in order. If the Store refuses an append, Core
+    retries it before it sends the appends after it. Core completes the Workflow Task without waiting
+    for the Store, unless new appends don't fit under `max_pending_append_bytes`. When a command ends
+    the Workflow, Core doesn't wait for pending appends either, so their Records can be missing from
+    the Stream.
 
     Lang can also send this command before it completes the activation, with the Worker's
     `submit_stream_commands` call. If the run has Workflow Task chunking on, Core fails the Workflow
@@ -2025,17 +2025,16 @@ global___AppendToStream = AppendToStream
 
 @typing.final
 class FlushStream(google.protobuf.message.Message):
-    """Waits for every append that this Workflow run has made to the Stream.
+    """Waits until the Store has written every append that the run made to the Stream so far. Lang
+    receives the result in a `ResolveStreamFlush` job, and Core records it in a `core_stream_flush`
+    marker.
 
-    Lang receives the result in a `ResolveStreamFlush` job of a later activation, and Core records
-    it in a `core_stream_flush` marker. A pending `FlushStream` keeps the Workflow Task open, like a
-    running Local Activity.
+    The flush fails if the Store refuses the oldest pending append to the Stream, or doesn't respond
+    to it within the `outage_deadline` of the Store. The appends stay pending in both cases, and Core
+    retries a refused append.
 
-    The `FlushStream` fails if the Store refuses the oldest pending append of the Stream, or if that
-    append has no response for the `outage_deadline` of the Store. The appends stay pending in both
-    cases, and Core sends a refused append again.
-
-    If the run has Workflow Task chunking on, Core fails the Workflow Task for this command.
+    A pending flush keeps the Workflow Task open, like a running Local Activity. If the run has
+    Workflow Task chunking on, Core fails the Workflow Task for this command.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
