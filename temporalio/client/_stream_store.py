@@ -675,14 +675,13 @@ async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]
 
 _MAX_LINES = 1024
 """Maximum number of append lines that one client keeps. A line has the appends of one
-Producer to one Stream, and each Activity attempt is a separate Producer. After an
-attempt ends, the client drops its lines as soon as they have no pending append.
+Producer to one Stream, and each Activity attempt is a separate Producer.
 
 A client with this many lines drops the least recently used idle line to make room for a
-new one. An idle line has no pending append, and no failure that no flush raised. If no
-line is idle, the client refuses an append that needs a new line. A dropped line loses
-its last offset, so the next flush of that Producer returns no offset if no new append
-comes before it."""
+new one. An idle line has no pending append, and no failure that no flush raised. A line
+of an ended Activity attempt is also idle if it has such a failure. If no line is idle,
+the client refuses an append that needs a new line. A dropped line loses its last offset,
+so the next flush of that Producer returns no offset if no new append comes before it."""
 
 
 class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
@@ -695,8 +694,6 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         self._lines: collections.OrderedDict[tuple[str, str, bytes], _Line] = (
             collections.OrderedDict()
         )
-        # `asyncio` itself has only a weak reference to a task.
-        self._ending: set[asyncio.Task[None]] = set()
 
     def append(
         self,
@@ -795,9 +792,14 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         that has a failure that no flush raised. The Worker calls this after the code of
         the attempt ended.
 
-        A line with a pending append stays until the append has a result. The append isn't
-        cancelled, because an Activity that ends right after an append would then always
-        lose the Record, also with a Store that works.
+        A pending append goes on, because an Activity that ends right after an append would
+        otherwise always lose the Record. Its line stays until the append has a result and
+        the client needs room. If the append fails, nothing logs it, because nobody owns
+        the line after the end of the attempt.
+
+        A new append with the same Producer undoes this, and its failure stays until a
+        flush raises it. That includes an append of a task that outlives its attempt. The
+        Worker also doesn't clean up a client inside a process pool.
 
         This applies only to the default Producer of the attempt. If Activity code passed
         another Producer, its caller can still flush with that one.
@@ -811,24 +813,20 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
             converter.failure_converter,
         ).SerializeToString(deterministic=True)
         for key, line in list(self._lines.items()):
-            if key[2] == producer:
-                task = asyncio.create_task(self._end_line(key, line))
-                self._ending.add(task)
-                task.add_done_callback(self._ending.discard)
-
-    async def _end_line(self, key: tuple[str, str, bytes], line: _Line) -> None:
-        try:
-            await line.flush()
-        except (Exception, asyncio.CancelledError) as err:
-            # The message of an error can have user data, so log only its type.
-            reason = err.type if isinstance(err, StreamError) else type(err).__name__
-            temporalio.activity.logger.warning(
-                f"An append of the Activity attempt to the Stream '{key[1]}' failed with "
-                f"{reason}, and no flush raised the failure"
-            )
-            if isinstance(err, asyncio.CancelledError):
-                raise
-        finally:
+            if key[2] != producer:
+                continue
+            line._end()
+            if not line._is_idle():
+                continue
+            if (err := line._failure) is not None:
+                # The message of an error can have user data, so log only its type.
+                reason = (
+                    err.type if isinstance(err, StreamError) else type(err).__name__
+                )
+                temporalio.activity.logger.warning(
+                    f"An append of the Activity attempt to the Stream '{key[1]}' failed "
+                    f"with {reason}, and no flush raised the failure"
+                )
             if self._lines.get(key) is line:
                 del self._lines[key]
 
@@ -843,15 +841,19 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
             self._lines.move_to_end(key)
             return self._lines[key]
         if len(self._lines) >= _MAX_LINES:
-            idle = next((k for k, line in self._lines.items() if line._is_idle()), None)
-            if idle is None:
+            # A sync Activity can append from another thread, so scan a copy.
+            for idle, line in list(self._lines.items()):
+                if line._is_idle():
+                    self._lines.pop(idle, None)
+                    if len(self._lines) < _MAX_LINES:
+                        break
+            else:
                 raise RuntimeError(
                     f"The client keeps at most {_MAX_LINES} append lines, one for each "
                     "Producer and Stream, and each of them has a pending append or a "
                     "failure that no flush raised. A flush of those Producers makes "
                     "room for a new line"
                 )
-            del self._lines[idle]
         line = self._lines[key] = _Line()
         return line
 
@@ -912,9 +914,23 @@ class _Line:
         # The first failure among the appends after the last flush.
         self._failure: BaseException | None = None
         self._last_offset = b""
+        # Whether the Activity attempt of the line ended after the last append.
+        self._ended = False
 
     def _is_idle(self) -> bool:
-        return not self._calls and not self._flushes and self._failure is None
+        """Whether the client can drop the line."""
+        return (
+            not self._calls
+            and not self._flushes
+            and (self._ended or self._failure is None)
+        )
+
+    def _end(self) -> None:
+        self._ended = True
+        # Nothing can answer the appends of a closed loop, such as one that a sync
+        # Activity made for its calls.
+        if self._loop is not None and self._loop.is_closed():
+            self._lose()
 
     def append(
         self,
@@ -924,6 +940,7 @@ class _Line:
         timed_out: StreamError,
     ) -> None:
         loop = self._enter()
+        self._ended = False
         call = _Call(
             self._next_seq,
             encode,
