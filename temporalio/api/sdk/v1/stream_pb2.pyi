@@ -173,7 +173,8 @@ global___AppendRecordsRequest = AppendRecordsRequest
 class FlushStreamRequest(google.protobuf.message.Message):
     """Experimental. Might change in the future.
     In Workflow code, a flush waits for every append that the run has made to the Stream. In client
-    or Activity code, it waits for the appends of its Producer.
+    or Activity code, it waits for the appends that the same client has made to the Stream with the
+    same Producer and attempt.
 
     - In Workflow code, the SDK sends a refused append again, before any append that the run made
       to the Stream after it. A flush fails with the refusal if the Store still refuses that append.
