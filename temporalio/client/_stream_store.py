@@ -808,26 +808,28 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
 
         A pending append goes on, because an Activity that ends right after an append would
         otherwise always lose the Record. Its line stays until the append has a result and
-        the client needs room. If the append fails, nothing logs it, because nobody owns
-        the line after the end of the attempt.
+        the client needs room. If the append fails, nothing logs it. A flush with the same
+        Producer still raises the failure, as long as the client has the line.
 
         A new append with the same Producer undoes this, and its failure stays until a
         flush raises it. That includes an append of a task that outlives its attempt. The
         Worker also doesn't clean up a client inside a process pool.
 
+        The server can start the next attempt while the code of this one still runs. If that
+        attempt made the last append of a line, the line stays as it is.
+
         This applies only to the default Producer of the attempt. If Activity code passed
         another Producer, its caller can still flush with that one.
         """
+        info = temporalio.activity.info()
         converter = self._client.data_converter
         producer = _model_to_proto(
-            temporalio.nexus.system._support.activity_producer(
-                temporalio.activity.info()
-            ),
+            temporalio.nexus.system._support.activity_producer(info),
             converter.payload_converter,
             converter.failure_converter,
         ).SerializeToString(deterministic=True)
         for key, line in list(self._lines.items()):
-            if key[2] != producer:
+            if key[2] != producer or line._attempt != info.task_token:
                 continue
             line._end()
             if not line._is_idle():
@@ -928,7 +930,9 @@ class _Line:
         # The first failure among the appends after the last flush.
         self._failure: BaseException | None = None
         self._last_offset = b""
-        # Whether the Activity attempt of the line ended after the last append.
+        # The task token of the Activity attempt that made the last append, if one did.
+        self._attempt: bytes | None = None
+        # Whether that attempt ended.
         self._ended = False
 
     def _is_idle(self) -> bool:
@@ -940,9 +944,13 @@ class _Line:
         )
 
     def _end(self) -> None:
+        """Mark the line as one of an ended Activity attempt.
+
+        Nothing can answer the appends of a closed event loop, such as one that a sync
+        Activity made for its calls, so this fails them. A loop that stopped but isn't
+        closed can run again, so its appends stay pending, and the line stays too.
+        """
         self._ended = True
-        # Nothing can answer the appends of a closed loop, such as one that a sync
-        # Activity made for its calls.
         if self._loop is not None and self._loop.is_closed():
             self._lose()
 
@@ -954,6 +962,8 @@ class _Line:
         timed_out: StreamError,
     ) -> None:
         loop = self._enter()
+        in_activity = temporalio.activity.in_activity()
+        self._attempt = temporalio.activity.info().task_token if in_activity else None
         self._ended = False
         call = _Call(
             self._next_seq,
