@@ -566,7 +566,8 @@ async def _client_describe_stream(  # pyright: ignore[reportUnusedFunction]
 
 _MAX_LINES = 1024
 """Maximum number of append lines that one client keeps. A line has the appends of one
-Producer to one Stream, and each Activity attempt is a separate Producer.
+Producer to one Stream. The key of a line includes the attempt of the Producer, so by
+default each Activity attempt has separate lines.
 
 A client with this many lines drops the least recently used idle line to make room for a
 new one. An idle line has no pending append, and no failure that no flush raised. A line
@@ -592,8 +593,8 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         rpc_metadata: Mapping[str, str | bytes] | None,
         rpc_timeout: timedelta | None,
     ) -> None:
-        """Call the Store for the append immediately. The next flush of its
-        Producer reports the result.
+        """Start an append. The SDK calls the Store after encoding the Records.
+        The next flush for this Producer and Stream reports the result.
 
         ``rpc_timeout`` limits the Store call of the append, and doesn't include the
         time of the codec. When it runs out, the SDK drops this append and the pending
@@ -679,18 +680,20 @@ class _ClientStreamAppends:  # pyright: ignore[reportUnusedClass]
         )
 
     def end_attempt(self) -> None:
-        """Drop the lines of the current Activity attempt, and log a warning for each one
-        that has a failure that no flush raised. The Worker calls this after the code of
-        the attempt ended.
+        """Drop the lines of the current Activity attempt that have no pending append,
+        and log a warning for each one that has a failure that no flush raised. The
+        Worker calls this after the code of the attempt ended.
 
-        A pending append goes on, because an Activity that ends right after an append would
-        otherwise always lose the Record. Its line stays until the append has a result and
-        the client needs room. If the append fails, nothing logs it. A flush with the same
-        Producer still raises the failure, as long as the client has the line.
+        A pending append goes on, because an Activity that ends right after an append
+        would otherwise lose the Record. Its line stays until the append has a result
+        and the client needs room. Nothing logs a failure of such a line, even if it
+        came before the end of the attempt. A flush with the same Producer still raises
+        the failure, as long as the client has the line.
 
         A new append with the same Producer undoes this, and its failure stays until a
-        flush raises it. That includes an append of a task that outlives its attempt. The
-        Worker also doesn't clean up a client inside a process pool.
+        flush raises it. That includes an append of a task that outlives its attempt.
+        The Worker doesn't call this for an Activity that completes asynchronously, and
+        it can't clean up a client inside a process pool.
 
         The server can start the next attempt while the code of this one still runs. If that
         attempt made the last append of a line, the line stays as it is.
@@ -1040,7 +1043,8 @@ class _Line:
 
     def _abandon(self, flush: _Flush) -> None:
         """Pass the failure of ``flush`` to the next flush, if its caller didn't receive
-        it. It replaces a failure that the next flush already has.
+        it. If the next flush already has a failure, this one replaces it, because it
+        came first.
         """
         if flush in self._flushes:
             at = self._flushes.index(flush)

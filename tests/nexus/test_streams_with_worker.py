@@ -835,7 +835,7 @@ def _events(history: Any, event_type: EventType.ValueType) -> list[Any]:
 
 
 class _ActivityTypes(Interceptor):
-    """Logs the type of each Activity that its Worker runs."""
+    """Collects the type of each Activity that its Worker runs."""
 
     def __init__(self) -> None:
         super().__init__()

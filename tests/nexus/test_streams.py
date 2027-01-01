@@ -334,7 +334,7 @@ async def test_a_client_call_reaches_the_selected_store(
         assert ids == [None, None]
     # The interceptor sees each append and each flush.
     assert intercepted == [(ref_store, ref_store)] * (4 if operation == "append" else 2)
-    # A flush finds the queue of its Store, so it selects the Store too.
+    # A flush also selects a Store because the Store is part of the append line's key.
     assert selects == (
         [temporalio.streams.StreamSelectContext(id="s", namespace="default")]
         * (4 if operation == "append" else 2)

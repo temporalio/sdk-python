@@ -4,12 +4,13 @@ Workflow code must do the same thing each time it replays, but a Store call is I
 whose response can change. So Workflow code doesn't call a Store itself:
 
 * An append is a command with no result. Core sends the appends of a run to a Stream in
-  order, one Store call at a time. A pending append doesn't keep the Workflow Task open,
-  and an append has no separate History event. At a Workflow Task completion, Core
-  records how far the Store wrote the appends to each Stream, in a ``core_stream_flush``
-  marker with ``seq`` 0. In a long series of appends with no ``await``, the SDK sends
-  the first ones to Core before the activation completes, so the Store can write them
-  while Workflow code runs.
+  order, one Store call at a time. Core completes the Workflow Task without waiting for
+  pending appends, unless new appends don't fit under ``max_pending_append_bytes``. An
+  append has no separate History event. At a Workflow Task completion, Core records how
+  far the Store wrote the appends to each Stream, in a ``core_stream_flush`` marker with
+  ``seq`` 0. In a long series of appends with no ``await``, the SDK sends the first ones
+  to Core before the activation completes, so the Store can write them while Workflow
+  code runs.
 * A flush is a command too, and waits for the appends before it. If the Store refuses
   the oldest pending one, or has an outage, Core resolves the flush with that failure.
   The appends stay pending, and Core retries a refused one. Core records the result of
@@ -248,10 +249,11 @@ class _WorkflowStreams:  # pyright: ignore[reportUnusedClass]
                 activity=_STORE_CALL_ACTIVITY,
                 args=(operation, store.name(), request, request_id),
                 activity_id=None,
-                # A hung Store call times out after half the Workflow Task timeout,
-                # before Core heartbeats the Workflow Task. With only one attempt, an
-                # outage fails the call immediately. By default the error fails the
-                # Workflow Task, so History gets no marker.
+                # A hung Store call times out after half the Workflow Task timeout. If
+                # the call starts early in the Workflow Task, this is before Core
+                # heartbeats it. With only one attempt, an outage fails the call
+                # immediately. By default the error fails the Workflow Task, so History
+                # gets no marker.
                 schedule_to_close_timeout=instance._info.task_timeout / 2,
                 schedule_to_start_timeout=None,
                 start_to_close_timeout=None,
@@ -413,7 +415,7 @@ def _stream_error_from_failure(
     failure: temporalio.api.failure.v1.Failure,
 ) -> StreamError | None:
     """Return the ``StreamError`` of a failed create or describe, or ``None`` if the
-    failure isn't a refusal.
+    failure doesn't come from a ``StreamError``.
 
     The reason comes from the type of the failure. The details have it too, but the
     user's payload converter picks their encoding.
