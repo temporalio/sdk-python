@@ -76,7 +76,9 @@ class Stream(typing.Generic[BodyT]):
         max_records: int | None = None,
         max_bytes: int | None = None,
     ) -> ItemIterator[StreamRecord[BodyT]]:
-        """Read the Records after an offset, in order. The iterator waits for new Records."""
+        """Return an async iterator of the Records after an offset, in order. It waits for
+        new Records.
+        """
         request = ReadRecordsRequest(
             stream_ref=self.stream_ref,
             after_offset=after_offset,

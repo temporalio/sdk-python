@@ -70,13 +70,13 @@ class WorkflowActivation(google.protobuf.message.Message):
      this to ensure the LA resolution happens after that cancel (or whatever else it may be) as it
      normally would have when executing.
     * Stream flush results go right after the local activity resolutions, for the same reason. Within
-     one activation, they are in the order Core receives them. Each result's marker records the index
-     of its activation (counted from 0 within its workflow task). Replay delivers the result in the
-     activation with that index, in the order of the markers.
-    * Stream read results go after the flush results, in the order of the `seq` of their
-     subscriptions. The read marker of the workflow task records the index of the activation of each
-     one. An activation with an update has no read result, because history doesn't have a rejected
-     update.
+     one activation, they are in the order Core received them. The marker of each result records the
+     index of the activation that delivers it, counted from 0 within the workflow task. Replay
+     delivers the result in that activation, in the order of the markers.
+    * Stream read results go after the flush results, sorted by the `seq` of their subscriptions. The
+     read marker of the Workflow Task records the activation index of each result. Core doesn't put a
+     read result into an activation with an Update, because History doesn't contain an Update that
+     Workflow code rejects.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -129,8 +129,8 @@ class WorkflowActivation(google.protobuf.message.Message):
     history_size_bytes: builtins.int
     """The history size in bytes as of the last WFT started event"""
     continue_as_new_suggested: builtins.bool
-    """Set true if the most recent WFT started event had this suggestion, or if the run already read
-    so much from Streams that a replay takes long
+    """Set true if the most recent WFT started event had this suggestion, or if the run has read so
+    much from Streams that a replay takes a long time
     """
     last_sdk_version: builtins.str
     """The last seen SDK version from the most recent WFT completed event"""
@@ -1753,11 +1753,12 @@ class StreamFlushed(google.protobuf.message.Message):
     LAST_OFFSET_FIELD_NUMBER: builtins.int
     last_offset: builtins.bytes
     """The last offset that the Store returned for the run's appends to the Stream before the flush.
-    Empty if the Store returned none.
+    Empty if the Store returned none. A reader that starts after this offset receives every
+    Record that the run appends after the flush.
 
-    If new Workflow code adds a flush before an append that History has a result for, the offset
-    is also empty after a replay. Core then knows only the offset of an append after the flush,
-    and a reader that starts after that offset would miss Records.
+    The offset is also empty if a change of the Workflow code added the flush, and History only
+    has the offset of an append after it. A reader that starts after that offset would miss
+    Records.
     """
     def __init__(
         self,
@@ -1890,11 +1891,11 @@ global___StreamRecords = StreamRecords
 
 @typing.final
 class StreamReadBackoff(google.protobuf.message.Message):
-    """Tells lang to wait before it awaits the subscription again.
+    """A retry delay for a Stream subscription.
 
-    Lang starts a timer with `backoff_duration`, and leaves the subscription out of
-    `awaited_subscriptions` until the timer fires. Workflow code doesn't get an error. A local
-    activity with a long retry interval works the same way (see `DoBackoff`).
+    Lang starts a Timer for `backoff_duration` and leaves the subscription out of
+    `awaited_subscriptions` until the Timer fires. Workflow code doesn't receive an error. A Local
+    Activity retry with `DoBackoff` works the same way.
     """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
