@@ -2187,6 +2187,7 @@ def test_a_client_reader_that_retries_gets_each_record_once_in_order(
         async def close() -> None:
             for _ in range(2):
                 await records.aclose()
+                assert not records._page
             with pytest.raises(StopAsyncIteration):
                 await anext(records)
 
@@ -2196,8 +2197,8 @@ def test_a_client_reader_that_retries_gets_each_record_once_in_order(
         records = read(offset)
         while len(got) < total:
             if rng.random() < 0.1:
-                # Closing can leave unread Records in the page. Resume after the
-                # last Record returned to the caller, even in the middle of a page.
+                # Closing drops the unread Records of the page. Resume after the last
+                # Record returned to the caller, even in the middle of a page.
                 await close()
                 records = read(offset)
             store.faults["read_records"].clear()

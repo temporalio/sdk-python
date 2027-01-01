@@ -635,6 +635,7 @@ class _ClientStreamRead(  # pyright: ignore[reportUnusedClass]
         """Close the iterator. Any unread Records of the page are dropped."""
         self._assert_not_running("aclose")
         self._closed = True
+        self._page.clear()
 
     async def _read_page(self) -> None:
         client = self._client
