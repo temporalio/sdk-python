@@ -37,6 +37,7 @@ from .types import CallableType
 
 if TYPE_CHECKING:
     from temporalio.client import Client
+    from temporalio.client._stream_store import _ClientStreamAppends
 
 
 @overload
@@ -253,6 +254,8 @@ class _Context:
     runtime_metric_meter: temporalio.common.MetricMeter | None
     client: Client | None
     cancellation_details: _ActivityCancellationDetailsHolder
+    stream_appends: set[_ClientStreamAppends] = dataclasses.field(default_factory=set)
+    """The Stream appends of each client that the attempt appended with."""
     _logger_details: Mapping[str, Any] | None = None
     _payload_converter: temporalio.converter.PayloadConverter | None = None
     _metric_meter: temporalio.common.MetricMeter | None = None
