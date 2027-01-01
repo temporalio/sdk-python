@@ -8,6 +8,7 @@ import typing
 import temporalio.nexus.system._support as _support
 
 from .. import models
+from .._item_iterator import ItemIterator
 
 __all__ = [
     "_first_system_nexus_interceptor",
@@ -53,14 +54,14 @@ class _SystemNexusWorkflowOutboundInterceptorBase(abc.ABC):
         """Intercept the FlushStream operation."""
         return await self._next_system_nexus_interceptor().start_flush_stream(request)
 
-    async def start_read_records(
+    def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
-        output_type: type[models.ReadRecordsResponse[typing.Any]] | None = None,
-    ) -> models.ReadRecordsResponse[typing.Any]:
+        item_type: type[models.StreamRecord[typing.Any]] | None = None,
+    ) -> ItemIterator[models.StreamRecord[typing.Any]]:
         """Intercept the ReadRecords operation."""
-        return await self._next_system_nexus_interceptor().start_read_records(
-            request, output_type
+        return self._next_system_nexus_interceptor().start_read_records(
+            request, item_type
         )
 
     async def start_describe_stream(
@@ -93,12 +94,12 @@ class _SystemNexusWorkflowOutboundInterceptorTerminal(abc.ABC):
     ) -> models.FlushStreamResponse:
         return await _support.workflow_flush_stream(self, request)
 
-    async def start_read_records(
+    def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
-        output_type: type[models.ReadRecordsResponse[typing.Any]] | None = None,
-    ) -> models.ReadRecordsResponse[typing.Any]:
-        return await _support.workflow_read_records(self, request, output_type)
+        item_type: type[models.StreamRecord[typing.Any]] | None = None,
+    ) -> ItemIterator[models.StreamRecord[typing.Any]]:
+        return _support.workflow_read_records(self, request, item_type)
 
     async def start_describe_stream(
         self,

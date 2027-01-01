@@ -23,7 +23,7 @@ from temporalio.api.stream.v1 import (
 )
 
 DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n4temporal/api/streamservice/v1/request_response.proto\x12\x1dtemporal.api.streamservice.v1\x1a\x1egoogle/protobuf/duration.proto\x1a"temporal/api/enums/v1/stream.proto\x1a$temporal/api/stream/v1/message.proto"s\n\x13\x43reateStreamRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t\x12I\n\x12id_conflict_policy\x18\x02 \x01(\x0e\x32-.temporal.api.enums.v1.StreamIdConflictPolicy"\'\n\x14\x43reateStreamResponse\x12\x0f\n\x07\x63reated\x18\x01 \x01(\x08"\xa6\x01\n\x14\x41ppendRecordsRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t\x12\x32\n\x08producer\x18\x02 \x01(\x0b\x32 .temporal.api.stream.v1.Producer\x12\x35\n\x07records\x18\x03 \x03(\x0b\x32$.temporal.api.stream.v1.AppendRecord\x12\x10\n\x08sequence\x18\x04 \x01(\x03",\n\x15\x41ppendRecordsResponse\x12\x13\n\x0blast_offset\x18\x02 \x01(\x0c"\x8e\x01\n\x12ReadRecordsRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t\x12\x14\n\x0c\x61\x66ter_offset\x18\x02 \x01(\x0c\x12\x13\n\x0bmax_records\x18\x03 \x01(\x05\x12\x11\n\tmax_bytes\x18\x04 \x01(\x03\x12\'\n\x04wait\x18\x05 \x01(\x0b\x32\x19.google.protobuf.Duration"L\n\x13ReadRecordsResponse\x12\x35\n\x07records\x18\x01 \x03(\x0b\x32$.temporal.api.stream.v1.StreamRecord"*\n\x15\x44\x65scribeStreamRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t"-\n\x16\x44\x65scribeStreamResponse\x12\x13\n\x0blast_offset\x18\x01 \x01(\x0c\x42\xb4\x01\n io.temporal.api.streamservice.v1B\x14RequestResponseProtoP\x01Z1go.temporal.io/api/streamservice/v1;streamservice\xaa\x02\x1fTemporalio.Api.StreamService.V1\xea\x02"Temporalio::Api::StreamService::V1b\x06proto3'
+    b'\n4temporal/api/streamservice/v1/request_response.proto\x12\x1dtemporal.api.streamservice.v1\x1a\x1egoogle/protobuf/duration.proto\x1a"temporal/api/enums/v1/stream.proto\x1a$temporal/api/stream/v1/message.proto"s\n\x13\x43reateStreamRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t\x12I\n\x12id_conflict_policy\x18\x02 \x01(\x0e\x32-.temporal.api.enums.v1.StreamIdConflictPolicy"\'\n\x14\x43reateStreamResponse\x12\x0f\n\x07\x63reated\x18\x01 \x01(\x08"\xa6\x01\n\x14\x41ppendRecordsRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t\x12\x32\n\x08producer\x18\x02 \x01(\x0b\x32 .temporal.api.stream.v1.Producer\x12\x35\n\x07records\x18\x03 \x03(\x0b\x32$.temporal.api.stream.v1.AppendRecord\x12\x10\n\x08sequence\x18\x04 \x01(\x03",\n\x15\x41ppendRecordsResponse\x12\x13\n\x0blast_offset\x18\x02 \x01(\x0c"\xc9\x01\n\x12ReadRecordsRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t\x12\x14\n\x0c\x61\x66ter_offset\x18\x02 \x01(\x0c\x12\x13\n\x0bmax_records\x18\x03 \x01(\x05\x12\x11\n\tmax_bytes\x18\x04 \x01(\x03\x12\'\n\x04wait\x18\x05 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x39\n\x05watch\x18\x06 \x01(\x0b\x32*.temporal.api.streamservice.v1.StreamWatch"]\n\x13ReadRecordsResponse\x12\x35\n\x07records\x18\x01 \x03(\x0b\x32$.temporal.api.stream.v1.StreamRecord\x12\x0f\n\x07watched\x18\x02 \x01(\x08"+\n\x0bStreamWatch\x12\n\n\x02id\x18\x01 \x01(\t\x12\x10\n\x08notifier\x18\x02 \x01(\t"Y\n\x11\x44ueWatchesRequest\x12\x10\n\x08notifier\x18\x01 \x01(\t\x12\x32\n\x0fredeliver_after\x18\x02 \x01(\x0b\x32\x19.google.protobuf.Duration"?\n\x08\x44ueWatch\x12\n\n\x02id\x18\x01 \x01(\t\x12\x11\n\tstream_id\x18\x02 \x01(\t\x12\x14\n\x0c\x61\x66ter_offset\x18\x03 \x01(\x0c"b\n\x14RemoveWatchesRequest\x12\x10\n\x08notifier\x18\x01 \x01(\t\x12\x38\n\x07watches\x18\x02 \x03(\x0b\x32\'.temporal.api.streamservice.v1.DueWatch"\x17\n\x15RemoveWatchesResponse"*\n\x15\x44\x65scribeStreamRequest\x12\x11\n\tstream_id\x18\x01 \x01(\t"-\n\x16\x44\x65scribeStreamResponse\x12\x13\n\x0blast_offset\x18\x01 \x01(\x0c\x42\xb4\x01\n io.temporal.api.streamservice.v1B\x14RequestResponseProtoP\x01Z1go.temporal.io/api/streamservice/v1;streamservice\xaa\x02\x1fTemporalio.Api.StreamService.V1\xea\x02"Temporalio::Api::StreamService::V1b\x06proto3'
 )
 
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, globals())
@@ -40,11 +40,21 @@ if _descriptor._USE_C_DESCRIPTORS == False:
     _APPENDRECORDSRESPONSE._serialized_start = 520
     _APPENDRECORDSRESPONSE._serialized_end = 564
     _READRECORDSREQUEST._serialized_start = 567
-    _READRECORDSREQUEST._serialized_end = 709
-    _READRECORDSRESPONSE._serialized_start = 711
-    _READRECORDSRESPONSE._serialized_end = 787
-    _DESCRIBESTREAMREQUEST._serialized_start = 789
-    _DESCRIBESTREAMREQUEST._serialized_end = 831
-    _DESCRIBESTREAMRESPONSE._serialized_start = 833
-    _DESCRIBESTREAMRESPONSE._serialized_end = 878
+    _READRECORDSREQUEST._serialized_end = 768
+    _READRECORDSRESPONSE._serialized_start = 770
+    _READRECORDSRESPONSE._serialized_end = 863
+    _STREAMWATCH._serialized_start = 865
+    _STREAMWATCH._serialized_end = 908
+    _DUEWATCHESREQUEST._serialized_start = 910
+    _DUEWATCHESREQUEST._serialized_end = 999
+    _DUEWATCH._serialized_start = 1001
+    _DUEWATCH._serialized_end = 1064
+    _REMOVEWATCHESREQUEST._serialized_start = 1066
+    _REMOVEWATCHESREQUEST._serialized_end = 1164
+    _REMOVEWATCHESRESPONSE._serialized_start = 1166
+    _REMOVEWATCHESRESPONSE._serialized_end = 1189
+    _DESCRIBESTREAMREQUEST._serialized_start = 1191
+    _DESCRIBESTREAMREQUEST._serialized_end = 1233
+    _DESCRIBESTREAMRESPONSE._serialized_start = 1235
+    _DESCRIBESTREAMRESPONSE._serialized_end = 1280
 # @@protoc_insertion_point(module_scope)

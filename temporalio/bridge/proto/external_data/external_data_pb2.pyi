@@ -4,10 +4,12 @@ isort:skip_file
 """
 
 import builtins
+import collections.abc
 import typing
 
 import google.protobuf.descriptor
 import google.protobuf.duration_pb2
+import google.protobuf.internal.containers
 import google.protobuf.message
 import google.protobuf.timestamp_pb2
 
@@ -316,7 +318,9 @@ global___StreamFlushOffset = StreamFlushOffset
 
 @typing.final
 class StreamFailure(google.protobuf.message.Message):
-    """The reason and message of a failed Stream call. Lang receives both in a `StreamFlushFailure`."""
+    """The reason and message of a failed Stream call. Lang receives both in a `StreamFlushFailure` or a
+    `StreamReadFailure`.
+    """
 
     DESCRIPTOR: google.protobuf.descriptor.Descriptor
 
@@ -339,3 +343,221 @@ class StreamFailure(google.protobuf.message.Message):
     ) -> None: ...
 
 global___StreamFailure = StreamFailure
+
+@typing.final
+class StreamReadMarkerData(google.protobuf.message.Message):
+    """The data of a `core_stream_read` marker, which Core records for each Workflow Task that delivered
+    Records, a backoff or a failure to a Stream subscription. Core stores it as a JSON payload in the
+    marker's `data` detail, like `StreamFlushMarkerData`.
+
+    The marker doesn't contain any Record data. During a replay, Core reads the Records from the
+    Store again, checks them against `hash` and delivers them in the same activations.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SUBSCRIPTIONS_FIELD_NUMBER: builtins.int
+    SUGGEST_CONTINUE_AS_NEW_FIELD_NUMBER: builtins.int
+    suggest_continue_as_new: builtins.bool
+    """True if Core suggests Continue-As-New from the next Workflow Task on, because the run has read
+    so much that a replay takes a long time. The marker records this, so a replay gives the same
+    suggestion even if another Core version has other limits.
+    """
+    @property
+    def subscriptions(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___StreamReadEntry
+    ]:
+        """One entry per subscription with a delivery, sorted by `seq`."""
+
+    def __init__(
+        self,
+        *,
+        subscriptions: collections.abc.Iterable[global___StreamReadEntry] | None = ...,
+        suggest_continue_as_new: builtins.bool = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "subscriptions",
+            b"subscriptions",
+            "suggest_continue_as_new",
+            b"suggest_continue_as_new",
+        ],
+    ) -> None: ...
+
+global___StreamReadMarkerData = StreamReadMarkerData
+
+@typing.final
+class StreamReadEntry(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    STREAM_ID_FIELD_NUMBER: builtins.int
+    STORE_FIELD_NUMBER: builtins.int
+    AFTER_OFFSET_FIELD_NUMBER: builtins.int
+    DELIVERIES_FIELD_NUMBER: builtins.int
+    HASH_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `SubscribeStream` command."""
+    stream_id: builtins.str
+    store: builtins.str
+    """The Store name in the command's `stream`, empty if it has none. Replay checks it and
+    `stream_id` against the command.
+    """
+    after_offset: builtins.bytes
+    """The offset after which the deliveries of this Workflow Task start. It's the offset of the last
+    Record that the subscription received before this Workflow Task, or the `after_offset` of the
+    `SubscribeStream` command if it hadn't received any.
+    """
+    hash: builtins.bytes
+    """A hash of the offset and the body of each Record that this Workflow Task delivered to the
+    subscription. Empty if no delivery has Records. The first byte is the version of the hash.
+
+    In version 1, the first 16 bytes of a SHA-256 digest follow the version byte. Core hashes these
+    parts of each Record, in Stream order:
+
+    * The offset.
+    * The number of metadata entries of the body, and the key and the value of each one. The
+      entries are sorted by key.
+    * The data of the body.
+    * The number of `external_payloads` of the body, and the `size_bytes` of each one as 8 bytes
+      with the most significant byte first.
+
+    Core encodes every other number as 4 bytes with the most significant byte first, and puts the
+    length of each byte string before it in the same format. The hash doesn't include the Producer,
+    because an SDK upgrade can add a kind of Producer or a field to one.
+    """
+    @property
+    def deliveries(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        global___StreamReadDelivery
+    ]: ...
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        stream_id: builtins.str = ...,
+        store: builtins.str = ...,
+        after_offset: builtins.bytes = ...,
+        deliveries: collections.abc.Iterable[global___StreamReadDelivery] | None = ...,
+        hash: builtins.bytes = ...,
+    ) -> None: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "after_offset",
+            b"after_offset",
+            "deliveries",
+            b"deliveries",
+            "hash",
+            b"hash",
+            "seq",
+            b"seq",
+            "store",
+            b"store",
+            "stream_id",
+            b"stream_id",
+        ],
+    ) -> None: ...
+
+global___StreamReadEntry = StreamReadEntry
+
+@typing.final
+class StreamReadDelivery(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    ACTIVATION_INDEX_FIELD_NUMBER: builtins.int
+    TIME_FIELD_NUMBER: builtins.int
+    RECORDS_FIELD_NUMBER: builtins.int
+    BACKOFF_FIELD_NUMBER: builtins.int
+    FAILURE_FIELD_NUMBER: builtins.int
+    activation_index: builtins.int
+    """The index of the activation that delivered the result, counted from 0 within its Workflow Task."""
+    records: builtins.int
+    """The number of Records."""
+    @property
+    def time(self) -> google.protobuf.timestamp_pb2.Timestamp:
+        """The Workflow time of the delivery. It's the start time of the Workflow Task plus the time since
+        Core received the Workflow Task.
+        """
+
+    @property
+    def backoff(self) -> global___StreamReadBackoffData: ...
+    @property
+    def failure(self) -> global___StreamFailure: ...
+    def __init__(
+        self,
+        *,
+        activation_index: builtins.int = ...,
+        time: google.protobuf.timestamp_pb2.Timestamp | None = ...,
+        records: builtins.int = ...,
+        backoff: global___StreamReadBackoffData | None = ...,
+        failure: global___StreamFailure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "backoff",
+            b"backoff",
+            "failure",
+            b"failure",
+            "records",
+            b"records",
+            "result",
+            b"result",
+            "time",
+            b"time",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "activation_index",
+            b"activation_index",
+            "backoff",
+            b"backoff",
+            "failure",
+            b"failure",
+            "records",
+            b"records",
+            "result",
+            b"result",
+            "time",
+            b"time",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["result", b"result"]
+    ) -> typing.Literal["records", "backoff", "failure"] | None: ...
+
+global___StreamReadDelivery = StreamReadDelivery
+
+@typing.final
+class StreamReadBackoffData(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    DURATION_FIELD_NUMBER: builtins.int
+    CAUSE_FIELD_NUMBER: builtins.int
+    @property
+    def duration(self) -> google.protobuf.duration_pb2.Duration: ...
+    @property
+    def cause(self) -> global___StreamFailure:
+        """Why Core couldn't read the Stream."""
+
+    def __init__(
+        self,
+        *,
+        duration: google.protobuf.duration_pb2.Duration | None = ...,
+        cause: global___StreamFailure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["cause", b"cause", "duration", b"duration"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["cause", b"cause", "duration", b"duration"]
+    ) -> None: ...
+
+global___StreamReadBackoffData = StreamReadBackoffData

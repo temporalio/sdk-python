@@ -1,5 +1,4 @@
 import collections.abc
-import dataclasses
 import typing
 from datetime import datetime, timedelta
 
@@ -19,6 +18,7 @@ if typing.TYPE_CHECKING:
     import temporalio.activity
     import temporalio.client
     from temporalio.client._impl import _ClientImpl
+    from temporalio.nexus.system.stream_service._item_iterator import ItemIterator
     from temporalio.nexus.system.stream_service.client._system_nexus_interceptor import (
         _SystemNexusClientOutboundInterceptorTerminal as _ClientTerminal,
     )
@@ -32,7 +32,6 @@ if typing.TYPE_CHECKING:
         FlushStreamResponse,
         Producer,
         ReadRecordsRequest,
-        ReadRecordsResponse,
         StreamRecord,
         Timestamp,
     )
@@ -40,8 +39,6 @@ if typing.TYPE_CHECKING:
         _SystemNexusWorkflowOutboundInterceptorTerminal as _WorkflowTerminal,
     )
     from temporalio.worker._workflow_streams import _WorkflowStreams
-
-_BodyT = typing.TypeVar("_BodyT")
 
 
 class SignalWithStartWorkflowModelRequest(typing.Protocol):
@@ -182,31 +179,6 @@ def _timestamp(time: datetime) -> "Timestamp":
     return models.Timestamp(seconds=proto.seconds, nanos=proto.nanos)
 
 
-DEFAULT_READ_WAIT = timedelta(minutes=1)
-"""How long ``read`` and ``read_pages`` wait for new records after the first page, if
-the caller sets no wait. Without it, a reader at the end of a Stream would poll in a
-busy loop."""
-
-
-def next_read_request(
-    request: "ReadRecordsRequest[_BodyT]", response: "ReadRecordsResponse[_BodyT]"
-) -> "ReadRecordsRequest[_BodyT] | None":
-    # An empty page doesn't end a Stream, so the next read starts after the same offset.
-    return dataclasses.replace(
-        request,
-        after_offset=response.records[-1].offset
-        if response.records
-        else request.after_offset,
-        wait=DEFAULT_READ_WAIT if request.wait is None else request.wait,
-    )
-
-
-def resume_read_request(
-    request: "ReadRecordsRequest[_BodyT]", item: "StreamRecord[_BodyT]"
-) -> "ReadRecordsRequest[_BodyT]":
-    return dataclasses.replace(request, after_offset=item.offset)
-
-
 # The Stream support functions implement the Stream calls at the end of the outbound
 # chain. The generated hooks pass their terminal interceptor, so that a function can
 # reach the client or the Workflow instance of the call.
@@ -254,11 +226,11 @@ async def workflow_flush_stream(
     return await _workflow_streams(terminal).flush(request)
 
 
-async def workflow_read_records(
+def workflow_read_records(
     _terminal: "_WorkflowTerminal",
     _request: "ReadRecordsRequest[typing.Any]",
-    _output_type: "type[ReadRecordsResponse[typing.Any]] | None",
-) -> "ReadRecordsResponse[typing.Any]":
+    _item_type: "type[StreamRecord[typing.Any]] | None",
+) -> "ItemIterator[StreamRecord[typing.Any]]":
     raise NotImplementedError("Workflow code can't read a Stream yet")
 
 
@@ -300,19 +272,20 @@ async def client_flush_stream(
     return await _client_impl(terminal)._stream_appends.flush(request)
 
 
-async def client_read_records(
+def client_read_records(
     terminal: "_ClientTerminal",
     request: "ReadRecordsRequest[typing.Any]",
-    output_type: "type[ReadRecordsResponse[typing.Any]] | None",
+    item_type: "type[StreamRecord[typing.Any]] | None",
     *,
     rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
     rpc_timeout: timedelta | None,
-) -> "ReadRecordsResponse[typing.Any]":
-    from temporalio.client._stream_store import _client_read_records
+) -> "ItemIterator[StreamRecord[typing.Any]]":
+    from temporalio.client._stream_store import _ClientStreamRead
+    from temporalio.nexus.system.stream_service import models
 
     client = _client_impl(terminal)._client
-    return await _client_read_records(
-        client, request, output_type, rpc_metadata, rpc_timeout
+    return _ClientStreamRead(
+        client, request, item_type or models.StreamRecord, rpc_metadata, rpc_timeout
     )
 
 

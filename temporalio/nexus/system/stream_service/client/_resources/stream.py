@@ -11,7 +11,7 @@ if typing.TYPE_CHECKING:
 
 import temporalio.nexus.system._support as _support
 
-from ..._poll import PollIterator
+from ..._item_iterator import ItemIterator
 from ...models import (
     AppendRecord,
     AppendRecordsRequest,
@@ -21,7 +21,6 @@ from ...models import (
     FlushStreamResponse,
     Producer,
     ReadRecordsRequest,
-    ReadRecordsResponse,
     StreamRecord,
     StreamRef,
 )
@@ -97,135 +96,29 @@ class Stream(typing.Generic[BodyT]):
             self._nexus_client
         ).start_flush_stream(request)
 
-    async def read_page(
-        self,
-        after_offset: bytes | None = None,
-        max_records: int | None = None,
-        wait: datetime.timedelta | None = None,
-        max_bytes: int | None = None,
-        *,
-        rpc_metadata: collections.abc.Mapping[str, str | bytes] | None = None,
-        rpc_timeout: datetime.timedelta | None = None,
-    ) -> ReadRecordsResponse[BodyT]:
-        """Read one page of Records. The poll iterator keeps reading after a page with no
-        Record.
-        """
-        request = ReadRecordsRequest(
-            stream_ref=self.stream_ref,
-            after_offset=after_offset,
-            max_records=max_records,
-            max_bytes=max_bytes,
-            wait=wait,
-        )
-        return await _first_system_nexus_interceptor(
-            self._nexus_client
-        ).start_read_records(
-            request,
-            ReadRecordsResponse[self.body_type],
-            rpc_metadata=rpc_metadata,
-            rpc_timeout=rpc_timeout,
-        )
-
-    async def read_pages(
-        self,
-        after_offset: bytes | None = None,
-        max_records: int | None = None,
-        wait: datetime.timedelta | None = None,
-        max_bytes: int | None = None,
-        *,
-        rpc_metadata: collections.abc.Mapping[str, str | bytes] | None = None,
-        rpc_timeout: datetime.timedelta | None = None,
-    ) -> collections.abc.AsyncGenerator[ReadRecordsResponse[BodyT], None]:
-        """Yield each response of ``read_page`` until the poll helper stops.
-
-        Read one page of Records. The poll iterator keeps reading after a page with no
-        Record.
-
-        Args:
-            after_offset: Read after this offset. Empty means from the beginning.
-            max_records: The maximum Records per page. Zero uses the configured default.
-            wait: Wait per page. Unset reads immediately, then iterators use a
-                one-minute wait.
-            max_bytes: Page byte target. A larger Record can exceed it within SDK hard
-                limits.
-        """
-        request = ReadRecordsRequest(
-            stream_ref=self.stream_ref,
-            after_offset=after_offset,
-            max_records=max_records,
-            max_bytes=max_bytes,
-            wait=wait,
-        )
-        nexus_client = self._nexus_client
-        while True:
-            response = await _first_system_nexus_interceptor(
-                nexus_client
-            ).start_read_records(
-                request,
-                ReadRecordsResponse[self.body_type],
-                rpc_metadata=rpc_metadata,
-                rpc_timeout=rpc_timeout,
-            )
-            next_request = _support.next_read_request(request, response)
-            yield response
-            if next_request is None:
-                return
-            request = next_request
-
     def read(
         self,
         after_offset: bytes | None = None,
         max_records: int | None = None,
-        wait: datetime.timedelta | None = None,
         max_bytes: int | None = None,
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None = None,
         rpc_timeout: datetime.timedelta | None = None,
-    ) -> PollIterator[ReadRecordsRequest[BodyT], StreamRecord[BodyT]]:
-        """Yield each item of ``read_pages``, page by page.
-
-        ``next_request`` resumes after the last item that the iterator yielded. It is
-        ``None`` when the page helper returns ``None``.
-
-        Read one page of Records. The poll iterator keeps reading after a page with no
-        Record.
-
-        Args:
-            after_offset: Read after this offset. Empty means from the beginning.
-            max_records: The maximum Records per page. Zero uses the configured default.
-            wait: Wait per page. Unset reads immediately, then iterators use a
-                one-minute wait.
-            max_bytes: Page byte target. A larger Record can exceed it within SDK hard
-                limits.
+    ) -> ItemIterator[StreamRecord[BodyT]]:
+        """Return an async iterator of the Records after an offset, in order. It waits for
+        new Records.
         """
         request = ReadRecordsRequest(
             stream_ref=self.stream_ref,
             after_offset=after_offset,
             max_records=max_records,
             max_bytes=max_bytes,
-            wait=wait,
         )
-        nexus_client = self._nexus_client
-
-        async def read_page(
-            request: ReadRecordsRequest[BodyT],
-        ) -> ReadRecordsResponse[BodyT]:
-            response = await _first_system_nexus_interceptor(
-                nexus_client
-            ).start_read_records(
-                request,
-                ReadRecordsResponse[self.body_type],
-                rpc_metadata=rpc_metadata,
-                rpc_timeout=rpc_timeout,
-            )
-            return response
-
-        return PollIterator(
+        return _first_system_nexus_interceptor(self._nexus_client).start_read_records(
             request,
-            read_page,
-            lambda response: response.records,
-            _support.next_read_request,
-            _support.resume_read_request,
+            StreamRecord[self.body_type],
+            rpc_metadata=rpc_metadata,
+            rpc_timeout=rpc_timeout,
         )
 
     async def describe(

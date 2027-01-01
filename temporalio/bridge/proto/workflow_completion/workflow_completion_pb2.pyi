@@ -110,6 +110,7 @@ class Success(google.protobuf.message.Message):
     COMMANDS_FIELD_NUMBER: builtins.int
     USED_INTERNAL_FLAGS_FIELD_NUMBER: builtins.int
     VERSIONING_BEHAVIOR_FIELD_NUMBER: builtins.int
+    AWAITED_SUBSCRIPTIONS_FIELD_NUMBER: builtins.int
     versioning_behavior: (
         temporalio.api.enums.v1.workflow_pb2.VersioningBehavior.ValueType
     )
@@ -128,6 +129,16 @@ class Success(google.protobuf.message.Message):
     ) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.int]:
         """Any internal flags which the lang SDK used in the processing of this activation"""
 
+    @property
+    def awaited_subscriptions(self) -> global___AwaitedSubscriptions:
+        """The Stream subscriptions that Workflow code is waiting for. Core delivers read results only
+        to these subscriptions.
+
+        Lang sets this field in the completion of each activation that ran Workflow code, with an
+        empty list if Workflow code isn't waiting for any subscription. If a completion doesn't have
+        the field, for example the answer to a Query, Core keeps the previous list.
+        """
+
     def __init__(
         self,
         *,
@@ -137,10 +148,17 @@ class Success(google.protobuf.message.Message):
         | None = ...,
         used_internal_flags: collections.abc.Iterable[builtins.int] | None = ...,
         versioning_behavior: temporalio.api.enums.v1.workflow_pb2.VersioningBehavior.ValueType = ...,
+        awaited_subscriptions: global___AwaitedSubscriptions | None = ...,
     ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal["awaited_subscriptions", b"awaited_subscriptions"],
+    ) -> builtins.bool: ...
     def ClearField(
         self,
         field_name: typing.Literal[
+            "awaited_subscriptions",
+            b"awaited_subscriptions",
             "commands",
             b"commands",
             "used_internal_flags",
@@ -151,6 +169,26 @@ class Success(google.protobuf.message.Message):
     ) -> None: ...
 
 global___Success = Success
+
+@typing.final
+class AwaitedSubscriptions(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQS_FIELD_NUMBER: builtins.int
+    @property
+    def seqs(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedScalarFieldContainer[builtins.int]:
+        """The `seq` of each awaited `SubscribeStream`, in any order."""
+
+    def __init__(
+        self,
+        *,
+        seqs: collections.abc.Iterable[builtins.int] | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["seqs", b"seqs"]) -> None: ...
+
+global___AwaitedSubscriptions = AwaitedSubscriptions
 
 @typing.final
 class Failure(google.protobuf.message.Message):

@@ -8,6 +8,7 @@ import typing
 import temporalio.nexus.system._support as _support
 
 from .. import models
+from .._item_iterator import ItemIterator
 
 if typing.TYPE_CHECKING:
     import collections.abc
@@ -70,17 +71,17 @@ class _SystemNexusClientOutboundInterceptorBase(abc.ABC):
         """Intercept the FlushStream operation."""
         return await self._next_system_nexus_interceptor().start_flush_stream(request)
 
-    async def start_read_records(
+    def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
-        output_type: type[models.ReadRecordsResponse[typing.Any]] | None = None,
+        item_type: type[models.StreamRecord[typing.Any]] | None = None,
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
         rpc_timeout: datetime.timedelta | None,
-    ) -> models.ReadRecordsResponse[typing.Any]:
+    ) -> ItemIterator[models.StreamRecord[typing.Any]]:
         """Intercept the ReadRecords operation."""
-        return await self._next_system_nexus_interceptor().start_read_records(
-            request, output_type, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
+        return self._next_system_nexus_interceptor().start_read_records(
+            request, item_type, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
         )
 
     async def start_describe_stream(
@@ -130,20 +131,16 @@ class _SystemNexusClientOutboundInterceptorTerminal(abc.ABC):
     ) -> models.FlushStreamResponse:
         return await _support.client_flush_stream(self, request)
 
-    async def start_read_records(
+    def start_read_records(
         self,
         request: models.ReadRecordsRequest[typing.Any],
-        output_type: type[models.ReadRecordsResponse[typing.Any]] | None = None,
+        item_type: type[models.StreamRecord[typing.Any]] | None = None,
         *,
         rpc_metadata: collections.abc.Mapping[str, str | bytes] | None,
         rpc_timeout: datetime.timedelta | None,
-    ) -> models.ReadRecordsResponse[typing.Any]:
-        return await _support.client_read_records(
-            self,
-            request,
-            output_type,
-            rpc_metadata=rpc_metadata,
-            rpc_timeout=rpc_timeout,
+    ) -> ItemIterator[models.StreamRecord[typing.Any]]:
+        return _support.client_read_records(
+            self, request, item_type, rpc_metadata=rpc_metadata, rpc_timeout=rpc_timeout
         )
 
     async def start_describe_stream(

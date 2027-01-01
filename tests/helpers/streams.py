@@ -19,6 +19,8 @@ import temporalio.converter
 import temporalio.streams
 import temporalio.testing
 import temporalio.worker
+from temporalio.nexus.system.stream_service import StreamRecord
+from temporalio.nexus.system.stream_service.client import Stream
 from tests.helpers import new_worker
 
 _T = TypeVar("_T")
@@ -237,6 +239,18 @@ class FaultStore(temporalio.streams.StreamStore):
         if self.faults[method]:
             return await self.faults[method].popleft()(call)
         return await call()
+
+
+async def written_records(stream: Stream[_T]) -> list[StreamRecord[_T]]:
+    """Read the Records that the Stream has now, without waiting for new ones."""
+    last_offset = (await stream.describe()).last_offset
+    records: list[StreamRecord[_T]] = []
+    if last_offset:
+        async for record in stream.read():
+            records.append(record)
+            if record.offset == last_offset:
+                break
+    return records
 
 
 def stream_client(

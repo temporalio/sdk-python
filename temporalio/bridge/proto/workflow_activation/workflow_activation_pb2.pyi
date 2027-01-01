@@ -24,6 +24,7 @@ import temporalio.api.enums.v1.stream_pb2
 import temporalio.api.enums.v1.workflow_pb2
 import temporalio.api.failure.v1.message_pb2
 import temporalio.api.nexus.v1.message_pb2
+import temporalio.api.stream.v1.message_pb2
 import temporalio.api.update.v1.message_pb2
 import temporalio.bridge.proto.activity_result.activity_result_pb2
 import temporalio.bridge.proto.child_workflow.child_workflow_pb2
@@ -52,8 +53,9 @@ class WorkflowActivation(google.protobuf.message.Message):
     5. all others
     6. local activity resolutions
     7. Stream flush results
-    8. queries
-    9. evictions
+    8. Stream read results
+    9. queries
+    10. evictions
 
     This is because:
     * Patches are expected to apply to the entire activation
@@ -71,6 +73,10 @@ class WorkflowActivation(google.protobuf.message.Message):
      one activation, they are in the order Core received them. The marker of each result records the
      index of the activation that delivers it, counted from 0 within the workflow task. Replay
      delivers the result in that activation, in the order of the markers.
+    * Stream read results go after the flush results, sorted by the `seq` of their subscriptions. The
+     read marker of the Workflow Task records the activation index of each result. Core doesn't put a
+     read result into an activation with an Update, because History doesn't contain an Update that
+     Workflow code rejects.
     * Queries always go last (and, in fact, always come in their own activation)
     * Evictions also always come in their own activation
 
@@ -123,7 +129,9 @@ class WorkflowActivation(google.protobuf.message.Message):
     history_size_bytes: builtins.int
     """The history size in bytes as of the last WFT started event"""
     continue_as_new_suggested: builtins.bool
-    """Set true if the most recent WFT started event had this suggestion"""
+    """Set true if the most recent WFT started event had this suggestion, or if the run has read so
+    much from Streams that a replay takes a long time
+    """
     last_sdk_version: builtins.str
     """The last seen SDK version from the most recent WFT completed event"""
     target_worker_deployment_version_changed: builtins.bool
@@ -257,6 +265,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
     RESOLVE_NEXUS_OPERATION_START_FIELD_NUMBER: builtins.int
     RESOLVE_NEXUS_OPERATION_FIELD_NUMBER: builtins.int
     RESOLVE_STREAM_FLUSH_FIELD_NUMBER: builtins.int
+    RESOLVE_STREAM_READ_FIELD_NUMBER: builtins.int
     REMOVE_FROM_CACHE_FIELD_NUMBER: builtins.int
     @property
     def initialize_workflow(self) -> global___InitializeWorkflow:
@@ -336,6 +345,10 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         """A Stream flush resolved."""
 
     @property
+    def resolve_stream_read(self) -> global___ResolveStreamRead:
+        """A Stream subscription received Records, a backoff or a failure."""
+
+    @property
     def remove_from_cache(self) -> global___RemoveFromCache:
         """Remove the workflow identified by the [WorkflowActivation] containing this job from the
         cache after performing the activation. It is guaranteed that this will be the only job
@@ -365,6 +378,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
         resolve_nexus_operation_start: global___ResolveNexusOperationStart | None = ...,
         resolve_nexus_operation: global___ResolveNexusOperation | None = ...,
         resolve_stream_flush: global___ResolveStreamFlush | None = ...,
+        resolve_stream_read: global___ResolveStreamRead | None = ...,
         remove_from_cache: global___RemoveFromCache | None = ...,
     ) -> None: ...
     def HasField(
@@ -400,6 +414,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_signal_external_workflow",
             "resolve_stream_flush",
             b"resolve_stream_flush",
+            "resolve_stream_read",
+            b"resolve_stream_read",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -441,6 +457,8 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             b"resolve_signal_external_workflow",
             "resolve_stream_flush",
             b"resolve_stream_flush",
+            "resolve_stream_read",
+            b"resolve_stream_read",
             "signal_workflow",
             b"signal_workflow",
             "update_random_seed",
@@ -469,6 +487,7 @@ class WorkflowActivationJob(google.protobuf.message.Message):
             "resolve_nexus_operation_start",
             "resolve_nexus_operation",
             "resolve_stream_flush",
+            "resolve_stream_read",
             "remove_from_cache",
         ]
         | None
@@ -1776,3 +1795,147 @@ class StreamFlushFailure(google.protobuf.message.Message):
     ) -> None: ...
 
 global___StreamFlushFailure = StreamFlushFailure
+
+@typing.final
+class ResolveStreamRead(google.protobuf.message.Message):
+    """One result of a `SubscribeStream` subscription. An activation has at most one for each
+    subscription, and only if lang listed the subscription in its last `awaited_subscriptions`.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    SEQ_FIELD_NUMBER: builtins.int
+    RECORDS_FIELD_NUMBER: builtins.int
+    BACKOFF_FIELD_NUMBER: builtins.int
+    FAILED_FIELD_NUMBER: builtins.int
+    seq: builtins.int
+    """The `seq` of the `SubscribeStream` command."""
+    @property
+    def records(self) -> global___StreamRecords: ...
+    @property
+    def backoff(self) -> global___StreamReadBackoff:
+        """Core can't read the Stream now, for example because the storage service is down. The
+        subscription stays open.
+        """
+
+    @property
+    def failed(self) -> global___StreamReadFailure:
+        """The Store refused the read, which ends the subscription."""
+
+    def __init__(
+        self,
+        *,
+        seq: builtins.int = ...,
+        records: global___StreamRecords | None = ...,
+        backoff: global___StreamReadBackoff | None = ...,
+        failed: global___StreamReadFailure | None = ...,
+    ) -> None: ...
+    def HasField(
+        self,
+        field_name: typing.Literal[
+            "backoff",
+            b"backoff",
+            "failed",
+            b"failed",
+            "records",
+            b"records",
+            "status",
+            b"status",
+        ],
+    ) -> builtins.bool: ...
+    def ClearField(
+        self,
+        field_name: typing.Literal[
+            "backoff",
+            b"backoff",
+            "failed",
+            b"failed",
+            "records",
+            b"records",
+            "seq",
+            b"seq",
+            "status",
+            b"status",
+        ],
+    ) -> None: ...
+    def WhichOneof(
+        self, oneof_group: typing.Literal["status", b"status"]
+    ) -> typing.Literal["records", "backoff", "failed"] | None: ...
+
+global___ResolveStreamRead = ResolveStreamRead
+
+@typing.final
+class StreamRecords(google.protobuf.message.Message):
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    RECORDS_FIELD_NUMBER: builtins.int
+    @property
+    def records(
+        self,
+    ) -> google.protobuf.internal.containers.RepeatedCompositeFieldContainer[
+        temporalio.api.stream.v1.message_pb2.StreamRecord
+    ]:
+        """The next Records of the Stream, in order. The list has at least one Record."""
+
+    def __init__(
+        self,
+        *,
+        records: collections.abc.Iterable[
+            temporalio.api.stream.v1.message_pb2.StreamRecord
+        ]
+        | None = ...,
+    ) -> None: ...
+    def ClearField(self, field_name: typing.Literal["records", b"records"]) -> None: ...
+
+global___StreamRecords = StreamRecords
+
+@typing.final
+class StreamReadBackoff(google.protobuf.message.Message):
+    """A retry delay for a Stream subscription.
+
+    Lang starts a Timer for `backoff_duration` and leaves the subscription out of
+    `awaited_subscriptions` until the Timer fires. Workflow code doesn't receive an error. A Local
+    Activity retry with `DoBackoff` works the same way.
+    """
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    BACKOFF_DURATION_FIELD_NUMBER: builtins.int
+    @property
+    def backoff_duration(self) -> google.protobuf.duration_pb2.Duration: ...
+    def __init__(
+        self,
+        *,
+        backoff_duration: google.protobuf.duration_pb2.Duration | None = ...,
+    ) -> None: ...
+    def HasField(
+        self, field_name: typing.Literal["backoff_duration", b"backoff_duration"]
+    ) -> builtins.bool: ...
+    def ClearField(
+        self, field_name: typing.Literal["backoff_duration", b"backoff_duration"]
+    ) -> None: ...
+
+global___StreamReadBackoff = StreamReadBackoff
+
+@typing.final
+class StreamReadFailure(google.protobuf.message.Message):
+    """The reason and message of a failed read. Lang builds its Stream error from these two fields."""
+
+    DESCRIPTOR: google.protobuf.descriptor.Descriptor
+
+    REASON_FIELD_NUMBER: builtins.int
+    MESSAGE_FIELD_NUMBER: builtins.int
+    reason: temporalio.api.enums.v1.stream_pb2.StreamErrorReason.ValueType
+    message: builtins.str
+    """The error message, truncated to 4096 bytes."""
+    def __init__(
+        self,
+        *,
+        reason: temporalio.api.enums.v1.stream_pb2.StreamErrorReason.ValueType = ...,
+        message: builtins.str = ...,
+    ) -> None: ...
+    def ClearField(
+        self, field_name: typing.Literal["message", b"message", "reason", b"reason"]
+    ) -> None: ...
+
+global___StreamReadFailure = StreamReadFailure

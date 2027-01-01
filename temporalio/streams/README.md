@@ -39,11 +39,59 @@ such as `StreamRef[str](id=...)` to `get_stream`:
 ```python
 from temporalio.streams import StreamRef
 
-page = await client.get_stream(StreamRef[str](id="orders")).read_page()
+stream = client.get_stream(StreamRef[str](id="orders"))
+last_offset = b""  # Or use the offset of the last Record you handled.
+records = stream.read(after_offset=last_offset)
+async for record in records:
+    await handle(record.body)
+    last_offset = record.offset
 ```
 
 A ref without a body type raises `TypeError` when read. A Stream from `create_stream`
 without a body type accepts any body.
+
+`read` returns an async iterator of the Records after `after_offset`. At the end of the
+Stream, it waits for the next Record with no time limit. To close the iterator, call
+`await records.aclose()`.
+
+To read only the Records that a Stream has now, call `describe` and stop at its
+`last_offset`. If the Stream is empty or you already read up to that offset, skip the
+read, because it would wait for a new Record:
+
+```python
+last_offset = b""  # Or use the offset of the last Record you handled.
+end = (await stream.describe()).last_offset
+if end and end != last_offset:
+    async for record in stream.read(after_offset=last_offset):
+        await handle(record.body)
+        last_offset = record.offset
+        if last_offset == end:
+            break
+```
+
+- The read starts with the first `anext`. `read` itself doesn't call the Store.
+- `max_records` and `max_bytes` limit each page. They don't limit how many Records the
+  iterator returns.
+- To limit the wait for a Record, use `await asyncio.wait_for(anext(records), 30)`. A
+  timeout doesn't lose or repeat a Record. The next `anext` continues after the last
+  Record that the iterator returned.
+- If the Store refuses the read, `anext` raises a `StreamError` with a reason such as
+  `NOT_FOUND`. To read again from the same offset, call `anext` again.
+- If a body doesn't convert to the body type, `anext` raises the error of the converter.
+  The next `anext` tries the same Record again. To get past it, start a new `read` with
+  another body type, after the offset of the last Record that you received.
+- Calling `anext` or `aclose` while another `anext` of the same iterator is running
+  raises `RuntimeError`. To close the iterator then, cancel the pending `anext` and
+  await it first.
+
+### Read in client and Activity code
+
+- The iterator reads one page at a time from the Store. `rpc_metadata` and `rpc_timeout`
+  apply to the request of each page. One `anext` can make several requests, so
+  `rpc_timeout` doesn't limit how long it waits.
+- During a Store outage, `anext` raises a `StreamError` with the reason
+  `STORE_UNAVAILABLE`. Wait before you call `anext` again.
+- A `break` out of `async for` leaves nothing open in the Store.
 
 ## Intercept Stream calls
 
@@ -54,6 +102,9 @@ the typed request of its call and returns the typed response. The exception is
 `start_append_records`. It returns nothing, because an append doesn't wait for the
 Store.
 
+- `start_read_records` runs once per `read`, not once per page. It returns an iterator
+  that an interceptor can wrap. The SDK chooses how long to wait for each page and
+  ignores the `wait` of the request.
 - `start_flush_stream` gets no `rpc_metadata` or `rpc_timeout`, because a flush makes no
   Store call.
 - Stream calls don't reach `start_nexus_operation` or the other generic Nexus hooks.

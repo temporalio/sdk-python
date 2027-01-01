@@ -152,6 +152,12 @@ async def test_record_bodies_are_visited():
     await PayloadVisitor().visit(Visitor(), comp)
     assert all("visited" in body.metadata for body in bodies)
 
+    act = WorkflowActivation(jobs=[WorkflowActivationJob()])
+    records = act.jobs[0].resolve_stream_read.records.records
+    records.add(body=Payload(data=b"body3"))
+    await PayloadVisitor().visit(Visitor(), act)
+    assert "visited" in records[0].body.metadata
+
 
 async def test_visit_payloads_on_other_commands():
     comp = WorkflowActivationCompletion(

@@ -72,6 +72,7 @@ from tests.helpers.streams import (
     run,
     sets,
     stream_client,
+    written_records,
 )
 
 
@@ -102,11 +103,6 @@ async def _answers(
             elif operation == "flush":
                 flushed = await stream.flush()
                 answers.append([(flushed.last_offset or b"").hex()])
-            elif operation == "read":
-                page = await stream.read_page()
-                bodies = [record.body for record in page.records]
-                last = page.records[-1].offset if page.records else b""
-                answers.append([bodies, last.hex()])
             else:
                 described = await stream.describe()
                 answers.append([(described.last_offset or b"").hex()])
@@ -499,8 +495,8 @@ async def test_the_workflow_store_configs_of_the_config_reach_core(
     # The failed Workflow Task evicted the run, which cancelled the pending call. The
     # retry sent append 1 again with its original `sequence`, and then append 2.
     assert writing.cancelled.is_set()
-    page = await client.get_stream(StreamRef[int](id="configs")).read_page()
-    assert [record.body for record in page.records] == [1, 2]
+    records = await written_records(client.get_stream(StreamRef[int](id="configs")))
+    assert [record.body for record in records] == [1, 2]
 
 
 def _hand_offs(monkeypatch: pytest.MonkeyPatch) -> list[int]:
@@ -541,10 +537,8 @@ async def test_a_long_series_of_appends_goes_to_core_in_hand_offs_and_replays(
     appends = 3 * _HAND_OFF_APPENDS + 5
     await run(client, RunOptions(_LongAppendWorkflow, ["long", appends], replay=True))
     assert handed == [_HAND_OFF_APPENDS] * 3
-    page = await client.get_stream(StreamRef[int](id="long")).read_page(
-        max_records=appends
-    )
-    assert [record.body for record in page.records] == list(range(appends))
+    records = await written_records(client.get_stream(StreamRef[int](id="long")))
+    assert [record.body for record in records] == list(range(appends))
 
 
 class _FirstHandOffSlowCodec(PayloadCodec):
@@ -576,10 +570,8 @@ async def test_a_slow_codec_keeps_the_hand_offs_in_order_before_the_completion(
     await client.create_stream(id="codec", body_type=int)
     appends = 2 * _HAND_OFF_APPENDS + 40
     await run(client, RunOptions(_LongAppendWorkflow, ["codec", appends], replay=True))
-    page = await client.get_stream(StreamRef[int](id="codec")).read_page(
-        max_records=appends
-    )
-    assert [record.body for record in page.records] == list(range(appends))
+    records = await written_records(client.get_stream(StreamRef[int](id="codec")))
+    assert [record.body for record in records] == list(range(appends))
 
 
 _unblock = threading.Event()
@@ -737,7 +729,7 @@ async def test_local_activity_producers_survive_timer_retries_and_worker_restart
     ]
     assert workers == ["before restart", "after restart"]
     before, after = starts[-2].event_id, starts[-1].event_id
-    records = (await stream.read_page()).records
+    records = await written_records(stream)
     first_id, retry_id, reused_id = [record.body for record in records]
     assert first_id == reused_id and first_id != retry_id
     producers = []
@@ -813,10 +805,10 @@ async def test_workflow_task_retries_write_as_one_producer(client: Client) -> No
     [first, second] = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED)
     [failed] = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED)
     first_start = first.workflow_task_completed_event_attributes.started_event_id
-    page = await stream.read_page()
-    assert [record.body for record in page.records] == [1, 2, 2]
+    records = await written_records(stream)
+    assert [record.body for record in records] == [1, 2, 2]
     ids = []
-    for record in page.records:
+    for record in records:
         assert record.producer and isinstance(
             record.producer.kind, ProducerKindWorkflow
         )
@@ -900,8 +892,8 @@ async def test_record_bodies_of_workflow_code_have_no_serialization_context(
 
     # The codec rejects a body that it encoded with another context
     stream = client.get_stream(StreamRef[int](id="bodies"))
-    page = await stream.read_page(max_records=len(bodies))
-    assert [record.body for record in page.records] == bodies
+    records = await written_records(stream)
+    assert [record.body for record in records] == bodies
 
 
 @workflow.defn
@@ -935,8 +927,8 @@ async def test_a_flush_after_the_create_of_a_missing_stream_writes_each_append_o
     options = RunOptions(_CreateMissingWorkflow, ["missing", [1, 2, 3]], replay=True)
     ran = await run(client, options)
     assert ran.result == [StreamErrorReason.STREAM_ERROR_REASON_NOT_FOUND]
-    page = await client.get_stream(StreamRef[int](id="missing")).read_page()
-    assert [record.body for record in page.records] == [1, 2, 3]
+    records = await written_records(client.get_stream(StreamRef[int](id="missing")))
+    assert [record.body for record in records] == [1, 2, 3]
 
 
 @workflow.defn
@@ -974,8 +966,8 @@ async def test_a_refusal_fails_the_workflow_or_only_its_workflow_task(
     store.faults["append_records"].append(refuse)
     ran = await run(client, RunOptions(_RefusedWorkflow, ["refused", retry]))
     failed_tasks = _events(ran.history, EventType.EVENT_TYPE_WORKFLOW_TASK_FAILED)
-    page = await stream.read_page()
-    bodies = [record.body for record in page.records]
+    records = await written_records(stream)
+    bodies = [record.body for record in records]
     if retry:
         assert ran.result is None
         assert (len(failed_tasks), bodies) == (1, [1, 2])
@@ -1164,10 +1156,10 @@ async def test_workflow_appends_and_a_flush_keep_call_order_and_replay(
     await replayer.replay_workflow(ran.history)
     # The replay takes the flush result from History and calls no Store.
     assert len(store.calls) == calls
-    page = await client.get_stream(StreamRef[int](id="ordered")).read_page()
-    assert [record.body for record in page.records] == [1, 2, 3, 4]
+    records = await written_records(client.get_stream(StreamRef[int](id="ordered")))
+    assert [record.body for record in records] == [1, 2, 3, 4]
     # The flush returns the offset of the last append before it, not of the one after.
-    assert ran.result == page.records[2].offset.hex()
+    assert ran.result == records[2].offset.hex()
 
 
 async def test_a_replay_fails_when_the_selector_picks_another_store(

@@ -105,6 +105,13 @@ async def test_command_aware_visitor_leaves_out_record_bodies():
     )
     assert recorder.targets.keys() == {b"append-summary"}
 
+    activation = workflow_activation_pb2.WorkflowActivation()
+    read = activation.jobs.add().resolve_stream_read
+    read.records.records.add(body=Payload(data=b"body"))
+    recorder = _ContextRecorder(_workflow_instance())
+    await CommandAwarePayloadVisitor().visit(recorder, activation)
+    assert not recorder.targets
+
 
 def _get_workflow_command_protos_with_seq() -> Iterator[type[Any]]:
     """Get concrete classes of all workflow command protos with a seq field."""
