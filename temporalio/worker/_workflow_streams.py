@@ -412,6 +412,7 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
         self._instance._assert_not_read_only("close a read of a Stream")
         self._assert_not_running("aclose")
         self._closed = True
+        self._page.clear()
         if self._seq is not None:
             self._instance._add_command().cancel_stream_subscription.seq = self._seq
             self._end(self._seq)

@@ -784,7 +784,7 @@ class _ReadScriptWorkflow:
 
     async def read(self, at: int, calls: list[str]) -> None:
         stream = temporalio.streams.workflow.get_stream(ModelRef[int](id=f"s{at}"))
-        records = stream.read()
+        records: Any = stream.read()
         offset = b""
         for call in calls:
             if call == "work":
@@ -792,6 +792,7 @@ class _ReadScriptWorkflow:
                 continue
             if call == "reopen":
                 await records.aclose()
+                assert not records._page
                 records = stream.read(after_offset=offset)
                 continue
             self.waits[at] = asyncio.ensure_future(anext(records))
