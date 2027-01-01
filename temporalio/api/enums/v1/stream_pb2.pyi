@@ -84,6 +84,11 @@ class _StreamErrorReasonEnumTypeWrapper(
     """A create with the `FAIL` policy found that the Stream already exists (`ALREADY_EXISTS`)."""
     STREAM_ERROR_REASON_STORE_CORRUPT: _StreamErrorReason.ValueType  # 11
     """Stored data is invalid. Retrying cannot repair it (`DATA_LOSS`)."""
+    STREAM_ERROR_REASON_OUT_OF_SEQUENCE: _StreamErrorReason.ValueType  # 12
+    """The batch doesn't continue the Records that the Store wrote for its Workflow Task attempt.
+    It leaves a gap after the last one, or it starts before the first one
+    (`FAILED_PRECONDITION`).
+    """
 
 class StreamErrorReason(
     _StreamErrorReason, metaclass=_StreamErrorReasonEnumTypeWrapper
@@ -117,4 +122,9 @@ STREAM_ERROR_REASON_ALREADY_EXISTS: StreamErrorReason.ValueType  # 10
 """A create with the `FAIL` policy found that the Stream already exists (`ALREADY_EXISTS`)."""
 STREAM_ERROR_REASON_STORE_CORRUPT: StreamErrorReason.ValueType  # 11
 """Stored data is invalid. Retrying cannot repair it (`DATA_LOSS`)."""
+STREAM_ERROR_REASON_OUT_OF_SEQUENCE: StreamErrorReason.ValueType  # 12
+"""The batch doesn't continue the Records that the Store wrote for its Workflow Task attempt.
+It leaves a gap after the last one, or it starts before the first one
+(`FAILED_PRECONDITION`).
+"""
 global___StreamErrorReason = StreamErrorReason

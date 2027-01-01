@@ -179,6 +179,11 @@ class StreamConfig:
     stores: Sequence[StreamStore]
     """The Stores that Stream calls can use. Give at least one, each with its own
     nonempty :py:meth:`StreamStore.name`.
+
+    Don't register the same storage under two Store names. Core numbers the Records that
+    a Workflow Task attempt appends to a Stream, and it counts separately for each Store
+    name. Two Records of one Stream could then have the same number, and the Store would
+    skip the second one as a duplicate.
     """
 
     store_selector: Callable[[StreamSelectContext], StreamStore] | None = None

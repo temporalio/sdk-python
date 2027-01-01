@@ -492,6 +492,11 @@ class PayloadVisitor:
         if o.HasField("input"):
             await self._visit_nexus_operation_input_payload(fs, o.input)
 
+    async def _visit_coresdk_workflow_commands_AppendToStream(
+        self, fs: VisitorFunctions, o: Any
+    ):
+        await self._visit_payload_container(fs, o.bodies)
+
     async def _visit_coresdk_workflow_commands_WorkflowCommand(
         self, fs: VisitorFunctions, o: Any
     ):
@@ -550,6 +555,10 @@ class PayloadVisitor:
         elif o.HasField("schedule_nexus_operation"):
             await self._visit_coresdk_workflow_commands_ScheduleNexusOperation(
                 fs, o.schedule_nexus_operation
+            )
+        elif o.HasField("append_to_stream"):
+            await self._visit_coresdk_workflow_commands_AppendToStream(
+                fs, o.append_to_stream
             )
 
     async def _visit_coresdk_workflow_completion_Success(

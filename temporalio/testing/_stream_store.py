@@ -153,7 +153,7 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
             for at, record in enumerate(request.records)
         )
         response = temporalio.api.streamservice.v1.AppendRecordsResponse(
-            first_offset=first.to_bytes(8, "big"), last_offset=stream.last_offset
+            last_offset=stream.last_offset
         )
         writer.newest = attempt
         writer.window.append(_Batch(attempt, request_id, response))

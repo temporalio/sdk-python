@@ -21,6 +21,7 @@ from temporalio.bridge.proto.workflow_activation.workflow_activation_pb2 import 
     ResolveSignalExternalWorkflow,
 )
 from temporalio.bridge.proto.workflow_commands.workflow_commands_pb2 import (
+    AppendToStream,
     CancelWorkflowExecution,
     CompleteWorkflowExecution,
     ContinueAsNewWorkflowExecution,
@@ -79,6 +80,13 @@ class CommandAwarePayloadVisitor(PayloadVisitor):
             skip_headers=skip_headers,
             concurrency_limit=concurrency_limit,
         )
+
+    # The Worker runs the codec on Record bodies in a separate step, with no
+    # serialization context and no external storage, so this visitor leaves them out.
+    async def _visit_coresdk_workflow_commands_AppendToStream(
+        self, fs: VisitorFunctions, o: AppendToStream
+    ) -> None:
+        pass
 
     # Workflow commands with payloads
     async def _visit_coresdk_workflow_commands_CompleteWorkflowExecution(

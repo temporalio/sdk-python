@@ -1,5 +1,6 @@
 from .workflow_commands_pb2 import (
     ActivityCancellationType,
+    AppendToStream,
     CancelChildWorkflowExecution,
     CancelSignalWorkflow,
     CancelTimer,
@@ -7,6 +8,7 @@ from .workflow_commands_pb2 import (
     CompleteWorkflowExecution,
     ContinueAsNewWorkflowExecution,
     FailWorkflowExecution,
+    FlushStream,
     ModifyWorkflowProperties,
     QueryResult,
     QuerySuccess,
@@ -28,6 +30,7 @@ from .workflow_commands_pb2 import (
 
 __all__ = [
     "ActivityCancellationType",
+    "AppendToStream",
     "CancelChildWorkflowExecution",
     "CancelSignalWorkflow",
     "CancelTimer",
@@ -35,6 +38,7 @@ __all__ = [
     "CompleteWorkflowExecution",
     "ContinueAsNewWorkflowExecution",
     "FailWorkflowExecution",
+    "FlushStream",
     "ModifyWorkflowProperties",
     "QueryResult",
     "QuerySuccess",

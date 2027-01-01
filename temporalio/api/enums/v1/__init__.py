@@ -14,6 +14,7 @@ from .common_pb2 import (
     NexusOperationCancellationState,
     PendingNexusOperationState,
     Severity,
+    WorkerHeartbeatStatus,
     WorkerStatus,
     WorkflowRuleActionScope,
 )
@@ -139,6 +140,7 @@ __all__ = [
     "VersionDrainageStatus",
     "VersioningBehavior",
     "WorkerDeploymentVersionStatus",
+    "WorkerHeartbeatStatus",
     "WorkerStatus",
     "WorkerVersioningMode",
     "WorkflowExecutionStatus",

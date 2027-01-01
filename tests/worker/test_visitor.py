@@ -143,6 +143,16 @@ async def test_workflow_activation():
     assert not act.jobs[0].initialize_workflow.headers["header"].metadata["visited"]
 
 
+async def test_record_bodies_are_visited():
+    comp = WorkflowActivationCompletion(
+        successful=Success(commands=[WorkflowCommand()])
+    )
+    bodies = comp.successful.commands[0].append_to_stream.bodies
+    bodies.extend([Payload(data=b"body1"), Payload(data=b"body2")])
+    await PayloadVisitor().visit(Visitor(), comp)
+    assert all("visited" in body.metadata for body in bodies)
+
+
 async def test_visit_payloads_on_other_commands():
     comp = WorkflowActivationCompletion(
         run_id="2",

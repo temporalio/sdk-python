@@ -86,10 +86,24 @@ def test_command_aware_visitor_has_methods_for_all_seq_protos_with_payloads():
     assert len(commands_with_payloads) < len(command_protos), (
         "Should have some commands without payloads"
     )
-    # All activation jobs except FireTimer have payloads
-    assert len(jobs_with_payloads) == len(job_protos) - 1, (
-        "Should have exactly one activation job without payloads (FireTimer)"
+    # All activation jobs have payloads except FireTimer and ResolveStreamFlush
+    assert len(jobs_with_payloads) == len(job_protos) - 2, (
+        "Should have exactly two activation jobs without payloads "
+        "(FireTimer and ResolveStreamFlush)"
     )
+
+
+async def test_command_aware_visitor_leaves_out_record_bodies():
+    recorder = await _visit(
+        _workflow_instance(),
+        _command(
+            b"append-summary",
+            append_to_stream=workflow_commands_pb2.AppendToStream(
+                seq=1, bodies=[Payload(data=b"body")]
+            ),
+        ),
+    )
+    assert recorder.targets.keys() == {b"append-summary"}
 
 
 def _get_workflow_command_protos_with_seq() -> Iterator[type[Any]]:
