@@ -181,10 +181,14 @@ same hooks for Workflow code.
 - Outside an Activity, one client is one Producer. If you cancel a flush there, the SDK
   drops the pending appends of every asyncio task that appends to the Stream through
   that client.
-- Flush before an Activity ends. If an attempt ends without a flush, its pending appends
-  go on, but the Activity doesn't get their results. If one of its appends failed, the
-  Worker only logs a warning. For an append with another `producer=`, the Worker logs
-  nothing, and only a flush with that Producer raises the failure.
+- Flush before an Activity ends. If an attempt ends without a flush, the Worker logs a
+  warning for each Stream that has a failed append of the attempt. Pending appends go on,
+  but nothing reports a failure that comes after the end of the attempt. For an append
+  with another `producer=`, the Worker logs nothing, and only a flush with that Producer
+  raises the failure.
+- The Worker doesn't clean up after a task that outlives its Activity attempt, or after an
+  Activity in a process pool. Their failed appends stay in the client until a flush raises
+  the failure.
 - A client raises a `RuntimeError` for an append of a new Producer or to a new Stream
   while 1,024 others have a pending append or a failure that no flush raised.
 - The SDK doesn't limit the bytes of pending appends. During a Store outage they stay

@@ -548,8 +548,13 @@ class _ActivityWorker:
 
         # An Activity that completes asynchronously can still flush its Stream appends.
         if not completion.result.HasField("will_complete_async"):
-            for appends in running_activity.stream_appends:
-                appends.end_attempt()
+            try:
+                for appends in list(running_activity.stream_appends):
+                    appends.end_attempt()
+            except Exception:
+                temporalio.activity.logger.exception(
+                    "Failed cleaning up the Stream appends of the activity"
+                )
 
         # Do final completion
         try:
