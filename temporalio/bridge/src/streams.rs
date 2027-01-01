@@ -32,7 +32,7 @@ use tokio::{runtime::Handle, sync::mpsc};
 use crate::runtime;
 
 /// Number of watches the channel can buffer. With 99 buffered and one waiting in `send`,
-/// the Store can read at most 100 watches ahead of Core.
+/// the bridge is at most 100 watches ahead of Core for each `due_watches` iterator.
 const WATCHES_AHEAD: usize = 99;
 
 struct PythonStore {
@@ -202,8 +202,8 @@ impl WatchSender {
 }
 
 struct DueWatches {
-    // Fields drop in this order. The guard in `call` comes first, so the Python task is cancelled
-    // before the closed channel can fail a pending `send`.
+    // Fields drop in this order. The guard in `call` comes first, so it schedules the cancel of the
+    // Python task before the channel closes and fails a pending `send`.
     call: StartedCall,
     watches: mpsc::Receiver<DueWatch>,
 }

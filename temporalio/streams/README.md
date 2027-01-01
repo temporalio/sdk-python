@@ -106,17 +106,19 @@ validator.
   then reads again.
 - If a body doesn't convert, the error of the converter fails the Workflow Task by
   default.
-- A `break` out of `async for` leaves the subscription open until the run ends. If no
-  `anext` awaits it when the Workflow Task completes, Core drops the Records that it
-  read ahead and keeps only the position in the Stream. A later `anext` reads again from
-  there. To end the subscription earlier, call `await records.aclose()` or use
+- A `break` out of `async for` leaves the subscription open until the run ends. The
+  iterator keeps the unread Records of its page, and the next `anext` continues with
+  them. If no `anext` awaits the subscription when the Workflow Task completes, Core
+  drops the Records that it read ahead. It reads them again when an `anext` needs them.
+  To end the subscription before the run ends, call `await records.aclose()` or use
   `contextlib.aclosing`.
-- If the Stream expires while the run waits for a Record, the run doesn't wake up.
-  `anext` raises the refusal only in the next Workflow Task. If the Stream can expire,
+- If the Stream expires while the run waits between Workflow Tasks, the run doesn't wake
+  up. `anext` raises the refusal in the next Workflow Task. If the Stream can expire,
   use a timeout on `anext`.
-- A page has up to 256 Records. If Workflow code runs for 2 seconds without awaiting a
-  Timer or a call, the SDK fails the Workflow Task as a potential deadlock. If your code
-  does much work for each Record, pass a lower `max_records`.
+- A page has up to 256 Records. If Workflow code runs for 2 seconds without waiting for
+  something, such as a Timer, the SDK fails the Workflow Task as a potential deadlock.
+  An `anext` that returns the next Record of a page doesn't wait. If your code does much
+  work for each Record, pass a lower `max_records`.
 
 A read in Workflow code has these requirements:
 
@@ -126,8 +128,8 @@ A read in Workflow code has these requirements:
   wakes the waiting runs. A Worker with Workflows runs one more Activity poller for each
   Store with watches, even if its Workflows only append.
 - The Store keeps the Records for as long as you replay the runs that read them. A
-  replay reads the same Records from the Store again. If they are missing, the Workflow
-  Task fails.
+  replay reads the same Records from the Store again. If a Record is missing, or its
+  offset or body changed, the Workflow Task fails.
 
 Some advice for Workflows that read:
 

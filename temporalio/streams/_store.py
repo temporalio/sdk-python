@@ -67,8 +67,8 @@ class StreamStore(ABC):
     * If the connection fails, raise an error, and the notifier opens a new iterator. If
       only some Streams are affected, keep sending the watches of the others.
     * An expired Stream doesn't make a watch due, and the Store can drop the watches of
-      the Stream that aren't due. The read of a waiting run fails only in its next
-      Workflow Task.
+      the Stream that aren't due. A run that waits between Workflow Tasks receives the
+      error when it reads again in its next Workflow Task.
 
     .. warning::
         This API is experimental and subject to change.
@@ -284,7 +284,8 @@ class StreamStore(ABC):
         If the request has no watches, check that the Store responds and that this
         process can use :py:meth:`due_watches`. For example, it may need the permission
         to subscribe to a channel. The SDK makes this check before a Worker's first
-        Workflow read and before a Worker runs the notifier.
+        Workflow read from the Store, and before a Worker runs the notifier of the
+        Store. A replay doesn't make it.
 
         The default implementation raises ``UNSUPPORTED``.
         """

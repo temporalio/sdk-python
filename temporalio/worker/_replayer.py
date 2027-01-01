@@ -80,7 +80,7 @@ class Replayer:
         Stream calls from History, and a
         :py:class:`temporalio.testing.MemoryStreamStore` with the same name is enough.
         If it reads a Stream, the replay reads the same Records from the Store again.
-        The replay fails if they are missing or changed.
+        The replay fails if a Record is missing, or if its offset or body changed.
         """
         self._config = ReplayerConfig(
             workflows=list(workflows),

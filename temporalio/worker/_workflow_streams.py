@@ -16,11 +16,12 @@ whose response can change. So Workflow code doesn't call a Store itself:
   The appends stay pending, and Core retries a refused one. Core records the result of
   the flush in a ``core_stream_flush`` marker. A replay takes the result from the marker
   and doesn't call the Store.
-* A read is a subscription, which the first ``anext`` opens with a command. Each
-  completion lists the subscriptions that Workflow code awaits, and Core delivers pages
-  of Records only to those. Core records in a ``core_stream_read`` marker how many
-  Records each activation received. During a replay, Core reads the same Records from
-  the Store and delivers them in the same activations.
+* A read is a subscription, which the first ``anext`` opens with a command. After that,
+  each completion lists the subscriptions that Workflow code awaits, and Core delivers
+  pages of Records only to those. The completion of a Query has no list, and it doesn't
+  change which subscriptions Core delivers to. Core records in a ``core_stream_read``
+  marker how many Records each activation received. During a replay, Core reads the same
+  Records from the Store and delivers them in the same activations.
 * Core has no command for create and describe, so they run as Local Activities of
   the SDK. History records their results as it does for any Local Activity.
 
@@ -363,8 +364,8 @@ class _StreamRead(ItemIterator[models.StreamRecord[Any]]):
             collections.deque()
         )
         self._failure: StreamError | None = None
-        """The refusal that ended the subscription. ``anext`` raises it after it
-        returned the Records of the page."""
+        """The refusal that ended the subscription. Once the page is empty, the
+        next ``anext`` raises this error."""
         self._backoff_ends: float | None = None
         """The Workflow time when the backoff ends. The iterator must not await the
         subscription before that, because Core would read again too soon."""

@@ -116,8 +116,9 @@ class MemoryStreamStore(temporalio.streams.StreamStore):
         """Last delivery time for each watch on the event loop clock.
         Negative infinity means the watch hasn't been sent."""
         self._changed = asyncio.Event()
-        """Event that the next write sets. The write also puts a new event here, so
-        that a wait that starts after it ends at the following write."""
+        """Event that wakes the waiting reads and watch iterators when an append writes
+        Records. The append also replaces the event, so a new wait lasts until the next
+        write."""
 
     def name(self) -> str:
         """See base class."""
